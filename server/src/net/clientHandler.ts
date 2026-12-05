@@ -1,4 +1,4 @@
-import type { AdminAction, AdminStateMessage, AdminTarget, ClientMessage, MeMessage, ServerMessage } from '@chatscene/shared';
+import { personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type ClientMessage, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -59,7 +59,7 @@ export class ClientHandler {
       userId: s.userId,
       login: s.login,
       name: s.name,
-      skin: this.d.store.getSkin(s.userId),
+      skin: this.d.store.getSkin(s.userId) ?? personalSkinFor(s.login),
       skins: selectableFor(this.d.catalog, this.d.store.grantedSkins(s.userId), admin),
       admin,
       canChat: Boolean(this.d.sendChat && this.d.store.getChatToken(s.userId)),

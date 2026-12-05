@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { PROTOCOL_VERSION, validateLocation, type Location } from '@chatscene/shared';
+import { PERSONAL_SKINS, PROTOCOL_VERSION, validateLocation, type Location } from '@chatscene/shared';
 import { loadConfig, loadSecrets } from './config.js';
 import { createAuthHandler } from './auth/http.js';
 import { refreshTwitchToken, sendTwitchChatMessage } from './auth/twitch.js';
@@ -86,9 +86,10 @@ async function main(): Promise<void> {
 
   const secrets = loadSecrets();
   const store = new Store(config.db_path);
+  const personalSkinIds = [...new Set(Object.values(PERSONAL_SKINS))];
   const catalog = {
     defaults: config.skins.default,
-    selectable: config.skins.selectable ?? config.skins.default,
+    selectable: [...new Set([...(config.skins.selectable ?? config.skins.default), ...personalSkinIds])],
     private: config.skins.private,
     bot: config.skins.bot,
   };

@@ -15,6 +15,7 @@ export interface UiHandlers {
 type ModalKind = 'login' | 'skins' | 'blacklist' | 'admin' | 'character' | null;
 
 interface SkinThumb {
+  name: string;
   width: number;
   height: number;
   src: HTMLCanvasElement;
@@ -43,7 +44,7 @@ function loadSkinThumb(id: string): Promise<SkinThumb | null> {
         if (!ctx) return null;
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(img, 0, m.anims.idle.row * m.frameHeight, m.frameWidth, m.frameHeight, 0, 0, m.frameWidth, m.frameHeight);
-        return { width: m.frameWidth * 2, height: m.frameHeight * 2, src: c };
+        return { name: m.name || id, width: m.frameWidth * 2, height: m.frameHeight * 2, src: c };
       } catch {
         return null;
       }
@@ -569,6 +570,7 @@ export class Panel {
       card.onclick = () => this.h.onPickSkin(id);
       void loadSkinThumb(id).then((thumb) => {
         if (thumb && card.isConnected) {
+          card.title = thumb.name;
           card.prepend(makePreviewCanvas(thumb));
         }
       });

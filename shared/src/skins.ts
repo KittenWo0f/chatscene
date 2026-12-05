@@ -28,6 +28,31 @@ export interface SkinIndex {
   skins: string[];
 }
 
+/** Именные скины чатеров (Twitch login в нижнем регистре → id скина). */
+export const PERSONAL_SKINS: Readonly<Record<string, string>> = {
+  hrrh2008: 'hrrh2008',
+  breidenbacher: 'breidenbacher',
+  kittenwo0f: 'kittenwo0f',
+  flaming_255: 'flaming_255',
+  garones: 'garones',
+  alina_kolokol4ik: 'alina_kolokol4ik',
+  lyaden_: 'lyaden_',
+  yuriygr: 'yuriygr',
+  devka_is_gone: 'devka_is_gone',
+  gateau_paresseux: 'gateau_paresseux',
+  demyanim: 'demyanim',
+  al6otros: 'al6otros',
+  evglenagreene: 'evglenagreene',
+  moobotsosi: 'moobotsosi',
+  gufather: 'gufather',
+};
+
+/** Возвращает именной скин чатера по логину Twitch или null, если его нет. */
+export function personalSkinFor(login?: string | null): string | null {
+  if (!login) return null;
+  return PERSONAL_SKINS[login.trim().toLowerCase()] ?? null;
+}
+
 /** Детерминированный FNV-1a хэш строки (для скина по умолчанию). */
 export function hashString(s: string): number {
   let h = 0x811c9dc5;
@@ -38,8 +63,10 @@ export function hashString(s: string): number {
   return h >>> 0;
 }
 
-/** Скин по умолчанию — детерминированно по user id среди переданных. */
-export function defaultSkinFor(userId: string, skinIds: readonly string[]): string {
+/** Скин по умолчанию — именной по логину либо детерминированно по user id среди переданных. */
+export function defaultSkinFor(userId: string, skinIds: readonly string[], login?: string | null): string {
+  const personal = personalSkinFor(login);
+  if (personal) return personal;
   if (skinIds.length === 0) throw new Error('Пустой список скинов');
   return skinIds[hashString(userId) % skinIds.length]!;
 }

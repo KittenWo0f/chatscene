@@ -2,6 +2,7 @@ import {
   defaultSkinFor,
   isHexColor,
   isWalkable,
+  personalSkinFor,
   type BubbleEmote,
   type CharacterView,
   type Facing,
@@ -150,11 +151,11 @@ export class World {
     return this.chars.has(userId);
   }
 
-  /** Меняет скин персонажа на сцене (null — вернуть скин по умолчанию). Боты остаются роботами. */
+  /** Меняет скин персонажа на сцене (null — вернуть скин по умолчанию). Боты без именного скина остаются роботами. */
   setSkin(userId: string, skin: string | null): void {
     const ch = this.chars.get(userId);
     if (!ch || ch.isBot) return;
-    ch.skin = skin ?? defaultSkinFor(userId, this.opt.humanSkins);
+    ch.skin = skin ?? defaultSkinFor(userId, this.opt.humanSkins, ch.login);
   }
 
   /** Обновляет цвет ника персонажа (#rrggbb или null). */
@@ -194,7 +195,9 @@ export class World {
     const c = this.chars.get(userId);
     if (!c) return;
     c.isBot = this.botOverrides.get(userId) ?? this.opt.botLogins.has(c.login);
-    c.skin = c.isBot ? this.opt.botSkin : (this.opt.skinLookup?.(userId) ?? defaultSkinFor(userId, this.opt.humanSkins));
+    const chosen = this.opt.skinLookup?.(userId);
+    const personal = personalSkinFor(c.login);
+    c.skin = chosen ?? (bot === true ? this.opt.botSkin : c.isBot ? (personal ?? this.opt.botSkin) : defaultSkinFor(userId, this.opt.humanSkins, c.login));
   }
 
   groupOf(userId: string): string | null {
@@ -309,12 +312,14 @@ export class World {
       this.startLeaving(oldest);
     }
     const isBot = this.botOverrides.get(msg.userId) ?? this.opt.botLogins.has(login);
+    const chosen = this.opt.skinLookup?.(msg.userId);
+    const personal = personalSkinFor(login);
     const ch: Character = {
       id: msg.userId,
       login,
       name: msg.displayName,
       isBot,
-      skin: isBot ? this.opt.botSkin : (this.opt.skinLookup?.(msg.userId) ?? defaultSkinFor(msg.userId, this.opt.humanSkins)),
+      skin: chosen ?? personal ?? (isBot ? this.opt.botSkin : defaultSkinFor(msg.userId, this.opt.humanSkins)),
       color: isHexColor(msg.color) ? msg.color : (this.opt.colorLookup?.(msg.userId) ?? null),
       pos: { ...this.opt.location.entrance },
       facing: 'r',

@@ -91,7 +91,7 @@ describe('ClientHandler', () => {
   });
 });
 
-describe('World + выбранный скин', () => {
+describe('World + выбранный и именной скин', () => {
   it('использует skinLookup при появлении и setSkin на лету; боты остаются роботами', () => {
     const w = makeWorld({ skinLookup: (id) => (id === '1' ? 'p3' : null) });
     say(w, '1', 'hi', 0);
@@ -106,6 +106,62 @@ describe('World + выбранный скин', () => {
     expect(skin('9')).toBe('robot');
     w.setSkin('2', null);
     expect(['person1', 'person2']).toContain(skin('2'));
+  });
+
+  it('автоматически выбирает именной скин чатера, если пользователь не выбрал скин сам', () => {
+    const chosen = new Map<string, string>();
+    const w = makeWorld({
+      botLogins: new Set(['moobot', 'moobotsosi', 'gufather']),
+      skinLookup: (id) => chosen.get(id) ?? null,
+    });
+    const chatters: [string, string][] = [
+      ['hrrh2008', 'hrrh2008'],
+      ['breidenbacher', 'breidenbacher'],
+      ['KittenWo0f', 'kittenwo0f'],
+      ['flaming_255', 'flaming_255'],
+      ['garones', 'garones'],
+      ['alina_kolokol4ik', 'alina_kolokol4ik'],
+      ['Lyaden_', 'lyaden_'],
+      ['yuriygr', 'yuriygr'],
+      ['devka_is_gone', 'devka_is_gone'],
+      ['Gateau_Paresseux', 'gateau_paresseux'],
+      ['DemyanIM', 'demyanim'],
+      ['Al6otros', 'al6otros'],
+      ['evglenagreene', 'evglenagreene'],
+      ['MoobotSosi', 'moobotsosi'],
+      ['gufather', 'gufather'],
+    ];
+    for (const [idx, [login, expectedSkin]] of chatters.entries()) {
+      const id = `ch_${idx}`;
+      w.onChat({ userId: id, login, displayName: login, text: 'hi', now: idx * 10 });
+      expect(w.snapshot().find((c) => c.id === id)?.skin).toBe(expectedSkin);
+    }
+
+    // Явно выбранный скин имеет приоритет над именным, а сброс возвращает именной
+    w.setSkin('ch_2', 'p3');
+    expect(w.snapshot().find((c) => c.id === 'ch_2')?.skin).toBe('p3');
+    w.setSkin('ch_2', null);
+    expect(w.snapshot().find((c) => c.id === 'ch_2')?.skin).toBe('kittenwo0f');
+  });
+
+  it('ClientHandler возвращает именной скин в me.skin, если явный скин не задан', () => {
+    const store = new Store(':memory:');
+    const h = new ClientHandler({
+      store,
+      catalog: cat,
+      adminIds: new Set(),
+      sessionSecret: 's'.repeat(32),
+      applySkin: () => undefined,
+      now: () => 1000,
+    });
+    const out: ServerMessage[] = [];
+    const conn: Conn = { send: (m) => out.push(m), session: null };
+    const tok = createSessionToken({ uid: '42', login: 'KittenWo0f', name: 'KittenWo0f' }, 's'.repeat(32), 1000, 60_000);
+    h.handle(conn, { type: 'auth', token: tok });
+    expect(out[0]).toMatchObject({ type: 'me', skin: 'kittenwo0f' });
+    store.setSkin('42', 'p2');
+    h.handle(conn, { type: 'auth', token: tok });
+    expect(out.at(-1)).toMatchObject({ type: 'me', skin: 'p2' });
   });
 });
 

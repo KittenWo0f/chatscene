@@ -274,6 +274,286 @@ const SKINS = [
     winterHat: 'hood',
   },
   { id: 'robot', name: 'Робот', bot: true },
+  {
+    id: 'hrrh2008',
+    name: 'hrrh2008 · 2008 Рокер',
+    skin: '#f5cfa6',
+    skinShade: '#d8a67a',
+    cheek: '#e68c7a',
+    hair: '#221c24',
+    hairHi: '#3d3342',
+    hairLo: '#141016',
+    shirt: '#2a2d38',
+    shirtHi: '#424759',
+    shirtLo: '#191b22',
+    accent: '#e63946',
+    pants: '#232630',
+    pantsLo: '#161820',
+    shoes: '#d62828',
+    style: 'hoodie',
+    hat: 'headphones',
+    hairStyle: 'emo',
+  },
+  {
+    id: 'breidenbacher',
+    name: 'breidenbacher · Аристократ',
+    skin: '#f7d5b2',
+    skinShade: '#dab086',
+    cheek: '#e69482',
+    hair: '#4a3525',
+    hairHi: '#6b4d37',
+    hairLo: '#2e2015',
+    shirt: '#1d3557',
+    shirtHi: '#2d4f7c',
+    shirtLo: '#122238',
+    accent: '#f4c95d',
+    pants: '#262b38',
+    pantsLo: '#181b24',
+    shoes: '#241812',
+    style: 'suit',
+    hat: 'tophat',
+    accessory: 'monocle',
+  },
+  {
+    id: 'kittenwo0f',
+    name: 'KittenWo0f · Котопёс',
+    skin: '#ffe0c2',
+    skinShade: '#e3b88e',
+    cheek: '#f2948d',
+    hair: '#e08b3e',
+    hairHi: '#f7ad63',
+    hairLo: '#b36322',
+    shirt: '#f4a261',
+    shirtHi: '#f9be89',
+    shirtLo: '#c97638',
+    accent: '#fff5e4',
+    pants: '#574236',
+    pantsLo: '#3d2d24',
+    shoes: '#8c5230',
+    style: 'hoodie',
+    hat: 'catdog',
+    accessory: 'tail',
+  },
+  {
+    id: 'flaming_255',
+    name: 'flaming_255 · Пламенный',
+    skin: '#f2c197',
+    skinShade: '#d4996a',
+    cheek: '#eb7a65',
+    hair: '#ff5400',
+    hairHi: '#ffbd00',
+    hairLo: '#c92a00',
+    shirt: '#2b2429',
+    shirtHi: '#ff6d00',
+    shirtLo: '#1a1518',
+    accent: '#ffd000',
+    pants: '#28252e',
+    pantsLo: '#19171e',
+    shoes: '#d9381e',
+    style: 'flame',
+    hairStyle: 'spiky',
+  },
+  {
+    id: 'garones',
+    name: 'garones · Барон',
+    skin: '#eec49c',
+    skinShade: '#cf9a6e',
+    cheek: '#df8272',
+    hair: '#3b2422',
+    hairHi: '#593936',
+    hairLo: '#241413',
+    shirt: '#7a2335',
+    shirtHi: '#9e3348',
+    shirtLo: '#4f1421',
+    accent: '#e8b954',
+    pants: '#2f2d38',
+    pantsLo: '#1f1d26',
+    shoes: '#3b2419',
+    style: 'cloak',
+    hat: 'beret',
+  },
+  {
+    id: 'alina_kolokol4ik',
+    name: 'alina_kolokol4ik · Колокольчик',
+    skin: '#ffe3c8',
+    skinShade: '#e5bc96',
+    cheek: '#f59aa2',
+    hair: '#e8c468',
+    hairHi: '#fae091',
+    hairLo: '#bd973e',
+    shirt: '#6fb8eb',
+    shirtHi: '#96cff5',
+    shirtLo: '#468dc2',
+    accent: '#ffd84d',
+    pants: '#eef6fc',
+    pantsLo: '#cde0f0',
+    shoes: '#5a7fa6',
+    style: 'dress',
+    hat: 'bell',
+    longHair: true,
+  },
+  {
+    id: 'lyaden_',
+    name: 'Lyaden_ · Ледяной',
+    skin: '#f2ddc8',
+    skinShade: '#d2b8a3',
+    cheek: '#d898a8',
+    hair: '#8fe3f9',
+    hairHi: '#c4f3ff',
+    hairLo: '#57b8d9',
+    shirt: '#3276a6',
+    shirtHi: '#529cd1',
+    shirtLo: '#1f4f73',
+    accent: '#e6f9ff',
+    scarf: '#7adcf5',
+    pants: '#2d3f59',
+    pantsLo: '#1d293b',
+    shoes: '#385170',
+    style: 'winter',
+    hat: 'icecrown',
+  },
+  {
+    id: 'yuriygr',
+    name: 'yuriygr · Зелёный геймер',
+    skin: '#f3c69c',
+    skinShade: '#d69d6e',
+    cheek: '#e68875',
+    hair: '#3a2b24',
+    hairHi: '#574238',
+    hairLo: '#241914',
+    shirt: '#2b9348',
+    shirtHi: '#55a630',
+    shirtLo: '#1b6330',
+    accent: '#f0f7f4',
+    pants: '#343a40',
+    pantsLo: '#212529',
+    shoes: '#2b9348',
+    style: 'track',
+    hat: 'capback',
+  },
+  {
+    id: 'devka_is_gone',
+    name: 'devka_is_gone · Призрак',
+    skin: '#e5e0ec',
+    skinShade: '#c4bcd1',
+    cheek: '#b99cd9',
+    hair: '#d8d4e6',
+    hairHi: '#f3f0fa',
+    hairLo: '#9d95b5',
+    shirt: '#5a3d7a',
+    shirtHi: '#7c58a6',
+    shirtLo: '#392452',
+    accent: '#c79bff',
+    pants: '#34294a',
+    pantsLo: '#221933',
+    shoes: '#2c223d',
+    style: 'ghost',
+    accessory: 'wisp',
+    longHair: true,
+  },
+  {
+    id: 'gateau_paresseux',
+    name: 'Gateau_Paresseux · Тортик-ленивец',
+    skin: '#f0cfa8',
+    skinShade: '#cfa47a',
+    cheek: '#eb9688',
+    hair: '#87634b',
+    hairHi: '#a87f64',
+    hairLo: '#5e4230',
+    shirt: '#a67c52',
+    shirtHi: '#c49b71',
+    shirtLo: '#785433',
+    accent: '#fff1d6',
+    pants: '#5c4636',
+    pantsLo: '#3d2d22',
+    shoes: '#4a3222',
+    style: 'sweater',
+    hat: 'cake',
+  },
+  {
+    id: 'demyanim',
+    name: 'DemyanIM · Кибер-воин',
+    skin: '#eac096',
+    skinShade: '#c9976b',
+    cheek: '#d67c6a',
+    hair: '#2b2424',
+    hairHi: '#4a3f3f',
+    hairLo: '#171212',
+    shirt: '#394867',
+    shirtHi: '#52658c',
+    shirtLo: '#212a3e',
+    accent: '#e63946',
+    pants: '#283042',
+    pantsLo: '#1a202e',
+    shoes: '#1e222b',
+    style: 'armor',
+    accessory: 'visor',
+  },
+  {
+    id: 'al6otros',
+    name: 'Al6otros · Альбатрос',
+    skin: '#f6cca0',
+    skinShade: '#d9a172',
+    cheek: '#e68c7a',
+    hair: '#69442c',
+    hairHi: '#8a5c3d',
+    hairLo: '#472c1b',
+    shirt: '#234b7a',
+    shirtHi: '#366aa6',
+    shirtLo: '#163152',
+    accent: '#f8fafc',
+    pants: '#f1f5f9',
+    pantsLo: '#cbd5e1',
+    shoes: '#242b38',
+    style: 'sailor',
+    hat: 'captain',
+    accessory: 'wings',
+  },
+  {
+    id: 'evglenagreene',
+    name: 'evglenagreene · Эвглена зелёная',
+    skin: '#d9f2cc',
+    skinShade: '#a8d496',
+    cheek: '#88c973',
+    hair: '#2d8a4e',
+    hairHi: '#52b86d',
+    hairLo: '#1b5e34',
+    shirt: '#38b000',
+    shirtHi: '#70e000',
+    shirtLo: '#007200',
+    accent: '#e63946',
+    pants: '#1b4332',
+    pantsLo: '#081c15',
+    shoes: '#2d6a4f',
+    style: 'euglena',
+    hat: 'flagellum',
+  },
+  {
+    id: 'moobotsosi',
+    name: 'MoobotSosi · Мега-Мообот',
+    bot: true,
+    botTheme: 'moobot',
+  },
+  {
+    id: 'gufather',
+    name: 'gufather · Крёстный отец',
+    skin: '#eec39a',
+    skinShade: '#cc976a',
+    cheek: '#d47c6e',
+    hair: '#1f1b20',
+    hairHi: '#3a333b',
+    hairLo: '#110e12',
+    shirt: '#1d1f26',
+    shirtHi: '#323642',
+    shirtLo: '#101217',
+    accent: '#d92638',
+    pants: '#1a1c22',
+    pantsLo: '#0f1014',
+    shoes: '#121216',
+    style: 'suit',
+    hat: 'fedora',
+    accessory: 'shades',
+  },
 ];
 
 const OUTLINE = '#241614';
@@ -292,6 +572,19 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
   const armL = step === 1 ? 1 : step === 3 ? -1 : 0;
   const armR = step === 3 ? 1 : step === 1 ? -1 : 0;
 
+  // Аксессуары за спиной (крылья альбатроса / хвостик котопса)
+  if (s.accessory === 'wings') {
+    f.rect(3, 15 + y0, 3, 5, '#eef4fa');
+    f.rect(2, 16 + y0, 2, 3, '#cbd5e1');
+    f.rect(18, 15 + y0, 3, 5, '#eef4fa');
+    f.rect(20, 16 + y0, 2, 3, '#cbd5e1');
+  } else if (s.accessory === 'tail') {
+    const wag = step % 2 === 1 ? -1 : 0;
+    f.rect(3, 19 + y0 + wag, 3, 2, s.shirt);
+    f.px(2, 18 + y0 + wag, s.accent);
+    f.px(3, 18 + y0 + wag, s.shirtHi);
+  }
+
   // Ноги и ботинки
   f.rect(8, 22 - lLift + Math.floor(y0 / 2), 4, 5, s.pants);
   f.rect(8, 25 - lLift + Math.floor(y0 / 2), 4, 2, s.pantsLo);
@@ -303,54 +596,107 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
   f.rect(12, 27 - rLift, 4, 2, s.shoes);
   f.px(12, 27 - rLift, shade(s.shoes, 28));
 
-  // Корпус (рубашка/куртка/свитер/толстовка)
+  // Корпус
   f.rect(7, 14 + y0, 10, 9, s.shirt);
   f.rect(8, 14 + y0, 8, 2, s.shirtHi);
   f.rect(7, 21 + y0, 10, 2, s.shirtLo);
-  // Ремень или нижняя кромка
   f.rect(8, 22 + y0, 8, 1, s.pantsLo);
 
   if (s.style === 'flannel') {
-    // Воротник и пуговицы
     f.rect(10, 14 + y0, 4, 2, s.accent);
     f.rect(11, 16 + y0, 2, 5, s.shirtLo);
     f.px(11, 17 + y0, s.accent);
     f.px(11, 19 + y0, s.accent);
   } else if (s.style === 'jacket') {
-    // Отвороты куртки и шарфик
     f.rect(9, 14 + y0, 6, 2, s.accent);
     f.rect(11, 16 + y0, 2, 6, s.shirtLo);
     f.rect(8, 18 + y0, 2, 2, s.shirtHi);
     f.rect(14, 18 + y0, 2, 2, s.shirtHi);
   } else if (s.style === 'sweater') {
-    // Горизонтальная вязаная полоса и воротничок
     f.rect(10, 14 + y0, 4, 1, s.accent);
     f.rect(7, 17 + y0, 10, 2, s.accent);
     f.rect(7, 18 + y0, 10, 1, mix(s.accent, s.shirtLo, 0.25));
   } else if (s.style === 'hoodie') {
-    // Капюшон, шнурки и карман-кенгуру
     f.rect(9, 14 + y0, 6, 2, s.shirtHi);
     f.px(10, 16 + y0, s.accent);
     f.px(13, 16 + y0, s.accent);
     f.rect(9, 19 + y0, 6, 3, s.shirtLo);
   } else if (s.style === 'winter') {
-    // Зимняя куртка с меховой оторочкой и тёплым шарфом
     f.rect(7, 21 + y0, 10, 2, s.accent);
     f.rect(11, 16 + y0, 2, 5, s.shirtLo);
     f.rect(8, 13 + y0, 8, 3, s.scarf);
     f.rect(12, 15 + y0, 3, 4, shade(s.scarf, -20));
     f.rect(12, 15 + y0, 2, 3, s.scarf);
+  } else if (s.style === 'suit') {
+    // Белая рубашка V-вырез, галстук/бутоньерка, золотые пуговицы
+    f.rect(10, 14 + y0, 4, 3, '#f5f7fa');
+    f.rect(11, 15 + y0, 2, 5, s.accent);
+    f.px(9, 16 + y0, s.accent);
+    f.px(13, 19 + y0, '#f4c95d');
+  } else if (s.style === 'flame') {
+    // Огненные языки по низу куртки и воротнику
+    f.rect(9, 14 + y0, 6, 2, '#ff6d00');
+    f.rect(7, 20 + y0, 10, 2, '#ff5400');
+    f.px(8, 19 + y0, '#ffbd00');
+    f.px(11, 18 + y0, '#ffbd00');
+    f.px(14, 19 + y0, '#ffbd00');
+    f.px(10, 21 + y0, '#ffd000');
+    f.px(13, 21 + y0, '#ffd000');
+  } else if (s.style === 'cloak') {
+    // Плащ с золотой застёжкой и кожаным поясом
+    f.rect(6, 14 + y0, 12, 9, s.shirt);
+    f.rect(8, 14 + y0, 8, 2, s.shirtHi);
+    f.rect(11, 15 + y0, 2, 1, s.accent);
+    f.rect(7, 20 + y0, 10, 1, '#3b2419');
+    f.px(11, 20 + y0, s.accent);
+  } else if (s.style === 'dress') {
+    // Платьице с белым воротничком и оборкой
+    f.rect(10, 14 + y0, 4, 2, '#ffffff');
+    f.rect(6, 20 + y0, 12, 4, s.shirt);
+    f.rect(6, 23 + y0, 12, 1, '#ffffff');
+    f.px(11, 16 + y0, s.accent);
+  } else if (s.style === 'track') {
+    // Спортивная ветровка с белыми лампасами
+    f.rect(11, 14 + y0, 2, 8, s.shirtLo);
+    f.rect(9, 14 + y0, 6, 2, s.accent);
+    f.rect(7, 21 + y0, 10, 1, s.accent);
+  } else if (s.style === 'ghost') {
+    // Рваный дымчатый край плаща
+    f.rect(6, 14 + y0, 12, 9, s.shirt);
+    f.rect(9, 14 + y0, 6, 2, s.accent);
+    f.px(7, 23 + y0, s.shirtLo);
+    f.px(10, 23 + y0, s.accent);
+    f.px(14, 23 + y0, s.shirtLo);
+  } else if (s.style === 'armor') {
+    // Нагрудник и алый знак
+    f.rect(7, 14 + y0, 10, 7, '#5c6d8a');
+    f.rect(8, 15 + y0, 8, 2, '#8fa1bf');
+    f.rect(11, 17 + y0, 2, 2, s.accent);
+    f.rect(7, 21 + y0, 10, 2, '#283042');
+  } else if (s.style === 'sailor') {
+    // Морской китель поверх тельняшки
+    f.rect(9, 14 + y0, 6, 7, '#f8fafc');
+    f.rect(9, 16 + y0, 6, 1, '#234b7a');
+    f.rect(9, 18 + y0, 6, 1, '#234b7a');
+    f.px(8, 17 + y0, '#f4c95d');
+    f.px(15, 17 + y0, '#f4c95d');
+  } else if (s.style === 'euglena') {
+    // Костюм эвглены с красным глазком-стигмой и светлой полосой
+    f.rect(8, 15 + y0, 8, 6, '#70e000');
+    f.rect(9, 16 + y0, 6, 4, '#38b000');
+    f.rect(9, 16 + y0, 2, 2, s.accent); // красный глазок-стигма!
+    f.px(9, 16 + y0, '#ffccd5');
   }
 
   // Руки и кисти (в варежках для зимних скинов)
   const handCol = s.style === 'winter' ? s.scarf : s.skin;
   const handShade = s.style === 'winter' ? shade(s.scarf, -25) : s.skinShade;
   f.rect(5, 14 + y0 + armL, 2, 6, s.shirt);
-  f.px(5, 14 + y0 + armL, s.shirtHi);
+  f.px(5, 14 + y0 + armL, s.style === 'track' ? s.accent : s.shirtHi);
   f.rect(5, 20 + y0 + armL, 2, 2, handCol);
 
   f.rect(17, 14 + y0 + armR, 2, 6, s.shirtLo);
-  f.px(17, 14 + y0 + armR, s.shirt);
+  f.px(17, 14 + y0 + armR, s.style === 'track' ? s.accent : s.shirt);
   f.rect(17, 20 + y0 + armR, 2, 2, handShade);
 
   // Голова и лицо
@@ -361,7 +707,15 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
   // Румянец и глаза
   f.px(8, 11 + y0, s.cheek);
   f.px(15, 11 + y0, s.cheek);
-  if (blink) {
+  if (s.style === 'ghost') {
+    // Светящиеся мистические глаза призрака
+    f.rect(9, 9 + y0, 2, 2, '#c79bff');
+    f.rect(13, 9 + y0, 2, 2, '#c79bff');
+    if (!blink) {
+      f.px(9, 9 + y0, '#ffffff');
+      f.px(13, 9 + y0, '#ffffff');
+    }
+  } else if (blink) {
     f.rect(9, 10 + y0, 2, 1, '#2b1b17');
     f.rect(13, 10 + y0, 2, 1, '#2b1b17');
   } else {
@@ -371,47 +725,139 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
     f.px(13, 9 + y0, '#ffffff');
   }
 
-  // Волосы (пышная шапка, чёлка, блик)
+  // Лицевые аксессуары (монокль, очки, визор, усы/бородка)
+  if (s.accessory === 'monocle') {
+    f.rect(12, 8 + y0, 4, 4, '#f4c95d');
+    f.rect(13, 9 + y0, 2, 2, '#9ce0fa');
+    f.px(13, 9 + y0, '#ffffff');
+    f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
+  } else if (s.accessory === 'shades') {
+    f.rect(8, 9 + y0, 4, 2, '#111217');
+    f.rect(12, 9 + y0, 4, 2, '#111217');
+    f.px(11, 9 + y0, '#323642');
+    f.px(9, 9 + y0, '#6c758a');
+    f.px(13, 9 + y0, '#6c758a');
+    f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
+  } else if (s.accessory === 'visor') {
+    f.rect(8, 9 + y0, 8, 2, '#e63946');
+    f.px(9, 9 + y0, '#ffb3ba');
+    f.px(13, 9 + y0, '#ffb3ba');
+    f.rect(9, 12 + y0, 6, 2, s.hairLo); // бородка
+  }
+
+  // Волосы (базовая шапка, длинные локоны, чёлка)
   f.rect(7, 3 + y0, 10, 4, s.hair);
   f.rect(8, 2 + y0, 8, 2, s.hairHi);
-  f.rect(6, 5 + y0, 2, 5, s.hair);
-  f.rect(16, 5 + y0, 2, 5, s.hairLo);
-  // Чёлка
+  f.rect(6, 5 + y0, 2, s.longHair ? 10 : 5, s.hair);
+  f.rect(16, 5 + y0, 2, s.longHair ? 10 : 5, s.hairLo);
   f.rect(8, 6 + y0, 3, 2, s.hair);
   f.px(11, 6 + y0, s.hairLo);
   f.rect(13, 6 + y0, 3, 1, s.hair);
   f.px(9, 3 + y0, s.hairHi);
   f.px(10, 3 + y0, s.hairHi);
-  if (s.style === 'hoodie') {
-    // Повязка / хвостик на голове
+
+  if (s.hairStyle === 'emo') {
+    // Косая чёлка 2008 года, частично прикрывающая глаз
+    f.rect(8, 5 + y0, 5, 3, s.hair);
+    f.rect(8, 8 + y0, 3, 2, s.hairLo);
+    f.px(12, 6 + y0, s.accent); // красная прядь
+  } else if (s.hairStyle === 'spiky') {
+    // Огненные торчащие вверх языки-вихоры
+    f.rect(8, 1 + y0, 2, 2, s.hairHi);
+    f.rect(11, 0 + y0, 2, 3, '#ffd000');
+    f.rect(14, 1 + y0, 2, 2, s.hair);
+  }
+
+  if (s.style === 'hoodie' && !s.hat) {
     f.rect(7, 4 + y0, 10, 1, s.accent);
   } else if (s.style === 'flannel') {
-    // Лёгкий вихор
     f.rect(11, 1 + y0, 3, 1, s.hairHi);
-  } else if (s.winterHat === 'santa') {
-    // Новогодний колпак с белой опушкой и помпоном
+  }
+
+  // Головные уборы
+  const hat = s.hat ?? s.winterHat;
+  if (hat === 'santa') {
     f.rect(7, 3 + y0, 10, 2, '#d63b3b');
     f.rect(8, 1 + y0, 7, 2, '#ec5252');
     f.rect(10, 0 + y0, 4, 2, '#c02b2b');
     f.rect(14, 1 + y0, 2, 2, '#ffffff');
     f.rect(6, 4 + y0, 12, 2, '#f5f7fa');
-  } else if (s.winterHat === 'beanie') {
-    // Вязаная шапка с отворотом и помпоном
+  } else if (hat === 'beanie') {
     f.rect(7, 2 + y0, 10, 3, s.scarf);
     f.rect(8, 3 + y0, 8, 1, s.accent);
     f.rect(6, 4 + y0, 12, 2, shade(s.scarf, -20));
     f.rect(10, 0 + y0, 4, 2, s.accent);
-  } else if (s.winterHat === 'earmuffs') {
-    // Тёплые меховые наушники
+  } else if (hat === 'earmuffs') {
     f.rect(7, 2 + y0, 10, 1, s.scarf);
     f.rect(5, 6 + y0, 2, 4, s.accent);
     f.rect(17, 6 + y0, 2, 4, s.accent);
-  } else if (s.winterHat === 'hood') {
-    // Меховой капюшон парки
+  } else if (hat === 'hood') {
     f.rect(6, 2 + y0, 12, 3, s.shirt);
     f.rect(5, 4 + y0, 2, 7, s.shirt);
     f.rect(17, 4 + y0, 2, 7, s.shirtLo);
     f.rect(7, 3 + y0, 10, 2, s.accent);
+  } else if (hat === 'headphones') {
+    f.rect(7, 2 + y0, 10, 1, '#323642');
+    f.rect(5, 6 + y0, 2, 4, s.accent);
+    f.rect(17, 6 + y0, 2, 4, s.accent);
+  } else if (hat === 'tophat') {
+    f.rect(8, 1 + y0, 8, 4, '#1b1f29');
+    f.rect(8, 4 + y0, 8, 1, s.accent);
+    f.rect(6, 5 + y0, 12, 1, '#12151c');
+  } else if (hat === 'fedora') {
+    f.rect(8, 2 + y0, 8, 3, '#171920');
+    f.rect(8, 4 + y0, 8, 1, '#f1f5f9');
+    f.rect(6, 5 + y0, 12, 1, '#101217');
+  } else if (hat === 'catdog') {
+    // Левое острое рыжее кошачье ушко, правое висячее тёмное собачье!
+    f.rect(7, 1 + y0, 2, 2, s.shirt);
+    f.px(8, 2 + y0, '#ffb5c2');
+    f.rect(15, 2 + y0, 3, 2, '#574236');
+    f.rect(17, 4 + y0, 2, 3, '#3d2d24');
+  } else if (hat === 'beret') {
+    f.rect(7, 2 + y0, 10, 3, s.shirt);
+    f.rect(9, 1 + y0, 7, 2, s.shirtHi);
+    f.px(11, 1 + y0, s.accent);
+  } else if (hat === 'bell') {
+    // Бантик и золотой колокольчик на макушке
+    f.rect(8, 2 + y0, 3, 2, '#ffffff');
+    f.rect(13, 2 + y0, 3, 2, '#ffffff');
+    f.rect(11, 1 + y0, 2, 3, '#ffd84d');
+    f.px(11, 4 + y0, '#e6a817');
+  } else if (hat === 'icecrown') {
+    // Ледяная коронка
+    f.rect(7, 3 + y0, 10, 2, '#62ccf5');
+    f.px(8, 1 + y0, '#c4f3ff');
+    f.rect(11, 1 + y0, 2, 2, '#ffffff');
+    f.px(15, 1 + y0, '#c4f3ff');
+  } else if (hat === 'capback') {
+    // Бейсболка козырьком назад
+    f.rect(7, 2 + y0, 10, 3, '#1b6330');
+    f.rect(8, 2 + y0, 8, 1, '#2b9348');
+    f.rect(16, 4 + y0, 3, 1, '#f0f7f4');
+  } else if (hat === 'cake') {
+    // Тортик с кремом и красной вишенкой на голове
+    f.rect(8, 2 + y0, 8, 3, '#f2c794');
+    f.rect(8, 2 + y0, 8, 2, '#fff5e4');
+    f.px(10, 3 + y0, '#ff6b8b');
+    f.rect(11, 1 + y0, 2, 1, '#e63946');
+  } else if (hat === 'captain') {
+    // Капитанская фуражка с золотым козырьком
+    f.rect(7, 2 + y0, 10, 3, '#f8fafc');
+    f.rect(11, 2 + y0, 2, 1, '#f4c95d');
+    f.rect(7, 4 + y0, 10, 1, '#163152');
+    f.rect(8, 5 + y0, 8, 1, '#f4c95d');
+  } else if (hat === 'flagellum') {
+    // Зелёный жгутик эвглены на макушке
+    f.rect(11, 1 + y0, 1, 2, '#70e000');
+    f.rect(12, 1 + y0, 3, 1, '#b5ff4d');
+  }
+
+  // Магический огонёк для призрака
+  if (s.accessory === 'wisp') {
+    const floatY = bob ? -1 : 0;
+    f.rect(3, 8 + floatY, 2, 2, '#c79bff');
+    f.px(3, 8 + floatY, '#ffffff');
   }
 
   // Тёмный тёплый контур по периметру
@@ -426,56 +872,83 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
   }
 }
 
-function drawRobotFrame(c, ox, oy, { bob, step, blink }) {
+function drawRobotFrame(c, ox, oy, s, { bob, step, blink }) {
   c.ellipse(ox + 12, oy + 29, 6, 2, [28, 18, 12, 85]);
   const f = new Canvas(FW, FH);
   const y0 = bob;
   const lLift = step === 1 ? 2 : 0;
   const rLift = step === 3 ? 2 : 0;
+  const isMoo = s.botTheme === 'moobot';
+
+  const legCol = isMoo ? '#4c3a7a' : '#5c6b7a';
+  const bootCol = isMoo ? '#281d45' : '#34414f';
+  const bodyCol = isMoo ? '#6b4cb8' : '#8d9aa6';
+  const bodyHi = isMoo ? '#9370eb' : '#bcc7d1';
+  const bodyLo = isMoo ? '#452f80' : '#5e6b78';
+  const headCol = isMoo ? '#8361d9' : '#b5c1cc';
+  const headHi = isMoo ? '#ab8cff' : '#dde6ee';
+  const earCol = isMoo ? '#ffd166' : '#c88b4b';
+  const eyeCol = isMoo ? '#ff6bff' : '#4df0ff';
 
   // Ноги
-  f.rect(8, 22 - lLift, 3, 6, '#5c6b7a');
-  f.rect(7, 27 - lLift, 4, 2, '#34414f');
-  f.rect(13, 22 - rLift, 3, 6, '#5c6b7a');
-  f.rect(13, 27 - rLift, 4, 2, '#34414f');
+  f.rect(8, 22 - lLift, 3, 6, legCol);
+  f.rect(7, 27 - lLift, 4, 2, bootCol);
+  f.rect(13, 22 - rLift, 3, 6, legCol);
+  f.rect(13, 27 - rLift, 4, 2, bootCol);
 
-  // Медный/стальной корпус с экраном-сердцем
-  f.rect(6, 13 + y0, 12, 10, '#8d9aa6');
-  f.rect(7, 13 + y0, 10, 2, '#bcc7d1');
-  f.rect(6, 21 + y0, 12, 2, '#5e6b78');
-  f.rect(8, 15 + y0, 8, 5, '#26323d');
-  // Индикаторы на груди
-  f.px(10, 17 + y0, blink ? '#6ef7a7' : '#2ecc71');
-  f.px(11, 17 + y0, '#2ecc71');
-  f.px(14, 17 + y0, blink ? '#ffd166' : '#e67e22');
+  // Корпус с экраном
+  f.rect(6, 13 + y0, 12, 10, bodyCol);
+  f.rect(7, 13 + y0, 10, 2, bodyHi);
+  f.rect(6, 21 + y0, 12, 2, bodyLo);
+  f.rect(8, 15 + y0, 8, 5, '#211c33');
+  if (isMoo) {
+    // Буква M / сердцевина Мообота на экране
+    f.px(9, 16 + y0, '#4df0ff');
+    f.px(9, 17 + y0, '#4df0ff');
+    f.px(10, 17 + y0, '#4df0ff');
+    f.px(11, 18 + y0, '#4df0ff');
+    f.px(12, 17 + y0, '#4df0ff');
+    f.px(13, 17 + y0, '#4df0ff');
+    f.px(13, 16 + y0, '#4df0ff');
+  } else {
+    f.px(10, 17 + y0, blink ? '#6ef7a7' : '#2ecc71');
+    f.px(11, 17 + y0, '#2ecc71');
+    f.px(14, 17 + y0, blink ? '#ffd166' : '#e67e22');
+  }
 
   // Руки-клешни
   const armL = step === 1 ? 1 : step === 3 ? -1 : 0;
   const armR = step === 3 ? 1 : step === 1 ? -1 : 0;
-  f.rect(4, 14 + y0 + armL, 2, 6, '#768491');
-  f.rect(4, 20 + y0 + armL, 2, 2, '#c88b4b');
-  f.rect(18, 14 + y0 + armR, 2, 6, '#62707d');
-  f.rect(18, 20 + y0 + armR, 2, 2, '#b07438');
+  f.rect(4, 14 + y0 + armL, 2, 6, bodyLo);
+  f.rect(4, 20 + y0 + armL, 2, 2, earCol);
+  f.rect(18, 14 + y0 + armR, 2, 6, bodyLo);
+  f.rect(18, 20 + y0 + armR, 2, 2, shade(earCol, -24));
 
   // Голова и визор
-  f.rect(7, 4 + y0, 10, 9, '#b5c1cc');
-  f.rect(8, 4 + y0, 8, 2, '#dde6ee');
-  f.rect(8, 7 + y0, 8, 4, '#212b36');
-  // Светящиеся глаза
+  f.rect(7, 4 + y0, 10, 9, headCol);
+  f.rect(8, 4 + y0, 8, 2, headHi);
+  f.rect(8, 7 + y0, 8, 4, '#1b1829');
   if (!blink) {
-    f.rect(9, 8 + y0, 2, 2, '#4df0ff');
-    f.rect(13, 8 + y0, 2, 2, '#4df0ff');
+    f.rect(9, 8 + y0, 2, 2, eyeCol);
+    f.rect(13, 8 + y0, 2, 2, eyeCol);
     f.px(9, 8 + y0, '#ffffff');
     f.px(13, 8 + y0, '#ffffff');
   } else {
-    f.rect(9, 9 + y0, 2, 1, '#2ca8b8');
-    f.rect(13, 9 + y0, 2, 1, '#2ca8b8');
+    f.rect(9, 9 + y0, 2, 1, shade(eyeCol, -40));
+    f.rect(13, 9 + y0, 2, 1, shade(eyeCol, -40));
   }
-  // Латунные «ушки» и антенна
-  f.rect(6, 7 + y0, 1, 3, '#c88b4b');
-  f.rect(17, 7 + y0, 1, 3, '#a36c33');
-  f.rect(11, 2 + y0, 2, 2, '#6c7a87');
-  f.rect(11, 0 + y0, 2, 2, blink ? '#ff6b6b' : '#f7b731');
+  f.rect(6, 7 + y0, 1, 3, earCol);
+  f.rect(17, 7 + y0, 1, 3, shade(earCol, -24));
+  if (isMoo) {
+    // Рожки-антенны для Мообота
+    f.rect(8, 1 + y0, 2, 3, earCol);
+    f.rect(14, 1 + y0, 2, 3, earCol);
+    f.px(8, 1 + y0, '#ffffff');
+    f.px(14, 1 + y0, '#ffffff');
+  } else {
+    f.rect(11, 2 + y0, 2, 2, '#6c7a87');
+    f.rect(11, 0 + y0, 2, 2, blink ? '#ff6b6b' : '#f7b731');
+  }
 
   f.outline(0, 0, FW, FH, OUTLINE);
   for (let y = 0; y < FH; y++) {
@@ -490,7 +963,7 @@ function genSkin(s) {
   const cols = 4;
   const c = new Canvas(FW * cols, FH * 2);
   const draw = s.bot
-    ? (ox, oy, st) => drawRobotFrame(c, ox, oy, st)
+    ? (ox, oy, st) => drawRobotFrame(c, ox, oy, s, st)
     : (ox, oy, st) => drawPersonFrame(c, ox, oy, s, st);
 
   // Строка 0: idle (2 кадра — лёгкое дыхание и моргание)

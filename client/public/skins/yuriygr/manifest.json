@@ -1,0 +1,23 @@
+{
+  "id": "yuriygr",
+  "name": "yuriygr · Зелёный геймер",
+  "sheet": "sheet.png",
+  "frameWidth": 24,
+  "frameHeight": 32,
+  "anchor": {
+    "x": 12,
+    "y": 30
+  },
+  "anims": {
+    "idle": {
+      "row": 0,
+      "frames": 2,
+      "fps": 1.5
+    },
+    "walk": {
+      "row": 1,
+      "frames": 4,
+      "fps": 8
+    }
+  }
+}

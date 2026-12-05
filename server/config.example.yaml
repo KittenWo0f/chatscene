@@ -27,7 +27,30 @@ allowed_origins:
 skins:
   default: [winter1, winter2, winter3, winter4]
   bot: robot
-  selectable: [winter1, winter2, winter3, winter4, person1, person2, person3, person4]
+  selectable:
+    - winter1
+    - winter2
+    - winter3
+    - winter4
+    - person1
+    - person2
+    - person3
+    - person4
+    - hrrh2008
+    - breidenbacher
+    - kittenwo0f
+    - flaming_255
+    - garones
+    - alina_kolokol4ik
+    - lyaden_
+    - yuriygr
+    - devka_is_gone
+    - gateau_paresseux
+    - demyanim
+    - al6otros
+    - evglenagreene
+    - moobotsosi
+    - gufather
   private: []                       # закрытые скины (id), доступны админу и тем, кому выданы
 
 emotes:
