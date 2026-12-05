@@ -5,10 +5,13 @@
   "type": "module",
   "workspaces": ["shared", "server", "client"],
   "scripts": {
-    "dev:server": "npm run dev -w server",
-    "dev:client": "npm run dev -w client",
-    "build": "npm run build -w server && npm run build -w client",
+    "dev": "npm run build && node server/dist/main.js",
+    "start": "node server/dist/main.js",
+    "dev:server": "npm run dev -w @chatscene/server",
+    "dev:client": "npm run dev -w @chatscene/client",
+    "build": "npm run build -w @chatscene/server && npm run build -w @chatscene/client",
     "typecheck": "tsc -p shared --noEmit && tsc -p server --noEmit && tsc -p client --noEmit",
+    "lint": "npm run typecheck",
     "test": "vitest run",
     "gen-assets": "node tools/gen-assets.mjs"
   },

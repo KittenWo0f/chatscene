@@ -1,133 +1,134 @@
-import { mkdirSync } from 'node:fs';
-import path from 'node:path';
-import Database from 'better-sqlite3';
+interface UserRecord {
+  userId: string;
+  login: string;
+  displayName: string;
+  skin: string | null;
+  lastLogin: number;
+}
 
-/** Хранилище на SQLite: выбранные скины и права на закрытые скины (ключ — Twitch user id). */
+interface FlagRecord {
+  userId: string;
+  login: string;
+  hidden: boolean;
+  bot: boolean | null;
+}
+
+/** MOCKED — in-memory Store replacing better-sqlite3 (data is lost on container sleep). */
 export class Store {
-  private readonly db: Database.Database;
+  private readonly users = new Map<string, UserRecord>();
+  private readonly flags = new Map<string, FlagRecord>();
+  private readonly settings = new Map<string, string>();
+  private readonly grants = new Map<string, Set<string>>();
 
   constructor(file: string) {
-    if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
-    this.db = new Database(file);
-    this.db.pragma('journal_mode = WAL');
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS users (
-        user_id TEXT PRIMARY KEY,
-        login TEXT NOT NULL,
-        display_name TEXT NOT NULL,
-        skin TEXT,
-        last_login INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS user_flags (
-        user_id TEXT PRIMARY KEY,
-        login TEXT NOT NULL DEFAULT '',
-        hidden INTEGER NOT NULL DEFAULT 0,
-        bot INTEGER
-      );
-      CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS skin_grants (
-        user_id TEXT NOT NULL,
-        skin_id TEXT NOT NULL,
-        PRIMARY KEY (user_id, skin_id)
-      );
-    `);
+    if (file !== ':memory:') {
+      console.warn('[AI Studio] SQLite mocked in-memory (better-sqlite3 stripped) — data will not persist across restarts');
+    }
   }
 
   upsertUser(userId: string, login: string, displayName: string, now: number): void {
-    this.db
-      .prepare(
-        `INSERT INTO users (user_id, login, display_name, last_login) VALUES (?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET login = excluded.login, display_name = excluded.display_name, last_login = excluded.last_login`,
-      )
-      .run(userId, login, displayName, now);
+    const existing = this.users.get(userId);
+    if (existing) {
+      existing.login = login;
+      existing.displayName = displayName;
+      existing.lastLogin = now;
+    } else {
+      this.users.set(userId, { userId, login, displayName, skin: null, lastLogin: now });
+    }
   }
 
   /** Создаёт запись пользователя, если её нет (для админских действий над не входившими). */
   ensureUser(userId: string, login: string, displayName: string): void {
-    this.db.prepare('INSERT OR IGNORE INTO users (user_id, login, display_name, last_login) VALUES (?, ?, ?, 0)').run(userId, login, displayName);
+    if (!this.users.has(userId)) {
+      this.users.set(userId, { userId, login, displayName, skin: null, lastLogin: 0 });
+    }
   }
 
   findUserByLogin(login: string): { id: string; login: string; name: string } | null {
-    const r = this.db.prepare('SELECT user_id, login, display_name FROM users WHERE login = ?').get(login.toLowerCase()) as
-      | { user_id: string; login: string; display_name: string }
-      | undefined;
-    return r ? { id: r.user_id, login: r.login, name: r.display_name } : null;
+    const lower = login.toLowerCase();
+    for (const u of this.users.values()) {
+      if (u.login === lower) return { id: u.userId, login: u.login, name: u.displayName };
+    }
+    return null;
   }
 
   findUserById(userId: string): { id: string; login: string; name: string } | null {
-    const r = this.db.prepare('SELECT user_id, login, display_name FROM users WHERE user_id = ?').get(userId) as
-      | { user_id: string; login: string; display_name: string }
-      | undefined;
-    return r ? { id: r.user_id, login: r.login, name: r.display_name } : null;
+    const u = this.users.get(userId);
+    return u ? { id: u.userId, login: u.login, name: u.displayName } : null;
   }
 
-  private touchFlags(userId: string, login: string): void {
-    this.db
-      .prepare(`INSERT INTO user_flags (user_id, login) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET login = CASE WHEN excluded.login <> '' THEN excluded.login ELSE login END`)
-      .run(userId, login);
+  private touchFlags(userId: string, login: string): FlagRecord {
+    let f = this.flags.get(userId);
+    if (!f) {
+      f = { userId, login, hidden: false, bot: null };
+      this.flags.set(userId, f);
+    } else if (login !== '') {
+      f.login = login;
+    }
+    return f;
   }
 
   setHidden(userId: string, login: string, hidden: boolean): void {
-    this.touchFlags(userId, login);
-    this.db.prepare('UPDATE user_flags SET hidden = ? WHERE user_id = ?').run(hidden ? 1 : 0, userId);
+    const f = this.touchFlags(userId, login);
+    f.hidden = hidden;
   }
 
   /** Ручная пометка бота: true/false — поверх конфига, null — снять пометку. */
   setBotOverride(userId: string, login: string, bot: boolean | null): void {
-    this.touchFlags(userId, login);
-    this.db.prepare('UPDATE user_flags SET bot = ? WHERE user_id = ?').run(bot === null ? null : bot ? 1 : 0, userId);
+    const f = this.touchFlags(userId, login);
+    f.bot = bot;
   }
 
   hiddenUsers(): { id: string; login: string }[] {
-    const rows = this.db.prepare('SELECT user_id, login FROM user_flags WHERE hidden = 1 ORDER BY login').all() as { user_id: string; login: string }[];
-    return rows.map((r) => ({ id: r.user_id, login: r.login }));
+    return [...this.flags.values()]
+      .filter((f) => f.hidden)
+      .sort((a, b) => a.login.localeCompare(b.login))
+      .map((f) => ({ id: f.userId, login: f.login }));
   }
 
   botOverrides(): { id: string; login: string; bot: boolean }[] {
-    const rows = this.db.prepare('SELECT user_id, login, bot FROM user_flags WHERE bot IS NOT NULL ORDER BY login').all() as {
-      user_id: string;
-      login: string;
-      bot: number;
-    }[];
-    return rows.map((r) => ({ id: r.user_id, login: r.login, bot: r.bot === 1 }));
+    return [...this.flags.values()]
+      .filter((f) => f.bot !== null)
+      .sort((a, b) => a.login.localeCompare(b.login))
+      .map((f) => ({ id: f.userId, login: f.login, bot: f.bot! }));
   }
 
   getSkin(userId: string): string | null {
-    const row = this.db.prepare('SELECT skin FROM users WHERE user_id = ?').get(userId) as { skin: string | null } | undefined;
-    return row?.skin ?? null;
+    return this.users.get(userId)?.skin ?? null;
   }
 
   /** Сохраняет выбор скина (null — сброс). Пользователь должен существовать (вошёл хотя бы раз). */
   setSkin(userId: string, skin: string | null): void {
-    this.db.prepare('UPDATE users SET skin = ? WHERE user_id = ?').run(skin, userId);
+    const u = this.users.get(userId);
+    if (u) u.skin = skin;
   }
 
   grantedSkins(userId: string): string[] {
-    const rows = this.db.prepare('SELECT skin_id FROM skin_grants WHERE user_id = ? ORDER BY skin_id').all(userId) as { skin_id: string }[];
-    return rows.map((r) => r.skin_id);
+    return [...(this.grants.get(userId) ?? [])].sort();
   }
 
   grantSkin(userId: string, skinId: string): void {
-    this.db.prepare('INSERT OR IGNORE INTO skin_grants (user_id, skin_id) VALUES (?, ?)').run(userId, skinId);
+    let set = this.grants.get(userId);
+    if (!set) {
+      set = new Set();
+      this.grants.set(userId, set);
+    }
+    set.add(skinId);
   }
 
   revokeSkin(userId: string, skinId: string): void {
-    this.db.prepare('DELETE FROM skin_grants WHERE user_id = ? AND skin_id = ?').run(userId, skinId);
+    this.grants.get(userId)?.delete(skinId);
   }
 
   getSetting(key: string): string | null {
-    const r = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-    return r?.value ?? null;
+    return this.settings.get(key) ?? null;
   }
 
   setSetting(key: string, value: string): void {
-    this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+    this.settings.set(key, value);
   }
 
   close(): void {
-    this.db.close();
+    // no-op for in-memory store
   }
 }

@@ -6,6 +6,7 @@ import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
 
 export interface WsServerOptions {
   allowedOrigins: readonly string[];
+  allowSameOrigin?: boolean;
   trustProxy: boolean;
   connectionsPerIp: number;
   connectsPerMinPerIp: number;
@@ -56,8 +57,8 @@ export class SceneServer {
     this.http.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
   }
 
-  listen(port: number): void {
-    this.http.listen(port, () => console.log(`[ws] слушаю порт ${port}`));
+  listen(port: number, host = '0.0.0.0'): void {
+    this.http.listen(port, host, () => console.log(`[ws] слушаю ${host}:${port}`));
     this.heartbeat = setInterval(() => {
       for (const ws of this.wss.clients) {
         const s = ws as WebSocket & { alive?: boolean };
@@ -99,12 +100,25 @@ export class SceneServer {
     socket.destroy();
   }
 
-  private originAllowed(origin: string | undefined): boolean {
-    return origin !== undefined && this.opt.allowedOrigins.includes(origin);
+  private originAllowed(origin: string | undefined, req: IncomingMessage): boolean {
+    if (origin === undefined) return false;
+    if (this.opt.allowedOrigins.includes(origin)) return true;
+    if (this.opt.allowSameOrigin) {
+      const rawHost = req.headers['x-forwarded-host'] ?? req.headers.host;
+      const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost)?.split(',')[0]?.trim();
+      if (host) {
+        try {
+          if (new URL(origin).host === host) return true;
+        } catch {
+          /* ignore invalid origin */
+        }
+      }
+    }
+    return false;
   }
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
-    if (!this.originAllowed(req.headers.origin)) return this.reject(socket, '403 Forbidden');
+    if (!this.originAllowed(req.headers.origin, req)) return this.reject(socket, '403 Forbidden');
 
     const ip = clientIp(req, this.opt.trustProxy);
     let bucket = this.connectBuckets.get(ip);

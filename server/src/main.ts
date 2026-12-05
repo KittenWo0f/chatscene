@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { PROTOCOL_VERSION, validateLocation, type Location } from '@chatscene/shared';
 import { loadConfig, loadSecrets } from './config.js';
@@ -11,6 +12,55 @@ import { startChatReader } from './net/twitch.js';
 import { ThirdPartyEmotes } from './emotes/providers.js';
 import { createBucket, tryConsume, type Bucket } from './sim/ratelimit.js';
 import { World } from './sim/world.js';
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+function createStaticHandler(distDir: string): (req: IncomingMessage, res: ServerResponse) => boolean {
+  const root = path.resolve(distDir);
+  if (!existsSync(root)) return () => false;
+  return (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+    const rawPath = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (rawPath === '/healthz') return false;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawPath);
+    } catch {
+      res.writeHead(400).end();
+      return true;
+    }
+    const rel = decoded.replace(/^\/+/, '');
+    let target = path.resolve(root, rel || 'index.html');
+    if (target !== root && !target.startsWith(root + path.sep)) {
+      res.writeHead(403).end();
+      return true;
+    }
+    if (!existsSync(target) || !statSync(target).isFile()) {
+      const indexFile = path.join(root, 'index.html');
+      if (!existsSync(indexFile)) return false;
+      target = indexFile;
+    }
+    const ext = path.extname(target).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+    const body = readFileSync(target);
+    res.writeHead(200, { 'content-type': contentType, 'content-length': body.length });
+    if (req.method === 'HEAD') res.end();
+    else res.end(body);
+    return true;
+  };
+}
 
 function loadLocation(dir: string, id: string): Location {
   if (!/^[a-z0-9_-]+$/i.test(id)) throw new Error(`Недопустимый id локации: ${id}`);
@@ -26,7 +76,7 @@ async function main(): Promise<void> {
   const locationIds = [...new Set([config.location, ...(config.locations ?? [])])];
   const locations = new Map(locationIds.map((id) => [id, loadLocation(locationsDir, id)] as const));
   if (config.allowed_origins.length === 0) {
-    console.warn('[warn] allowed_origins пуст: все WebSocket-подключения будут отклонены');
+    console.warn('[warn] allowed_origins пуст: будут разрешены только same-origin подключения');
   }
 
   const secrets = loadSecrets();
@@ -96,7 +146,7 @@ async function main(): Promise<void> {
   // Восстанавливаем скрытых и ручные пометки ботов.
   for (const u of store.hiddenUsers()) world.setHidden(u.id, true);
   for (const b of store.botOverrides()) world.setBotOverride(b.id, b.bot);
-  const httpHandler = authEnabled
+  const authHandler = authEnabled
     ? createAuthHandler({
         clientId: secrets.twitchClientId!,
         clientSecret: secrets.twitchClientSecret!,
@@ -106,34 +156,46 @@ async function main(): Promise<void> {
         sessionTtlMs: config.session_ttl_days * 86_400_000,
       })
     : undefined;
+  const staticHandler = createStaticHandler(process.env.CLIENT_DIST_DIR ?? 'client/dist');
+  const httpHandler = (req: IncomingMessage, res: ServerResponse): boolean => {
+    if (authHandler?.(req, res)) return true;
+    return staticHandler(req, res);
+  };
 
   const server = new SceneServer({
     allowedOrigins: config.allowed_origins,
+    allowSameOrigin: true,
     trustProxy: config.trust_proxy,
     connectionsPerIp: config.limits.connections_per_ip,
     connectsPerMinPerIp: config.limits.connects_per_min_per_ip,
     hello: () => ({ type: 'hello', protocol: PROTOCOL_VERSION, location: world.locationId, tickMs }),
-    ...(httpHandler ? { httpHandler } : {}),
+    httpHandler,
     onClientMessage: (conn, msg) => {
       void Promise.resolve(handler.handle(conn, msg)).catch((err: unknown) => console.error('[handler]', err));
     },
     currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), characters: world.snapshot() }),
   });
-  server.listen(config.port);
+  const port = Number(process.env.PORT) || config.port || 3000;
+  server.listen(port, '0.0.0.0');
 
   // Ограничение частоты сообщений одного пользователя, попадающих в симуляцию.
   const userBuckets = new Map<string, Bucket>();
-  const stopChat = await startChatReader(config.channel, (m) => {
-    const now = Date.now();
-    let b = userBuckets.get(m.userId);
-    if (!b) {
-      b = createBucket(config.limits.user_msgs_per_10s, config.limits.user_msgs_per_10s / 10, now);
-      userBuckets.set(m.userId, b);
-    }
-    if (!tryConsume(b, now)) return;
-    if (m.channelId) void thirdParty.setChannelId(m.channelId);
-    world.onChat({ ...m, now });
-  }, config.emotes.twitch);
+  let stopChat = (): void => {};
+  try {
+    stopChat = await startChatReader(config.channel, (m) => {
+      const now = Date.now();
+      let b = userBuckets.get(m.userId);
+      if (!b) {
+        b = createBucket(config.limits.user_msgs_per_10s, config.limits.user_msgs_per_10s / 10, now);
+        userBuckets.set(m.userId, b);
+      }
+      if (!tryConsume(b, now)) return;
+      if (m.channelId) void thirdParty.setChannelId(m.channelId);
+      world.onChat({ ...m, now });
+    }, config.emotes.twitch);
+  } catch (err) {
+    console.warn('[twitch] не удалось запустить чтение чата:', err instanceof Error ? err.message : err);
+  }
 
   const timer = setInterval(() => {
     const now = Date.now();

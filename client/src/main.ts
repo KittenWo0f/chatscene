@@ -14,7 +14,8 @@ function serverUrl(): string {
     const q = new URLSearchParams(window.location.search).get('server');
     if (q) return q;
   }
-  return (import.meta.env.VITE_SERVER_URL as string | undefined) ?? 'ws://localhost:8080';
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return (import.meta.env.VITE_SERVER_URL as string | undefined) ?? `${proto}//${window.location.host}`;
 }
 
 const statusEl = document.getElementById('status')!;

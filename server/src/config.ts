@@ -9,7 +9,7 @@ const ConfigSchema = z.object({
   location: z.string().default('town'),
   /** Доступные локации (id файлов в shared/locations); по умолчанию — только `location`. */
   locations: z.array(z.string()).optional(),
-  port: z.number().int().default(8080),
+  port: z.number().int().default(3000),
   /** Доверять X-Forwarded-For (за обратным прокси / туннелем). */
   trust_proxy: z.boolean().default(false),
   /** Публичный https-адрес сервера (для redirect_uri Twitch: <public_url>/auth/callback). */
@@ -94,7 +94,12 @@ export function loadConfig(path: string): Config {
   try {
     text = readFileSync(path, 'utf8');
   } catch {
-    throw new Error(`Не найден конфиг ${path}. Скопируйте config.example.yaml в config.yaml.`);
+    try {
+      text = readFileSync('server/config.example.yaml', 'utf8');
+      console.warn(`[warn] Конфиг ${path} не найден — использую server/config.example.yaml`);
+    } catch {
+      throw new Error(`Не найден конфиг ${path}. Скопируйте config.example.yaml в config.yaml.`);
+    }
   }
   return parseConfig(text);
 }
