@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import { isWalkable } from '@chatscene/shared';
+import { makeWorld, run, say, town } from './helpers.js';
+
+describe('присутствие', () => {
+  it('персонаж появляется на входе по первому сообщению', () => {
+    const w = makeWorld();
+    say(w, '1', 'привет', 0);
+    const [c] = w.snapshot();
+    expect(c).toMatchObject({ id: '1', x: town.entrance.x, y: town.entrance.y, b: null });
+  });
+
+  it('идёт к точке простоя и остаётся в проходимой зоне', () => {
+    const w = makeWorld();
+    say(w, '1', 'привет', 0);
+    run(w, 0, 20_000);
+    const c = w.snapshot()[0]!;
+    expect(isWalkable(town, c)).toBe(true);
+    expect(c.a).toBe('idle');
+  });
+
+  it('молчание дольше TTL: уходит к выходу и исчезает; сообщение продлевает присутствие', () => {
+    const w = makeWorld({ presenceTtlMs: 10_000 });
+    say(w, '1', 'a', 0);
+    say(w, '2', 'b', 0);
+    let t = run(w, 0, 8000);
+    say(w, '1', 'ещё я', t); // продлевает
+    t = run(w, t, 5000); // 13с: 2 ушёл (молчал >10с), 1 ещё нет
+    expect(w.has('2')).toBe(true); // уходящий пока виден
+    expect(w.activeCount).toBe(1);
+    run(w, t, 30_000);
+    expect(w.has('2')).toBe(false);
+  });
+
+  it('при превышении лимита остаются самые недавно писавшие', () => {
+    const w = makeWorld({ maxCharacters: 2 });
+    say(w, '1', 'a', 0);
+    say(w, '2', 'b', 1000);
+    say(w, '3', 'c', 2000);
+    expect(w.activeCount).toBe(2);
+    run(w, 2000, 60_000);
+    expect(w.has('1')).toBe(false);
+    expect(w.has('2') && w.has('3')).toBe(true);
+  });
+
+  it('боты получают скин-робот, люди — детерминированный скин', () => {
+    const w = makeWorld();
+    w.onChat({ userId: '9', login: 'MooBot', displayName: 'MooBot', text: 'hi', now: 0 });
+    say(w, '1', 'hi', 0);
+    const snap = Object.fromEntries(w.snapshot().map((c) => [c.id, c.skin]));
+    expect(snap['9']).toBe('robot');
+    expect(['person1', 'person2']).toContain(snap['1']);
+    const w2 = makeWorld();
+    say(w2, '1', 'x', 0);
+    expect(w2.snapshot()[0]!.skin).toBe(snap['1']);
+  });
+});
+
+describe('облачка', () => {
+  it('очередь: сообщения показываются по очереди, потом исчезают', () => {
+    const w = makeWorld();
+    say(w, '1', 'первое', 0);
+    say(w, '1', 'второе', 0);
+    w.tick(0);
+    expect(w.snapshot()[0]!.b).toBe('первое');
+    let t = run(w, 0, 1000);
+    expect(w.snapshot()[0]!.b).toBe('первое');
+    t = run(w, t, 3000);
+    expect(w.snapshot()[0]!.b).toBe('второе');
+    run(w, t, 5000);
+    expect(w.snapshot()[0]!.b).toBeNull();
+  });
+
+  it('длинный текст обрезается по лимиту', () => {
+    const w = makeWorld({ bubbleMaxChars: 10 });
+    say(w, '1', 'x'.repeat(50), 0);
+    w.tick(0);
+    expect(Array.from(w.snapshot()[0]!.b!).length).toBe(10);
+  });
+});
+
+describe('теги и группы', () => {
+  it('@тег создаёт группу, участники встают по кругу лицом к центру', () => {
+    const w = makeWorld();
+    say(w, '1', 'a', 0);
+    say(w, '2', 'b', 0);
+    let t = run(w, 0, 20_000);
+    say(w, '1', '@user2 привет', t);
+    t = run(w, t, 30_000);
+    expect(w.groupMembers()).toEqual([['1', '2']]);
+    const [a, b] = w.snapshot();
+    expect(a!.g).toBe(b!.g);
+    expect(a!.g).not.toBeNull();
+    const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+    expect(d).toBeGreaterThan(10);
+    expect(d).toBeLessThan(60);
+    // лицом друг к другу
+    const left = a!.x < b!.x ? a! : b!;
+    const right = left === a ? b! : a!;
+    expect(left.f).toBe('r');
+    expect(right.f).toBe('l');
+  });
+
+  it('тег на отсутствующего на сцене не создаёт группу', () => {
+    const w = makeWorld();
+    say(w, '1', '@user2 привет', 0);
+    run(w, 0, 10_000);
+    expect(w.groupMembers()).toEqual([]);
+  });
+
+  it('reply связывает так же, как @', () => {
+    const w = makeWorld();
+    say(w, '1', 'a', 0);
+    say(w, '2', 'b', 0);
+    say(w, '2', 'ответ', 100, 'user1');
+    run(w, 100, 10_000);
+    expect(w.groupMembers()).toEqual([['1', '2']]);
+  });
+
+  it('когда связь протухает, группа распадается; участники расходятся по своим точкам', () => {
+    const w = makeWorld({ tagLinkTtlMs: 20_000 });
+    say(w, '1', 'a', 0);
+    say(w, '2', 'b', 0);
+    let t = run(w, 0, 15_000);
+    say(w, '1', '@user2', t);
+    t = run(w, t, 10_000);
+    expect(w.groupMembers()).toHaveLength(1);
+    t = run(w, t, 60_000);
+    expect(w.groupMembers()).toEqual([]);
+    expect(w.snapshot().every((c) => c.g === null)).toBe(true);
+  });
+
+  it('гистерезис: перестроение групп не чаще заданного интервала', () => {
+    const w = makeWorld({ groupRebalanceMs: 5000 });
+    for (const id of ['1', '2', '3', '4']) say(w, id, 'x', 0);
+    let t = run(w, 0, 10_000);
+    say(w, '1', '@user2', t);
+    t = run(w, t, 400); // группа 1-2 применилась сразу (давно не было перестроений)
+    expect(w.groupMembers()).toEqual([['1', '2']]);
+    say(w, '3', '@user4', t);
+    t = run(w, t, 2000); // < 5 с с прошлого применения — новая группа ждёт
+    expect(w.groupMembers()).toEqual([['1', '2']]);
+    run(w, t, 4000);
+    expect(w.groupMembers()).toEqual([['1', '2'], ['3', '4']]);
+  });
+
+  it('связь A-B и B-C даёт общую группу из трёх; id группы сохраняется при росте', () => {
+    const w = makeWorld({ groupRebalanceMs: 1000 });
+    for (const id of ['1', '2', '3']) say(w, id, 'x', 0);
+    let t = run(w, 0, 10_000);
+    say(w, '1', '@user2', t);
+    t = run(w, t, 2000);
+    const gid = w.groupOf('1');
+    expect(gid).not.toBeNull();
+    say(w, '2', '@user3', t);
+    run(w, t, 3000);
+    expect(w.groupMembers()).toEqual([['1', '2', '3']]);
+    expect(w.groupOf('1')).toBe(gid);
+  });
+
+  it('уходящий персонаж покидает группу', () => {
+    const w = makeWorld({ presenceTtlMs: 15_000, tagLinkTtlMs: 600_000, groupRebalanceMs: 1000 });
+    for (const id of ['1', '2', '3']) say(w, id, 'x', 0);
+    say(w, '1', '@user2 @user3', 100);
+    let t = run(w, 100, 10_000);
+    expect(w.groupMembers()).toEqual([['1', '2', '3']]);
+    say(w, '1', 'я тут', t);
+    say(w, '2', 'и я', t);
+    t = run(w, t, 10_000); // 3 молчит > 15с и уходит
+    t = run(w, t, 5000);
+    expect(w.groupMembers()).toEqual([['1', '2']]);
+  });
+});

@@ -1,0 +1,188 @@
+/**
+ * Протокол обмена сервер → клиент по WebSocket.
+ * Все сообщения — JSON; клиент ничего не отправляет на этапе 1
+ * (на этапе 3 добавится `auth`).
+ */
+
+import type { BubbleEmote } from './emotes.js';
+
+/** Версия протокола: клиент сравнивает с `hello.protocol`. */
+export const PROTOCOL_VERSION = 1;
+
+/** Направление взгляда (спрайты зеркалятся по горизонтали). */
+export type Facing = 'l' | 'r';
+
+/** Состояние анимации персонажа. */
+export type AnimName = 'idle' | 'walk';
+
+/** Персонаж на сцене, как его видит клиент. */
+export interface CharacterView {
+  /** Twitch user id (строка). */
+  id: string;
+  /** Отображаемое имя. */
+  name: string;
+  /** Идентификатор скина из каталога. */
+  skin: string;
+  /** Координаты в пикселях локации. */
+  x: number;
+  y: number;
+  f: Facing;
+  a: AnimName;
+  /** Идентификатор группы или null. */
+  g: string | null;
+  /** Текст активного облачка или null. */
+  b: string | null;
+  /** Эмоуты внутри текста облачка (позиции в кодпоинтах `b`). Отсутствует, если эмоутов нет. */
+  be?: BubbleEmote[];
+}
+
+export interface HelloMessage {
+  type: 'hello';
+  protocol: number;
+  /** Идентификатор локации (имя JSON в /shared/locations). */
+  location: string;
+  /** Период тика сервера, мс. */
+  tickMs: number;
+}
+
+export interface SnapshotMessage {
+  type: 'snapshot';
+  /** Серверное время, мс. */
+  t: number;
+  characters: CharacterView[];
+}
+
+export interface ErrorMessage {
+  type: 'error';
+  code: 'origin' | 'rate_limit' | 'protocol' | 'auth' | 'forbidden';
+  message: string;
+}
+
+/** Данные текущего пользователя после успешной авторизации. */
+export interface MeMessage {
+  type: 'me';
+  userId: string;
+  login: string;
+  name: string;
+  /** Текущий выбранный скин (или null — используется скин по умолчанию). */
+  skin: string | null;
+  /** Скины, доступные этому пользователю для выбора (закрытые — только выданные). */
+  skins: string[];
+  admin: boolean;
+}
+
+/** Результат административного действия. */
+export interface AdminResultMessage {
+  type: 'adminResult';
+  ok: boolean;
+  message: string;
+}
+
+/** Состояние для админ-панели (только админам). */
+export interface AdminStateMessage {
+  type: 'adminState';
+  /** Все скины каталога (включая закрытые и скин ботов). */
+  skins: string[];
+  privateSkins: string[];
+  hidden: { id: string; login: string }[];
+  /** Доступные локации и текущая. */
+  locations: string[];
+  location: string;
+  /** Ручные пометки бота: bot=true — «бот», bot=false — «не бот» (поверх списка из конфига). */
+  bots: { id: string; login: string; bot: boolean }[];
+}
+
+export type ServerMessage = HelloMessage | SnapshotMessage | ErrorMessage | MeMessage | AdminResultMessage | AdminStateMessage;
+
+/** Цель админ-действия: Twitch user id или логин. */
+export type AdminTarget = { userId: string } | { login: string };
+
+export type AdminAction =
+  | { kind: 'setSkin'; skin: string }
+  | { kind: 'resetSkin' }
+  | { kind: 'setBot'; bot: boolean | null }
+  | { kind: 'hide'; hidden: boolean }
+  | { kind: 'kick' }
+  | { kind: 'grant'; skin: string; grant: boolean }
+  | { kind: 'setLocation'; location: string };
+
+/** Сообщения клиент → сервер. */
+export type ClientMessage =
+  | { type: 'auth'; token: string }
+  | { type: 'setSkin'; skin: string }
+  | { type: 'admin'; target: AdminTarget; action: AdminAction };
+
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Идентификатор скина: безопасные символы, до 64 знаков. */
+export function isSkinId(v: unknown): v is string {
+  return typeof v === 'string' && ID_RE.test(v);
+}
+
+/** Строгий разбор входящего сообщения клиента на сервере. */
+export function parseClientMessage(raw: string): ClientMessage | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof data !== 'object' || data === null) return null;
+  const m = data as { type?: unknown; token?: unknown; skin?: unknown };
+  if (m.type === 'auth' && typeof m.token === 'string' && m.token.length > 0 && m.token.length <= 1024) {
+    return { type: 'auth', token: m.token };
+  }
+  if (m.type === 'setSkin' && isSkinId(m.skin)) return { type: 'setSkin', skin: m.skin };
+  if (m.type === 'admin') {
+    const target = parseTarget((data as { target?: unknown }).target);
+    const action = parseAction((data as { action?: unknown }).action);
+    if (target && action) return { type: 'admin', target, action };
+  }
+  return null;
+}
+
+function parseTarget(v: unknown): AdminTarget | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const t = v as { userId?: unknown; login?: unknown };
+  if (typeof t.userId === 'string' && /^\d{1,20}$/.test(t.userId)) return { userId: t.userId };
+  if (typeof t.login === 'string' && /^\w{1,25}$/.test(t.login)) return { login: t.login.toLowerCase() };
+  return null;
+}
+
+function parseAction(v: unknown): AdminAction | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const a = v as { kind?: unknown; skin?: unknown; bot?: unknown; hidden?: unknown; grant?: unknown; location?: unknown };
+  switch (a.kind) {
+    case 'setSkin':
+      return isSkinId(a.skin) ? { kind: 'setSkin', skin: a.skin } : null;
+    case 'resetSkin':
+    case 'kick':
+      return { kind: a.kind };
+    case 'setBot':
+      return typeof a.bot === 'boolean' || a.bot === null ? { kind: 'setBot', bot: a.bot } : null;
+    case 'hide':
+      return typeof a.hidden === 'boolean' ? { kind: 'hide', hidden: a.hidden } : null;
+    case 'grant':
+      return isSkinId(a.skin) && typeof a.grant === 'boolean' ? { kind: 'grant', skin: a.skin, grant: a.grant } : null;
+    case 'setLocation':
+      return isSkinId(a.location) ? { kind: 'setLocation', location: a.location } : null;
+    default:
+      return null;
+  }
+}
+
+/** Строгий разбор входящего JSON на клиенте. Возвращает null, если формат неверен. */
+export function parseServerMessage(raw: string): ServerMessage | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof data !== 'object' || data === null) return null;
+  const m = data as { type?: unknown };
+  if (m.type === 'hello' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'adminState') {
+    return data as ServerMessage;
+  }
+  return null;
+}

@@ -1,0 +1,12 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    env_file: .env            # TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, SESSION_SECRET (с этапа 3)
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data      # SQLite (с этапа 3)
+    ports:
+      - "127.0.0.1:8080:8080" # наружу — через обратный прокси с HTTPS (Caddy/nginx) или туннель

@@ -1,0 +1,25 @@
+# Fly.io: fly launch --no-deploy --copy-config -c deploy/fly.toml ; fly volumes create data --size 1
+# fly secrets set TWITCH_CLIENT_ID=... TWITCH_CLIENT_SECRET=... SESSION_SECRET=...
+# Запускать из корня репозитория: fly deploy -c deploy/fly.toml
+app = "chatscene"
+primary_region = "fra"
+
+[build]
+  dockerfile = "../server/Dockerfile"
+
+[env]
+  CONFIG_PATH = "/app/config.yaml"
+
+[[files]]
+  guest_path = "/app/config.yaml"
+  local_path = "../config.yaml"
+
+[[mounts]]
+  source = "data"
+  destination = "/app/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"   # чат читается постоянно — машина не должна засыпать
+  min_machines_running = 1

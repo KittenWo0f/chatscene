@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { parseClientMessage, type ServerMessage } from '@chatscene/shared';
+import { createSessionToken } from '../src/auth/token.js';
+import { ClientHandler, type Conn } from '../src/net/clientHandler.js';
+import type { SkinCatalog } from '../src/skins.js';
+import { Store } from '../src/store/store.js';
+import { makeWorld, run, say } from './helpers.js';
+
+const cat: SkinCatalog = { defaults: ['p1', 'p2'], selectable: ['p1', 'p2'], private: ['gold'], bot: 'robot' };
+const secret = 'y'.repeat(32);
+
+function setup() {
+  const store = new Store(':memory:');
+  const world = makeWorld({ skinLookup: (id) => store.getSkin(id) });
+  const h = new ClientHandler({
+    store,
+    catalog: cat,
+    adminIds: new Set(['1']),
+    sessionSecret: secret,
+    applySkin: (id, s) => world.setSkin(id, s),
+    scene: {
+      find: (t) => world.find(t),
+      setHidden: (id, v) => world.setHidden(id, v),
+      kick: (id) => world.kick(id),
+      setBot: (id, b) => world.setBotOverride(id, b),
+    },
+    resolveLogin: async (login) => (login === 'remote' ? { id: '500', login: 'remote', displayName: 'Remote' } : null),
+    now: () => 1000,
+  });
+  const mk = (uid: string) => {
+    const out: ServerMessage[] = [];
+    const conn: Conn = { send: (m) => out.push(m), session: null };
+    h.handle(conn, { type: 'auth', token: createSessionToken({ uid, login: 'user' + uid, name: 'U' + uid }, secret, 1000, 60_000) });
+    return { conn, out };
+  };
+  return { store, world, h, mk };
+}
+const result = (out: ServerMessage[]) => out.filter((m) => m.type === 'adminResult').at(-1) as { ok: boolean; message: string };
+
+describe('админ-действия', () => {
+  it('обычному пользователю админ-сообщения запрещены; админ получает adminState', async () => {
+    const { h, mk } = setup();
+    const user = mk('2');
+    await h.handle(user.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'kick' } });
+    expect(user.out.at(-1)).toMatchObject({ type: 'error', code: 'forbidden' });
+    const admin = mk('1');
+    expect(admin.out.map((m) => m.type)).toEqual(['me', 'adminState']);
+    expect(admin.out[1]).toMatchObject({ skins: ['p1', 'p2', 'gold', 'robot'], privateSkins: ['gold'] });
+  });
+
+  it('назначить закрытый скин по логину тому, кто на сцене; сброс', async () => {
+    const { h, mk, world, store } = setup();
+    const a = mk('1');
+    say(world, '7', 'hi', 0);
+    await h.handle(a.conn, { type: 'admin', target: { login: 'user7' }, action: { kind: 'setSkin', skin: 'gold' } });
+    expect(result(a.out).ok).toBe(true);
+    expect(world.snapshot()[0]!.skin).toBe('gold');
+    expect(store.getSkin('7')).toBe('gold');
+    await h.handle(a.conn, { type: 'admin', target: { userId: '7' }, action: { kind: 'resetSkin' } });
+    expect(store.getSkin('7')).toBeNull();
+    expect(['person1', 'person2']).toContain(world.snapshot()[0]!.skin);
+  });
+
+  it('логин вне сцены резолвится через Helix; неизвестный скин и неизвестный логин — ошибка', async () => {
+    const { h, mk, store } = setup();
+    const a = mk('1');
+    await h.handle(a.conn, { type: 'admin', target: { login: 'remote' }, action: { kind: 'setSkin', skin: 'gold' } });
+    expect(result(a.out).ok).toBe(true);
+    expect(store.getSkin('500')).toBe('gold'); // запись создана для ещё не входившего
+    await h.handle(a.conn, { type: 'admin', target: { login: 'remote' }, action: { kind: 'setSkin', skin: 'nope' } });
+    expect(result(a.out)).toMatchObject({ ok: false, message: 'Неизвестный скин' });
+    await h.handle(a.conn, { type: 'admin', target: { login: 'ghost' }, action: { kind: 'kick' } });
+    expect(result(a.out)).toMatchObject({ ok: false });
+  });
+
+  it('пометка бота: робот и обратно; пометка переживает в store', async () => {
+    const { h, mk, world, store } = setup();
+    const a = mk('1');
+    say(world, '7', 'hi', 0);
+    await h.handle(a.conn, { type: 'admin', target: { userId: '7' }, action: { kind: 'setBot', bot: true } });
+    expect(world.snapshot()[0]!.skin).toBe('robot');
+    expect(store.botOverrides()).toEqual([{ id: '7', login: 'user7', bot: true }]);
+    await h.handle(a.conn, { type: 'admin', target: { userId: '7' }, action: { kind: 'setBot', bot: null } });
+    expect(world.snapshot()[0]!.skin).not.toBe('robot');
+    expect(store.botOverrides()).toEqual([]);
+  });
+
+  it('скрыть: исчезает сразу и не появляется снова; показать — возвращается', async () => {
+    const { h, mk, world, store } = setup();
+    const a = mk('1');
+    say(world, '7', 'hi', 0);
+    await h.handle(a.conn, { type: 'admin', target: { userId: '7' }, action: { kind: 'hide', hidden: true } });
+    expect(world.has('7')).toBe(false);
+    say(world, '7', 'ещё', 10);
+    expect(world.has('7')).toBe(false);
+    expect(store.hiddenUsers()).toEqual([{ id: '7', login: 'user7' }]);
+    await h.handle(a.conn, { type: 'admin', target: { userId: '7' }, action: { kind: 'hide', hidden: false } });
+    say(world, '7', 'я снова', 20);
+    expect(world.has('7')).toBe(true);
+  });
+
+  it('kick: уходит к выходу, но не мгновенно', async () => {
+    const { h, mk, world } = setup();
+    const a = mk('1');
+    say(world, '7', 'hi', 0);
+    run(world, 0, 5000);
+    await h.handle(a.conn, { type: 'admin', target: { userId: '7' }, action: { kind: 'kick' } });
+    expect(world.activeCount).toBe(0);
+    expect(world.has('7')).toBe(true);
+    run(world, 5000, 40_000);
+    expect(world.has('7')).toBe(false);
+  });
+
+  it('выдача и отзыв доступа к закрытому скину; обычный скин выдать нельзя', async () => {
+    const { h, mk, store } = setup();
+    const a = mk('1');
+    await h.handle(a.conn, { type: 'admin', target: { userId: '9' }, action: { kind: 'grant', skin: 'gold', grant: true } });
+    expect(store.grantedSkins('9')).toEqual(['gold']);
+    const u = mk('9');
+    expect(u.out[0]).toMatchObject({ skins: ['p1', 'p2', 'gold'] });
+    await h.handle(a.conn, { type: 'admin', target: { userId: '9' }, action: { kind: 'grant', skin: 'gold', grant: false } });
+    expect(store.grantedSkins('9')).toEqual([]);
+    await h.handle(a.conn, { type: 'admin', target: { userId: '9' }, action: { kind: 'grant', skin: 'p1', grant: true } });
+    expect(result(a.out).ok).toBe(false);
+  });
+});
+
+describe('разбор админ-сообщений', () => {
+  const ok = (o: unknown) => parseClientMessage(JSON.stringify(o));
+  it('принимает корректные и отклоняет мусор', () => {
+    expect(ok({ type: 'admin', target: { login: 'Bob_1' }, action: { kind: 'kick' } })).toEqual({
+      type: 'admin',
+      target: { login: 'bob_1' },
+      action: { kind: 'kick' },
+    });
+    expect(ok({ type: 'admin', target: { userId: '123' }, action: { kind: 'setBot', bot: null } })).not.toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'a b' }, action: { kind: 'kick' } })).toBeNull();
+    expect(ok({ type: 'admin', target: { userId: 'abc' }, action: { kind: 'kick' } })).toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'a' }, action: { kind: 'format' } })).toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'a' }, action: { kind: 'setSkin', skin: '../x' } })).toBeNull();
+  });
+});

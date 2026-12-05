@@ -1,0 +1,5 @@
+# VPS: Caddy сам получает сертификат Let's Encrypt и проксирует WebSocket на контейнер.
+# В config.yaml сервера: trust_proxy: true, public_url: https://chat.example.com
+chat.example.com {
+	reverse_proxy 127.0.0.1:8080
+}

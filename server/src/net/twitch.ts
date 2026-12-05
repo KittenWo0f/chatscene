@@ -1,0 +1,56 @@
+import { twitchEmoteUrl } from '@chatscene/shared';
+import { ChatClient } from '@twurple/chat';
+import type { EmoteRange } from '../sim/bubbles.js';
+
+export interface IncomingChat {
+  userId: string;
+  login: string;
+  displayName: string;
+  text: string;
+  replyToLogin: string | null;
+  /** Эмоуты Twitch из IRC-тегов (если включены). */
+  emotes: EmoteRange[];
+  /** Id канала (room-id) — нужен для эмоутов 7TV/BTTV. */
+  channelId: string | null;
+}
+
+/** Разбор тега emotes: Map<id, ['0-4', ...]> → диапазоны с URL; некорректные пропускаются. */
+export function parseEmoteOffsets(offsets: ReadonlyMap<string, readonly string[]>): EmoteRange[] {
+  const out: EmoteRange[] = [];
+  for (const [id, list] of offsets) {
+    const url = twitchEmoteUrl(id);
+    if (!url) continue;
+    for (const item of list) {
+      const m = /^(\d+)-(\d+)$/.exec(item);
+      if (m) out.push({ start: Number(m[1]), end: Number(m[2]), url });
+    }
+  }
+  return out;
+}
+
+/**
+ * Анонимное чтение чата по IRC (justinfan-логин, токен не нужен).
+ * Возвращает функцию остановки.
+ */
+export async function startChatReader(channel: string, onMessage: (m: IncomingChat) => void, withEmotes = true): Promise<() => void> {
+  const client = new ChatClient({ channels: [channel] });
+  client.onMessage((_channel, user, text, msg) => {
+    const userId = msg.userInfo.userId;
+    if (!userId) return;
+    onMessage({
+      userId,
+      login: user,
+      displayName: msg.userInfo.displayName || user,
+      text,
+      replyToLogin: msg.parentMessageUserName ?? null,
+      emotes: withEmotes ? parseEmoteOffsets(msg.emoteOffsets) : [],
+      channelId: msg.channelId ?? null,
+    });
+  });
+  client.onConnect(() => console.log(`[twitch] подключено к #${channel} (анонимно)`));
+  client.onDisconnect((manually, reason) => {
+    if (!manually) console.warn('[twitch] отключено:', reason?.message ?? 'неизвестно');
+  });
+  client.connect();
+  return () => client.quit();
+}

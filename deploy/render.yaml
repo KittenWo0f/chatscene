@@ -1,0 +1,22 @@
+# Render: подключите репозиторий как Blueprint. config.yaml загрузите как Secret File
+# (будет доступен как /etc/secrets/config.yaml). Для SQLite нужен платный план с диском.
+services:
+  - type: web
+    name: chatscene-server
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: CONFIG_PATH
+        value: /etc/secrets/config.yaml
+      - key: TWITCH_CLIENT_ID
+        sync: false
+      - key: TWITCH_CLIENT_SECRET
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+    disk:
+      name: data
+      mountPath: /app/data
+      sizeGB: 1
