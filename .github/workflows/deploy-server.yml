@@ -38,7 +38,14 @@ jobs:
           VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
         run: |
           set -euo pipefail
-          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+          HOST="$(printf '%s' "$VPS_HOST" | tr -d '[:space:]')"
+          USER_NAME="$(printf '%s' "$VPS_USER" | tr -d '[:space:]')"
+          PORT="$(printf '%s' "${VPS_PORT:-22}" | tr -d '[:space:]')"
+          PORT="${PORT:-22}"
+          APP_DIR="$(printf '%s' "${VPS_APP_DIR:-/opt/chatscene}" | tr -d '\r\n')"
+          APP_DIR="${APP_DIR:-/opt/chatscene}"
+
+          if [ -z "$HOST" ] || [ -z "$USER_NAME" ] || [ -z "$VPS_SSH_KEY" ]; then
             echo "Ошибка: не заданы секреты VPS_HOST, VPS_USER или VPS_SSH_KEY в Settings -> Secrets -> Actions." >&2
             exit 1
           fi
@@ -47,19 +54,18 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
-          if ! ssh-keygen -y -P "" -f ~/.ssh/id_deploy >/dev/null 2>&1; then
+          if ! ssh-keygen -y -P "" -f ~/.ssh/id_deploy > ~/.ssh/id_deploy.pub 2>/dev/null; then
             echo "Ошибка: невалидный приватный ключ VPS_SSH_KEY (либо ключ с парольной фразой, либо скопирован не целиком)." >&2
             exit 1
           fi
+          echo "Deploy key fingerprint: $(ssh-keygen -lf ~/.ssh/id_deploy.pub)"
 
-          PORT="${VPS_PORT:-22}"
-          APP_DIR="${VPS_APP_DIR:-/opt/chatscene}"
-
+          set +e
           ssh -i ~/.ssh/id_deploy -p "$PORT" \
             -o BatchMode=yes \
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=accept-new \
-            "$VPS_USER@$VPS_HOST" bash -s -- "$APP_DIR" << 'EOF'
+            "$USER_NAME@$HOST" bash -s -- "$APP_DIR" << 'EOF'
             set -euo pipefail
             APP_DIR="$1"
             cd "$APP_DIR"
@@ -74,3 +80,11 @@ jobs:
               sudo -n systemctl is-active --quiet chatscene
             fi
           EOF
+          status=$?
+          set -e
+
+          if [ "$status" -ne 0 ]; then
+            echo "Host key fingerprint:" >&2
+            ssh-keygen -lf ~/.ssh/known_hosts 2>/dev/null || true
+            exit "$status"
+          fi
