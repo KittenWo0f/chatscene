@@ -1,0 +1,62 @@
+name: Deploy server to VPS
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', 'shared/**', 'package*.json', '.github/workflows/deploy-server.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+
+          PORT="${VPS_PORT:-22}"
+          APP_DIR="${VPS_APP_DIR:-/opt/chatscene}"
+
+          ssh -i ~/.ssh/id_deploy -p "$PORT" -o StrictHostKeyChecking=accept-new "$VPS_USER@$VPS_HOST" bash -s -- "$APP_DIR" << 'EOF'
+            set -euo pipefail
+            APP_DIR="$1"
+            cd "$APP_DIR"
+            git pull --ff-only
+            npm install --no-audit --no-fund
+            npm run build -w @chatscene/server
+            if [ "$(id -u)" -eq 0 ]; then
+              systemctl restart chatscene
+              systemctl is-active --quiet chatscene
+            else
+              sudo -n systemctl restart chatscene
+              sudo -n systemctl is-active --quiet chatscene
+            fi
+          EOF
