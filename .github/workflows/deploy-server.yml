@@ -17,8 +17,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install
@@ -38,14 +38,28 @@ jobs:
           VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
         run: |
           set -euo pipefail
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "Ошибка: не заданы секреты VPS_HOST, VPS_USER или VPS_SSH_KEY в Settings -> Secrets -> Actions." >&2
+            exit 1
+          fi
+
           install -d -m 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
+
+          if ! ssh-keygen -y -P "" -f ~/.ssh/id_deploy >/dev/null 2>&1; then
+            echo "Ошибка: невалидный приватный ключ VPS_SSH_KEY (либо ключ с парольной фразой, либо скопирован не целиком)." >&2
+            exit 1
+          fi
 
           PORT="${VPS_PORT:-22}"
           APP_DIR="${VPS_APP_DIR:-/opt/chatscene}"
 
-          ssh -i ~/.ssh/id_deploy -p "$PORT" -o StrictHostKeyChecking=accept-new "$VPS_USER@$VPS_HOST" bash -s -- "$APP_DIR" << 'EOF'
+          ssh -i ~/.ssh/id_deploy -p "$PORT" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=accept-new \
+            "$VPS_USER@$VPS_HOST" bash -s -- "$APP_DIR" << 'EOF'
             set -euo pipefail
             APP_DIR="$1"
             cd "$APP_DIR"
