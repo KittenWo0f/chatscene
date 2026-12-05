@@ -21,6 +21,34 @@ npm test
 В dev параметр `?server=ws://host:port` переопределяет адрес сервера. В production адрес задаётся
 только при сборке (`VITE_SERVER_URL`), чтобы нельзя было подсунуть чужой сервер ссылкой.
 
+## Переменные окружения (`.env`)
+Скопируйте `.env.example` в `.env` (или задайте переменные в настройках хостинга / AI Studio). Без секретов Twitch сцена и чтение чата работают в режиме просмотра, но вход пользователей, выбор скинов и админ-панель будут отключены.
+
+### Обязательные для входа через Twitch и админ-панели
+- **`TWITCH_CLIENT_ID`** — идентификатор приложения Twitch.
+  - **Как получить**: откройте [Twitch Developer Console](https://dev.twitch.tv/console), войдите в аккаунт Twitch и нажмите **Register Your Application** (Зарегистрировать приложение). Задайте имя, в **OAuth Redirect URLs** укажите `<public_url>/auth/callback` (значение `public_url` из `config.yaml`, например `https://your-domain.com/auth/callback`), выберите категорию (например, *Website Integration*) и создайте приложение. На странице приложения (**Manage**) скопируйте **Client ID**.
+- **`TWITCH_CLIENT_SECRET`** — секретный ключ приложения Twitch.
+  - **Как получить**: на той же странице управления приложением в [Twitch Developer Console](https://dev.twitch.tv/console) нажмите **New Secret**, подтвердите действие и сразу скопируйте сгенерированный ключ (повторно он не показывается).
+- **`SESSION_SECRET`** — случайная строка (минимум 32 символа) для HMAC-подписи токенов сессии и параметра `state` при OAuth-входе.
+  - **Как получить**: сгенерируйте локально любой криптостойкой командой, например:
+    ```bash
+    openssl rand -base64 48
+    ```
+    или через Node.js:
+    ```bash
+    node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
+    ```
+
+> Для работы входа через Twitch также укажите `public_url` в `config.yaml` (без завершающего слэша) и добавьте адрес клиента в `allowed_origins`.
+
+### Дополнительные переменные (опционально)
+- **`PORT`** — порт HTTP/WebSocket-сервера (по умолчанию `3000`, либо `port` из `config.yaml`).
+- **`CONFIG_PATH`** — путь к YAML-конфигу сервера (по умолчанию `config.yaml`).
+- **`LOCATIONS_DIR`** — путь к каталогу с JSON-файлами локаций (по умолчанию `shared/locations`).
+- **`CLIENT_DIST_DIR`** — путь к собранной статике клиента, которую раздаёт сервер (по умолчанию `client/dist`).
+- **`VITE_SERVER_URL`** — WebSocket-адрес сервера (например, `wss://your-server.example.com`), задаётся при сборке клиента (`npm run build -w @chatscene/client`), если фронтенд хостится отдельно (например, на GitHub Pages). Когда клиент раздаётся самим сервером, можно не задавать — используется текущий хост.
+- **`VITE_BASE`** — базовый путь клиента при сборке (по умолчанию `./`; для GitHub Pages вида `https://<user>.github.io/<repo>/` задаётся `/<repo>/`).
+
 ## Сервер: деплой
 Конфиг — `config.yaml` (пример: `server/config.example.yaml`), секреты — только переменные окружения
 (`.env.example`). `allowed_origins` обязателен: подключения с других Origin отклоняются.
