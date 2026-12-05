@@ -4,15 +4,664 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Чат на площади</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
-      html, body { margin: 0; height: 100%; background: #14161a; overflow: hidden; }
-      #app { position: fixed; inset: 0; }
-      #status {
-        position: fixed; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 6px;
-        font: 13px/1.3 system-ui, sans-serif; color: #fff; background: rgba(0, 0, 0, 0.6);
-        pointer-events: none; transition: opacity 0.3s;
+      :root {
+        --cs-canvas: #14161a;
+        --cs-bg: rgba(20, 23, 32, 0.92);
+        --cs-window: rgba(22, 25, 34, 0.97);
+        --cs-surface: #1e2330;
+        --cs-surface-hover: #272d3d;
+        --cs-border: rgba(255, 255, 255, 0.1);
+        --cs-border-strong: rgba(255, 255, 255, 0.2);
+        --cs-text: #f3f4f6;
+        --cs-text-muted: #9ca3af;
+        --cs-accent: #9146ff;
+        --cs-accent-hover: #7c33eb;
+        --cs-danger: #dc2626;
+        --cs-danger-hover: #b91c1c;
+        --cs-success: #16a34a;
+        --cs-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+        --cs-font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
       }
-      #status.hidden { opacity: 0; }
+
+      *, *::before, *::after {
+        box-sizing: border-box;
+      }
+
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--cs-canvas);
+        color: var(--cs-text);
+        font-family: var(--cs-font);
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #app {
+        position: fixed;
+        inset: 0;
+      }
+
+      /* Единые элементы интерфейса */
+      .cs-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 36px;
+        padding: 7px 14px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        font: 500 13px/1.2 var(--cs-font);
+        color: var(--cs-text);
+        background: var(--cs-surface);
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+      }
+
+      .cs-btn:hover {
+        background: var(--cs-surface-hover);
+        border-color: var(--cs-border-strong);
+      }
+
+      .cs-btn:active {
+        transform: translateY(1px);
+      }
+
+      .cs-btn:focus-visible,
+      .cs-input:focus-visible,
+      .cs-select:focus-visible {
+        outline: 2px solid #a970ff;
+        outline-offset: 2px;
+      }
+
+      .cs-btn-primary {
+        background: var(--cs-accent);
+        color: #fff;
+      }
+
+      .cs-btn-primary:hover {
+        background: var(--cs-accent-hover);
+        border-color: transparent;
+      }
+
+      .cs-btn-danger {
+        background: rgba(220, 38, 38, 0.16);
+        border-color: rgba(220, 38, 38, 0.38);
+        color: #fca5a5;
+      }
+
+      .cs-btn-danger:hover {
+        background: var(--cs-danger);
+        border-color: transparent;
+        color: #fff;
+      }
+
+      .cs-btn-success {
+        background: rgba(22, 163, 74, 0.22);
+        border-color: rgba(22, 163, 74, 0.55);
+        color: #86efac;
+      }
+
+      .cs-btn-success:hover {
+        background: var(--cs-success);
+        border-color: transparent;
+        color: #fff;
+      }
+
+      .cs-btn-ghost {
+        background: transparent;
+        border-color: var(--cs-border);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-btn-ghost:hover {
+        background: var(--cs-surface);
+        color: var(--cs-text);
+      }
+
+      .cs-btn-sm {
+        min-height: 32px;
+        padding: 5px 11px;
+        font-size: 12px;
+      }
+
+      .cs-icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        border: 1px solid var(--cs-border);
+        border-radius: 8px;
+        background: var(--cs-surface);
+        color: var(--cs-text-muted);
+        font: 600 16px/1 var(--cs-font);
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+      }
+
+      .cs-icon-btn:hover {
+        background: var(--cs-surface-hover);
+        border-color: var(--cs-border-strong);
+        color: var(--cs-text);
+      }
+
+      .cs-icon-btn:focus-visible {
+        outline: 2px solid #a970ff;
+        outline-offset: 2px;
+      }
+
+      .cs-input,
+      .cs-select {
+        width: 100%;
+        min-height: 38px;
+        padding: 8px 12px;
+        border: 1px solid var(--cs-border);
+        border-radius: 8px;
+        background: var(--cs-surface);
+        color: var(--cs-text);
+        font: 400 13px/1.3 var(--cs-font);
+        outline: none;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .cs-input::placeholder {
+        color: var(--cs-text-muted);
+      }
+
+      .cs-input:hover,
+      .cs-select:hover {
+        border-color: var(--cs-border-strong);
+      }
+
+      /* Верхняя панель действий */
+      .cs-hud {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        max-width: calc(100vw - 24px);
+        padding: 6px;
+        border-radius: 10px;
+        background: var(--cs-bg);
+        border: 1px solid var(--cs-border);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      }
+
+      .cs-hud-user {
+        padding: 0 8px;
+        font: 600 13px/1.2 var(--cs-font);
+        color: var(--cs-text);
+        max-width: 180px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .cs-hud-user.is-guest {
+        font-weight: 500;
+        color: var(--cs-text-muted);
+      }
+
+      .cs-hud-divider {
+        width: 1px;
+        height: 20px;
+        background: var(--cs-border);
+        margin: 0 2px;
+      }
+
+      /* Боковое меню (drawer) */
+      .cs-drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 35;
+        display: flex;
+        justify-content: flex-end;
+        background: rgba(10, 12, 18, 0.54);
+        backdrop-filter: blur(4px);
+        animation: cs-fade-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .cs-drawer {
+        width: min(300px, calc(100vw - 32px));
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        background: var(--cs-window);
+        border-left: 1px solid var(--cs-border);
+        box-shadow: var(--cs-shadow);
+        animation: cs-drawer-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .cs-drawer-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .cs-drawer-footer {
+        padding: 14px 18px;
+        border-top: 1px solid var(--cs-border);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .cs-account-name {
+        font: 600 15px/1.3 var(--cs-font);
+        color: var(--cs-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .cs-account-login {
+        font: 400 12px/1.3 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-menu-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .cs-menu-item {
+        width: 100%;
+        justify-content: space-between;
+        padding: 9px 14px;
+      }
+
+      .cs-menu-item-meta {
+        font: 500 12px/1 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text-muted);
+      }
+
+      /* Нижняя строка чата */
+      .cs-chat-bar {
+        position: fixed;
+        left: 50%;
+        bottom: 14px;
+        transform: translateX(-50%);
+        z-index: 20;
+        display: none;
+        align-items: center;
+        gap: 8px;
+        width: min(480px, calc(100vw - 24px));
+        padding: 6px;
+        border-radius: 10px;
+        background: var(--cs-bg);
+        border: 1px solid var(--cs-border);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      }
+
+      .cs-chat-bar .cs-input {
+        flex: 1;
+        min-width: 0;
+        min-height: 36px;
+      }
+
+      /* Уведомление (toast) */
+      .cs-toast {
+        position: fixed;
+        top: 66px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 60;
+        max-width: min(440px, calc(100vw - 24px));
+        padding: 9px 14px;
+        border-radius: 10px;
+        background: var(--cs-window);
+        border: 1px solid var(--cs-border-strong);
+        color: var(--cs-text);
+        font: 500 13px/1.35 var(--cs-font);
+        box-shadow: var(--cs-shadow);
+        pointer-events: none;
+        text-align: center;
+      }
+
+      /* Статус подключения */
+      #status {
+        position: fixed;
+        left: 12px;
+        bottom: 14px;
+        z-index: 15;
+        padding: 7px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--cs-border);
+        font: 500 13px/1.3 var(--cs-font);
+        color: var(--cs-text);
+        background: var(--cs-bg);
+        backdrop-filter: blur(12px);
+        pointer-events: none;
+        transition: opacity 0.25s ease;
+      }
+
+      #status.hidden {
+        opacity: 0;
+      }
+
+      /* Модальные окна */
+      .cs-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        background: rgba(10, 12, 18, 0.64);
+        backdrop-filter: blur(6px);
+        animation: cs-fade-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .cs-modal {
+        width: min(460px, 100%);
+        max-height: calc(100dvh - 32px);
+        display: flex;
+        flex-direction: column;
+        border-radius: 12px;
+        background: var(--cs-window);
+        border: 1px solid var(--cs-border);
+        box-shadow: var(--cs-shadow);
+        overflow: hidden;
+        animation: cs-modal-in 170ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .cs-modal-wide {
+        width: min(540px, 100%);
+      }
+
+      .cs-modal-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--cs-border);
+      }
+
+      .cs-modal-title-wrap {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .cs-modal-title {
+        margin: 0;
+        font: 600 16px/1.25 var(--cs-font);
+        color: var(--cs-text);
+      }
+
+      .cs-modal-meta {
+        font: 500 12px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text-muted);
+      }
+
+      .cs-modal-body {
+        padding: 18px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .cs-modal-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 14px 18px;
+        border-top: 1px solid var(--cs-border);
+      }
+
+      .cs-section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .cs-section + .cs-section {
+        padding-top: 14px;
+        border-top: 1px solid var(--cs-border);
+      }
+
+      .cs-label {
+        font: 600 12px/1.3 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-hint {
+        margin: 0;
+        font: 400 13px/1.45 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .cs-form-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .cs-form-row .cs-input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .cs-checkbox-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--cs-surface);
+        border: 1px solid var(--cs-border);
+        cursor: pointer;
+        font: 500 13px/1.35 var(--cs-font);
+        user-select: none;
+      }
+
+      .cs-checkbox-row input {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--cs-accent);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      /* Сетка скинов */
+      .cs-skin-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+        gap: 10px;
+      }
+
+      .cs-skin-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 10px 6px;
+        border-radius: 10px;
+        border: 1px solid var(--cs-border);
+        background: var(--cs-surface);
+        color: var(--cs-text-muted);
+        cursor: pointer;
+        font: 500 12px/1.2 var(--cs-font);
+        transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+      }
+
+      .cs-skin-card:hover {
+        background: var(--cs-surface-hover);
+        border-color: var(--cs-border-strong);
+        color: var(--cs-text);
+      }
+
+      .cs-skin-card.is-active {
+        border-color: var(--cs-accent);
+        background: rgba(145, 70, 255, 0.14);
+        color: var(--cs-text);
+      }
+
+      .cs-skin-card:focus-visible {
+        outline: 2px solid #a970ff;
+        outline-offset: 2px;
+      }
+
+      .cs-skin-name {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* Списки (ЧС, скрытые пользователи) */
+      .cs-list {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .cs-list-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--cs-border);
+      }
+
+      .cs-list-item:last-child {
+        border-bottom: 0;
+      }
+
+      .cs-list-name {
+        font: 500 13px/1.3 var(--cs-font);
+        color: var(--cs-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .cs-list-meta {
+        font: 400 12px/1.3 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-empty {
+        padding: 18px 8px;
+        text-align: center;
+        font: 400 13px/1.45 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-target-tag {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font: 500 12px/1.3 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-inline-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      @keyframes cs-fade-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+
+      @keyframes cs-modal-in {
+        from {
+          opacity: 0;
+          transform: translateY(6px) scale(0.98);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      @keyframes cs-drawer-in {
+        from {
+          opacity: 0;
+          transform: translateX(24px);
+        }
+        to {
+          opacity: 1;
+          transform: translateX(0);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .cs-modal-backdrop,
+        .cs-modal,
+        .cs-drawer-backdrop,
+        .cs-drawer,
+        .cs-btn,
+        #status {
+          animation: none;
+          transition: none;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .cs-btn {
+          min-height: 40px;
+          padding: 8px 12px;
+        }
+
+        .cs-icon-btn {
+          width: 40px;
+          height: 40px;
+        }
+
+        .cs-hud {
+          top: 8px;
+          right: 8px;
+          max-width: calc(100vw - 16px);
+        }
+
+        .cs-chat-bar {
+          bottom: 10px;
+          width: calc(100vw - 16px);
+        }
+      }
     </style>
   </head>
   <body>

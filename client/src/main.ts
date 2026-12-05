@@ -1,5 +1,6 @@
 import type { Location } from '@chatscene/shared';
 import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
+import { BlacklistStore, normalizeHandle } from './blacklist.js';
 import { connect, type ConnState } from './net.js';
 import { Scene } from './scene.js';
 import { Panel } from './ui.js';
@@ -28,16 +29,26 @@ async function main(): Promise<void> {
   const url = serverUrl();
   const authError = consumeAuthHash();
   const scene = await Scene.create(document.getElementById('app')!, httpBase(url));
+  const blacklist = new BlacklistStore();
 
   let conn: ReturnType<typeof connect> | null = null;
   let noteTimer: number | null = null;
+  let selfUser: { userId: string; login: string; name: string } | null = null;
+  let latestSceneUsers: { id: string; name: string }[] = [];
+
+  const syncBlacklist = (): void => {
+    panel.setBlacklist(blacklist.list());
+    scene.setFilter((c) => !blacklist.isBlocked(c));
+  };
+
   const panel = new Panel({
     onLogin: (withChat) => window.location.assign(loginUrl(url, withChat)),
     onLogout: () => {
       conn?.send({ type: 'logout' });
       clearToken();
+      selfUser = null;
       panel.setMe(null);
-      scene.setPickHandler(null);
+      scene.setSelfId(null);
       scene.setMoveHandler(null);
       // Даём кадру logout уйти в сокет перед закрытием вкладки/перезагрузкой.
       window.setTimeout(() => window.location.reload(), 50);
@@ -45,13 +56,52 @@ async function main(): Promise<void> {
     onPickSkin: (skin) => conn?.send({ type: 'setSkin', skin }),
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
     onSendChat: (text) => conn?.send({ type: 'chat', text }),
+    onAddBlacklist: (target) => {
+      const norm = normalizeHandle(target.name);
+      if (
+        selfUser &&
+        ((target.id && target.id === selfUser.userId) ||
+          norm === selfUser.login.toLowerCase() ||
+          norm === selfUser.name.toLowerCase())
+      ) {
+        showNote('Нельзя добавить себя в чёрный список');
+        return;
+      }
+      // Если ник введён вручную, но пользователь сейчас на сцене — привяжем и его Twitch userId.
+      const matched =
+        target.id !== undefined
+          ? target
+          : latestSceneUsers.find((u) => normalizeHandle(u.name) === norm) ?? target;
+      const res = blacklist.add(matched);
+      syncBlacklist();
+      if (res.entry) {
+        showNote(res.added ? `${res.entry.name} добавлен(а) в ЧС` : `${res.entry.name} уже в ЧС`, 3500);
+      }
+    },
+    onRemoveBlacklist: (key) => {
+      const removed = blacklist.list().find((e) => e.key === key);
+      if (blacklist.remove(key)) {
+        syncBlacklist();
+        if (removed) showNote(`${removed.name} убран(а) из ЧС`, 3000);
+      }
+    },
+    onClearBlacklist: () => {
+      if (blacklist.clear()) {
+        syncBlacklist();
+        showNote('Чёрный список очищен', 3000);
+      }
+    },
   });
+
   const showNote = (text: string, ms = 5000): void => {
     if (noteTimer !== null) window.clearTimeout(noteTimer);
     panel.setNote(text);
     noteTimer = text ? window.setTimeout(() => panel.setNote(''), ms) : null;
   };
   if (authError) showNote('Не удалось войти через Twitch');
+
+  syncBlacklist();
+  scene.setPickHandler((id, name) => panel.pickCharacter(id, name));
 
   let currentLocation = '';
   conn = connect(url, {
@@ -61,9 +111,10 @@ async function main(): Promise<void> {
         const token = getToken();
         if (token) conn?.send({ type: 'auth', token });
       } else {
+        selfUser = null;
         panel.setMe(null);
         panel.setAdminState(null);
-        scene.setPickHandler(null);
+        scene.setSelfId(null);
         scene.setMoveHandler(null);
       }
     },
@@ -76,11 +127,13 @@ async function main(): Promise<void> {
           void scene.setLocation(loc);
         }
       } else if (msg.type === 'snapshot') {
+        latestSceneUsers = msg.characters.map((c) => ({ id: c.id, name: c.name }));
+        panel.setSceneUsers(latestSceneUsers);
         scene.applySnapshot(msg.characters);
       } else if (msg.type === 'me') {
+        selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
         panel.setMe(msg);
-        // Клик по персонажу выбирает цель админ-действий (сервер всё равно проверяет права).
-        scene.setPickHandler(msg.admin ? (id, name) => panel.pickTarget(id, name) : null);
+        scene.setSelfId(msg.userId);
         scene.setMoveHandler((x, y) => conn?.send({ type: 'move', x, y }));
       } else if (msg.type === 'adminState') {
         panel.setAdminState(msg);
@@ -89,8 +142,9 @@ async function main(): Promise<void> {
       } else if (msg.type === 'error') {
         if (msg.code === 'auth') {
           clearToken(); // токен просрочен или недействителен
+          selfUser = null;
           panel.setMe(null);
-          scene.setPickHandler(null);
+          scene.setSelfId(null);
           scene.setMoveHandler(null);
         } else {
           showNote(msg.message, 5000);

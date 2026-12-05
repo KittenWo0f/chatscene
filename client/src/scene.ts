@@ -386,7 +386,7 @@ class CharacterNode {
   clock = Math.random() * 10;
   initialized = false;
 
-  constructor(displayName: string) {
+  constructor(readonly id: string, displayName: string) {
     this.name = new Text({ text: displayName, style: { ...NAME_STYLE } });
     this.name.anchor.set(0.5, 0);
     this.nameBox.addChild(this.nameBg, this.name);
@@ -476,6 +476,9 @@ export class Scene {
   private offY = 0;
   private pick: ((id: string, name: string) => void) | null = null;
   private move: ((x: number, y: number) => void) | null = null;
+  private selfId: string | null = null;
+  private filter: ((c: CharacterView) => boolean) | null = null;
+  private lastSnapshot: CharacterView[] = [];
 
   private constructor(private readonly app: Application, host: HTMLElement) {
     this.world.sortableChildren = true;
@@ -505,11 +508,27 @@ export class Scene {
     return new Scene(app, host);
   }
 
-  /** Включает выбор персонажа кликом (для админ-панели); null — выключает. */
+  /** Включает выбор персонажа кликом; null — выключает. */
   setPickHandler(cb: ((id: string, name: string) => void) | null): void {
     this.pick = cb;
+    this.syncNodeInteraction();
+  }
+
+  /** Запоминает id текущего пользователя, чтобы клик по своему спрайту не мешал ходьбе. */
+  setSelfId(id: string | null): void {
+    this.selfId = id;
+    this.syncNodeInteraction();
+  }
+
+  /** Фильтр видимых персонажей (используется для ЧС). Сразу перерисовывает последний снимок. */
+  setFilter(fn: ((c: CharacterView) => boolean) | null): void {
+    this.filter = fn;
+    if (this.lastSnapshot.length > 0) this.applySnapshot(this.lastSnapshot);
+  }
+
+  private syncNodeInteraction(): void {
     for (const n of this.nodes.values()) {
-      n.sprite.eventMode = cb ? 'static' : 'none';
+      n.sprite.eventMode = this.pick && n.id !== this.selfId ? 'static' : 'none';
     }
   }
 
@@ -750,17 +769,19 @@ export class Scene {
 
   /** Применяет снимок сервера: создаёт, обновляет и удаляет узлы. */
   applySnapshot(chars: CharacterView[]): void {
+    this.lastSnapshot = chars;
+    const visible = this.filter ? chars.filter(this.filter) : chars;
     const alive = new Set<string>();
-    for (const c of chars) {
+    for (const c of visible) {
       alive.add(c.id);
       let n = this.nodes.get(c.id);
       if (!n) {
-        n = new CharacterNode(c.name);
+        n = new CharacterNode(c.id, c.name);
         this.nodes.set(c.id, n);
-        n.sprite.eventMode = this.pick ? 'static' : 'none';
+        n.sprite.eventMode = this.pick && c.id !== this.selfId ? 'static' : 'none';
         const id = c.id;
         n.sprite.on('pointertap', (e) => {
-          if (!this.pick) return;
+          if (!this.pick || id === this.selfId) return;
           e.stopPropagation();
           this.pick(id, this.nodes.get(id)?.name.text ?? id);
         });
@@ -813,7 +834,7 @@ export class Scene {
         n.sprite.anchor.set(skin.manifest.anchor.x / skin.manifest.frameWidth, skin.manifest.anchor.y / skin.manifest.frameHeight);
         n.sprite.scale.x = n.facing === 'l' ? -1 : 1;
       }
-      n.sprite.cursor = this.pick ? 'pointer' : 'default';
+      n.sprite.cursor = this.pick && n.id !== this.selfId ? 'pointer' : 'default';
       n.sprite.position.set(n.x, n.y);
       n.sprite.zIndex = n.y;
 
