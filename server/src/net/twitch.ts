@@ -1,4 +1,4 @@
-import { isHexColor, twitchEmoteUrl } from '@chatscene/shared';
+import { isHexColor, twitchEmoteUrl, type ChatRole } from '@chatscene/shared';
 import { ChatClient } from '@twurple/chat';
 import type { EmoteRange } from '../sim/bubbles.js';
 
@@ -15,6 +15,8 @@ export interface IncomingChat {
   channelId: string | null;
   /** Цвет ника с Twitch (#rrggbb), если задан. */
   color?: string;
+  /** Роль пользователя на канале (стример, модератор, VIP). */
+  role: ChatRole | null;
 }
 
 /** Разбор тега emotes: Map<id, ['0-4', ...]> → диапазоны с URL; некорректные пропускаются. */
@@ -41,6 +43,13 @@ export async function startChatReader(channel: string, onMessage: (m: IncomingCh
     const userId = msg.userInfo.userId;
     if (!userId) return;
     const rawColor = msg.userInfo.color;
+    const role: ChatRole | null = msg.userInfo.isBroadcaster
+      ? 'broadcaster'
+      : msg.userInfo.isMod
+        ? 'mod'
+        : msg.userInfo.isVip
+          ? 'vip'
+          : null;
     void Promise.resolve(
       onMessage({
         messageId: msg.id,
@@ -51,6 +60,7 @@ export async function startChatReader(channel: string, onMessage: (m: IncomingCh
         replyToLogin: msg.parentMessageUserName ?? null,
         emotes: withEmotes ? parseEmoteOffsets(msg.emoteOffsets) : [],
         channelId: msg.channelId ?? null,
+        role,
         ...(isHexColor(rawColor) ? { color: rawColor } : {}),
       }),
     ).catch((err: unknown) => console.warn('[twitch] ошибка обработки сообщения:', err instanceof Error ? err.message : err));

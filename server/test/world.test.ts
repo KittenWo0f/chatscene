@@ -216,3 +216,35 @@ describe('цвета ников с Twitch', () => {
     expect(w.snapshot().find((c) => c.id === '3')?.c).toBe('#00FF7F');
   });
 });
+
+describe('роли чата Twitch (стример, модератор, VIP)', () => {
+  it('передаёт role в снимок и восстанавливает через roleLookup и broadcasterLogin', () => {
+    const roles = new Map<string, 'broadcaster' | 'mod' | 'vip'>();
+    const w = makeWorld({
+      broadcasterLogin: 'MyStreamer',
+      roleLookup: (id) => roles.get(id) ?? null,
+    });
+
+    w.onChat({ userId: '1', login: 'mod1', displayName: 'Mod1', text: 'hi', role: 'mod', now: 0 });
+    w.onChat({ userId: '2', login: 'vip1', displayName: 'Vip1', text: 'hi', role: 'vip', now: 0 });
+    w.onChat({ userId: '3', login: 'viewer', displayName: 'Viewer', text: 'hi', role: null, now: 0 });
+    w.moveCharacter({ userId: '4', login: 'mystreamer', displayName: 'MyStreamer', x: 100, y: 200, now: 0 });
+
+    const byId = (id: string) => w.snapshot().find((c) => c.id === id);
+    expect(byId('1')?.role).toBe('mod');
+    expect(byId('2')?.role).toBe('vip');
+    expect(byId('3')?.role).toBeUndefined();
+    expect(byId('4')?.role).toBe('broadcaster');
+
+    // Сообщение с сайта без IRC-тегов сохраняет текущую роль, а снятие роли в IRC убирает её
+    w.onChat({ userId: '1', login: 'mod1', displayName: 'Mod1', text: 'site msg', now: 10 });
+    expect(byId('1')?.role).toBe('mod');
+    w.onChat({ userId: '1', login: 'mod1', displayName: 'Mod1', text: 'unmodded', role: null, now: 20 });
+    expect(byId('1')?.role).toBeUndefined();
+
+    // roleLookup восстанавливает роль при входе движением
+    roles.set('5', 'vip');
+    w.moveCharacter({ userId: '5', login: 'vip2', displayName: 'Vip2', x: 100, y: 200, now: 30 });
+    expect(byId('5')?.role).toBe('vip');
+  });
+});

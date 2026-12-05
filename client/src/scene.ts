@@ -1,5 +1,5 @@
 import { Application, Assets, CanvasTextMetrics, Container, Graphics, ImageSource, Sprite, Text, TextStyle, Texture, type TextStyleOptions } from 'pixi.js';
-import { isAllowedEmoteUrl, isHexColor, type BubbleEmote, type CharacterView, type Location } from '@chatscene/shared';
+import { isAllowedEmoteUrl, isHexColor, type BubbleEmote, type CharacterView, type ChatRole, type Location } from '@chatscene/shared';
 import { loadSkin, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
@@ -368,14 +368,119 @@ class BubbleView {
   }
 }
 
+function buildPixelTexture(rows: readonly string[], palette: Readonly<Record<string, string>>): Texture {
+  const h = rows.length;
+  const w = rows[0]?.length ?? 1;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    for (let y = 0; y < h; y++) {
+      const row = rows[y]!;
+      for (let x = 0; x < w; x++) {
+        const ch = row[x]!;
+        const col = palette[ch];
+        if (col) {
+          ctx.fillStyle = col;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+  }
+  return new Texture({
+    source: new ImageSource({ resource: c, scaleMode: 'nearest', alphaMode: 'premultiply-alpha-on-upload' }),
+  });
+}
+
+let roleTextures: Record<ChatRole, Texture> | null = null;
+
+function getRoleTextures(): Record<ChatRole, Texture> {
+  if (roleTextures) return roleTextures;
+  roleTextures = {
+    mod: buildPixelTexture(
+      [
+        '.........OOO',
+        '........OBLO',
+        '.......OBLSO',
+        '......OBLSO.',
+        '.....OBLSO..',
+        '.OO.OBLSO...',
+        'OGGOBLSO....',
+        '.OGGSSO.....',
+        '.OHDGO......',
+        'OHHOO.......',
+        'OGO.........',
+        'OO..........',
+      ],
+      {
+        O: '#241614',
+        B: '#cbd5e1',
+        L: '#ffffff',
+        S: '#64748b',
+        G: '#f4c95d',
+        D: '#b8860b',
+        H: '#6b3e26',
+      },
+    ),
+    broadcaster: buildPixelTexture(
+      [
+        '..OOOOOO.....',
+        '.OMMMMMMO....',
+        '.OO....OO....',
+        'OOOOOOOOOO...',
+        'OMMMMMMMCCOO.',
+        'OCRRCCCCGELO.',
+        'OCCCCCCCGEGO.',
+        'ODDDDDDDGGOO.',
+        '.OOOOOOOOOO..',
+      ],
+      {
+        O: '#241614',
+        C: '#2d3340',
+        M: '#4b5568',
+        D: '#1b1f28',
+        G: '#94a3b8',
+        E: '#38bdf8',
+        L: '#ffffff',
+        R: '#ff3b3b',
+      },
+    ),
+    vip: buildPixelTexture(
+      [
+        '..OOOOOOO..',
+        '.OLLAACCCO.',
+        'OLLAAACCCDO',
+        'OCLCCCCDDDO',
+        '.OCCCDDDDO.',
+        '..OCCDDDO..',
+        '...OCDDO...',
+        '....OCO....',
+        '.....O.....',
+      ],
+      {
+        O: '#152b3c',
+        L: '#ffffff',
+        A: '#a5f3fc',
+        C: '#38bdf8',
+        D: '#0284c7',
+      },
+    ),
+  };
+  return roleTextures;
+}
+
 class CharacterNode {
+  readonly body = new Container();
   readonly sprite = new Sprite();
+  readonly badge = new Sprite(Texture.EMPTY);
   readonly nameBox = new Container();
   private readonly nameBg = new Graphics();
   readonly name: Text;
   readonly bubble = new BubbleView();
   skin: LoadedSkin | null = null;
   skinId = '';
+  role: ChatRole | null = null;
   nameColor = '#ffffff';
   x = 0;
   y = 0;
@@ -392,6 +497,9 @@ class CharacterNode {
     this.nameBox.addChild(this.nameBg, this.name);
     this.redrawNameBg();
     this.sprite.texture = Texture.EMPTY;
+    this.badge.visible = false;
+    this.badge.eventMode = 'none';
+    this.body.addChild(this.sprite, this.badge);
   }
 
   setName(text: string, color: string): void {
@@ -407,6 +515,26 @@ class CharacterNode {
     if (resized) this.redrawNameBg();
   }
 
+  setRole(role: ChatRole | null): void {
+    if (this.role === role) return;
+    this.role = role;
+    if (!role) {
+      this.badge.visible = false;
+      this.badge.texture = Texture.EMPTY;
+      return;
+    }
+    const tex = getRoleTextures()[role];
+    this.badge.texture = tex;
+    this.badge.visible = true;
+    if (role === 'mod') {
+      this.badge.anchor.set(2 / 12, 9 / 12);
+    } else if (role === 'broadcaster') {
+      this.badge.anchor.set(4 / 13, 6 / 9);
+    } else {
+      this.badge.anchor.set(0.5, 1);
+    }
+  }
+
   private redrawNameBg(): void {
     const padX = 5;
     const padY = 1.5;
@@ -417,7 +545,7 @@ class CharacterNode {
   }
 
   destroy(): void {
-    this.sprite.destroy();
+    this.body.destroy({ children: true });
     this.nameBox.destroy({ children: true });
     this.bubble.container.destroy({ children: true });
   }
@@ -785,10 +913,11 @@ export class Scene {
           e.stopPropagation();
           this.pick(id, this.nodes.get(id)?.name.text ?? id);
         });
-        this.world.addChild(n.sprite);
+        this.world.addChild(n.body);
         this.overlay.addChild(n.nameBox, n.bubble.container);
       }
       n.setName(c.name, readableNameColor(c.c));
+      n.setRole(c.role ?? null);
       n.tx = c.x;
       n.ty = c.y;
       n.facing = c.f;
@@ -832,16 +961,30 @@ export class Scene {
         const frames = skin.frames[n.anim];
         n.sprite.texture = frames[Math.floor(n.clock * def.fps) % frames.length] ?? Texture.EMPTY;
         n.sprite.anchor.set(skin.manifest.anchor.x / skin.manifest.frameWidth, skin.manifest.anchor.y / skin.manifest.frameHeight);
-        n.sprite.scale.x = n.facing === 'l' ? -1 : 1;
       }
+      n.body.scale.x = n.facing === 'l' ? -1 : 1;
       n.sprite.cursor = this.pick && n.id !== this.selfId ? 'pointer' : 'default';
-      n.sprite.position.set(n.x, n.y);
-      n.sprite.zIndex = n.y;
+      n.body.position.set(n.x, n.y);
+      n.body.zIndex = n.y;
+
+      if (n.role === 'mod' || n.role === 'broadcaster') {
+        const stepBob =
+          n.anim === 'walk'
+            ? (Math.floor(n.clock * 8) % 4 === 1 ? 1 : Math.floor(n.clock * 8) % 4 === 3 ? -1 : 0)
+            : Math.floor(n.clock * 1.5) % 2 === 1
+              ? 1
+              : 0;
+        if (n.role === 'mod') n.badge.position.set(5.5, -9.5 + stepBob);
+        else n.badge.position.set(6.5, -11.5 + stepBob);
+      } else if (n.role === 'vip') {
+        n.badge.position.set(0, -32.5 + Math.sin(n.clock * 3.2) * 1.1);
+      }
 
       // Надписи рисуются в экранных координатах, чтобы текст оставался чётким при масштабировании.
       const sx = this.offX + n.x * this.scale;
       const sy = this.offY + n.y * this.scale;
-      const headH = (skin?.manifest.anchor.y ?? 30) * this.scale;
+      const vipPad = n.role === 'vip' ? 10 : 0;
+      const headH = ((skin?.manifest.anchor.y ?? 30) + vipPad) * this.scale;
       n.nameBox.position.set(sx, sy + 2);
       n.nameBox.zIndex = n.y;
       n.bubble.container.position.set(sx, sy - headH);

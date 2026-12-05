@@ -1,3 +1,5 @@
+import type { ChatRole } from '@chatscene/shared';
+
 interface UserRecord {
   userId: string;
   login: string;
@@ -27,6 +29,7 @@ export class Store {
   private readonly grants = new Map<string, Set<string>>();
   private readonly chatTokens = new Map<string, TwitchChatTokenRecord>();
   private readonly userColors = new Map<string, string>();
+  private readonly userRoles = new Map<string, ChatRole>();
 
   constructor(file: string) {
     if (file !== ':memory:') {
@@ -155,6 +158,15 @@ export class Store {
   setColor(userId: string, color: string | null): void {
     if (color === null) this.userColors.delete(userId);
     else this.userColors.set(userId, color);
+  }
+
+  getRole(userId: string): ChatRole | null {
+    return this.userRoles.get(userId) ?? null;
+  }
+
+  setRole(userId: string, role: ChatRole | null): void {
+    if (role === null) this.userRoles.delete(userId);
+    else this.userRoles.set(userId, role);
   }
 
   close(): void {

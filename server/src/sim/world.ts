@@ -5,6 +5,7 @@ import {
   personalSkinFor,
   type BubbleEmote,
   type CharacterView,
+  type ChatRole,
   type Facing,
   type Location,
   type Vec2,
@@ -47,6 +48,10 @@ export interface WorldOptions {
   colorLookup?: (userId: string) => string | null;
   /** Сторонние эмоуты (7TV/BTTV): имя → URL; вызывается при каждом сообщении. */
   wordEmotes?: () => ReadonlyMap<string, string>;
+  /** Кэшированная роль пользователя в чате Twitch (broadcaster / mod / vip). */
+  roleLookup?: (userId: string) => ChatRole | null;
+  /** Логин стримера (канала), чтобы распознавать его даже при входе с сайта. */
+  broadcasterLogin?: string;
 }
 
 export interface ChatInput {
@@ -59,6 +64,8 @@ export interface ChatInput {
   emotes?: readonly EmoteRange[];
   /** Цвет ника с Twitch (#rrggbb), если задан. */
   color?: string | null;
+  /** Роль пользователя на канале (стример, модератор, VIP). */
+  role?: ChatRole | null;
   now: number;
 }
 
@@ -75,6 +82,7 @@ interface Character {
   isBot: boolean;
   skin: string;
   color: string | null;
+  role: ChatRole | null;
   pos: Vec2;
   facing: Facing;
   moving: boolean;
@@ -220,6 +228,8 @@ export class World {
     ch.lastSeen = msg.now;
     ch.name = msg.displayName;
     if (isHexColor(msg.color)) ch.color = msg.color;
+    if (msg.role !== undefined) ch.role = this.resolveRole(msg.userId, login, msg.role);
+    else if (this.isBroadcasterLogin(login)) ch.role = 'broadcaster';
 
     const built = buildBubble(msg.text, msg.emotes ?? [], this.opt.bubbleMaxChars, this.opt.wordEmotes?.());
     const text = built.text;
@@ -287,6 +297,7 @@ export class World {
         b: c.bubble?.text ?? null,
         ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
         ...(c.color ? { c: c.color } : {}),
+        ...(c.role ? { role: c.role } : {}),
       }));
   }
 
@@ -321,6 +332,7 @@ export class World {
       isBot,
       skin: chosen ?? personal ?? (isBot ? this.opt.botSkin : defaultSkinFor(msg.userId, this.opt.humanSkins)),
       color: isHexColor(msg.color) ? msg.color : (this.opt.colorLookup?.(msg.userId) ?? null),
+      role: this.resolveRole(msg.userId, login, msg.role),
       pos: { ...this.opt.location.entrance },
       facing: 'r',
       moving: false,
@@ -337,6 +349,16 @@ export class World {
     this.chars.set(ch.id, ch);
     this.loginIndex.set(login, ch.id);
     return ch;
+  }
+
+  private isBroadcasterLogin(login: string): boolean {
+    return Boolean(this.opt.broadcasterLogin && login === this.opt.broadcasterLogin.toLowerCase());
+  }
+
+  private resolveRole(userId: string, login: string, explicit?: ChatRole | null): ChatRole | null {
+    if (this.isBroadcasterLogin(login)) return 'broadcaster';
+    if (explicit !== undefined) return explicit;
+    return this.opt.roleLookup?.(userId) ?? null;
   }
 
   private startLeaving(ch: Character): void {

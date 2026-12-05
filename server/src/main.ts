@@ -108,6 +108,8 @@ async function main(): Promise<void> {
     wordEmotes: () => thirdParty.words,
     skinLookup: (id) => store.getSkin(id),
     colorLookup: (id) => store.getColor(id),
+    roleLookup: (id) => store.getRole(id),
+    broadcasterLogin: config.channel,
     location,
     humanSkins: config.skins.default,
     botSkin: config.skins.bot,
@@ -319,6 +321,7 @@ async function main(): Promise<void> {
         if (!tryConsume(b, now)) return;
       }
       if (m.color) store.setColor(m.userId, m.color);
+      store.setRole(m.userId, m.role);
       world.onChat({ ...m, now: Date.now() });
     }, config.emotes.twitch);
   } catch (err) {

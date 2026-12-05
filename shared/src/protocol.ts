@@ -15,6 +15,9 @@ export type Facing = 'l' | 'r';
 /** Состояние анимации персонажа. */
 export type AnimName = 'idle' | 'walk';
 
+/** Роль пользователя в чате Twitch для визуального значка на сцене. */
+export type ChatRole = 'broadcaster' | 'mod' | 'vip';
+
 /** Персонаж на сцене, как его видит клиент. */
 export interface CharacterView {
   /** Twitch user id (строка). */
@@ -36,6 +39,8 @@ export interface CharacterView {
   be?: BubbleEmote[];
   /** Цвет ника с Twitch (#rrggbb), если задан. */
   c?: string;
+  /** Роль пользователя на канале (стример, модератор, VIP). */
+  role?: ChatRole;
 }
 
 export interface HelloMessage {

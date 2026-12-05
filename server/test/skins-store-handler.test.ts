@@ -130,6 +130,7 @@ describe('World + выбранный и именной скин', () => {
       ['evglenagreene', 'evglenagreene'],
       ['MoobotSosi', 'moobotsosi'],
       ['gufather', 'gufather'],
+      ['gufovicky', 'gufovicky'],
     ];
     for (const [idx, [login, expectedSkin]] of chatters.entries()) {
       const id = `ch_${idx}`;

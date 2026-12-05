@@ -554,6 +554,26 @@ const SKINS = [
     hat: 'fedora',
     accessory: 'shades',
   },
+  {
+    id: 'gufovicky',
+    name: 'gufovicky · Монокль в шляпе',
+    skin: '#d97b29',
+    skinShade: '#a65314',
+    cheek: '#f5b26b',
+    hair: '#e38f42',
+    hairHi: '#f7b97c',
+    hairLo: '#b05f1e',
+    shirt: '#181a20',
+    shirtHi: '#2c303a',
+    shirtLo: '#0e0f14',
+    accent: '#d91e2a',
+    pants: '#17191f',
+    pantsLo: '#0c0d11',
+    shoes: '#111217',
+    style: 'gufovickySuit',
+    headStyle: 'monocle',
+    hat: 'jauntyTophat',
+  },
 ];
 
 const OUTLINE = '#241614';
@@ -686,6 +706,14 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
     f.rect(9, 16 + y0, 6, 4, '#38b000');
     f.rect(9, 16 + y0, 2, 2, s.accent); // красный глазок-стигма!
     f.px(9, 16 + y0, '#ffccd5');
+  } else if (s.style === 'gufovickySuit') {
+    // Чёрный фрак/камзол с серебристым жилетом и золотыми эполетами (как на референсе)
+    f.rect(10, 14 + y0, 4, 5, '#cbd5e1');
+    f.rect(11, 14 + y0, 2, 3, '#f8fafc');
+    f.rect(7, 14 + y0, 2, 1, '#e6b84c');
+    f.rect(15, 14 + y0, 2, 1, '#e6b84c');
+    f.px(9, 16 + y0, '#e6b84c');
+    f.px(14, 16 + y0, '#e6b84c');
   }
 
   // Руки и кисти (в варежках для зимних скинов)
@@ -700,78 +728,110 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
   f.rect(17, 20 + y0 + armR, 2, 2, handShade);
 
   // Голова и лицо
-  f.rect(7, 5 + y0, 10, 9, s.skin);
-  f.rect(7, 12 + y0, 10, 2, s.skinShade);
-  f.rect(16, 6 + y0, 1, 7, s.skinShade);
+  if (s.headStyle === 'monocle') {
+    // Круглая медно-оранжевая голова-монокль с большим глазом и пышными рыжими усами
+    f.rect(7, 4 + y0, 10, 10, s.skin);
+    f.rect(6, 6 + y0, 12, 6, s.skin);
+    f.rect(8, 5 + y0, 3, 1, '#f6b873'); // блик на ободке монокля
+    f.px(7, 7 + y0, '#f6b873');
+    f.rect(7, 13 + y0, 10, 1, s.skinShade);
 
-  // Румянец и глаза
-  f.px(8, 11 + y0, s.cheek);
-  f.px(15, 11 + y0, s.cheek);
-  if (s.style === 'ghost') {
-    // Светящиеся мистические глаза призрака
-    f.rect(9, 9 + y0, 2, 2, '#c79bff');
-    f.rect(13, 9 + y0, 2, 2, '#c79bff');
-    if (!blink) {
+    // Большая белая склера внутри круглого медного ободка и плоское верхнее веко
+    if (blink) {
+      f.rect(8, 7 + y0, 8, 4, s.skin);
+      f.rect(8, 10 + y0, 8, 1, s.skinShade);
+    } else {
+      f.rect(8, 7 + y0, 8, 4, '#ffffff');
+      f.rect(8, 6 + y0, 8, 1, s.skinShade);
+      f.px(15, 7 + y0, '#d9e2ec');
+      // Большой круглый чёрный зрачок с бликом внутри
+      f.rect(12, 7 + y0, 3, 4, '#111216');
+      f.px(12, 10 + y0, '#ffffff');
+      f.px(12, 8 + y0, '#ffffff');
+    }
+
+    // Пышные рыжие закрученные усы
+    f.rect(7, 11 + y0, 4, 2, s.hair);
+    f.rect(13, 11 + y0, 4, 2, s.hair);
+    f.rect(10, 10 + y0, 4, 2, s.hairHi);
+    f.rect(6, 12 + y0, 3, 1, s.hairLo);
+    f.rect(15, 12 + y0, 3, 1, s.hairLo);
+    f.px(5, 11 + y0, s.hairHi);
+    f.px(18, 11 + y0, s.hairHi);
+  } else {
+    f.rect(7, 5 + y0, 10, 9, s.skin);
+    f.rect(7, 12 + y0, 10, 2, s.skinShade);
+    f.rect(16, 6 + y0, 1, 7, s.skinShade);
+
+    // Румянец и глаза
+    f.px(8, 11 + y0, s.cheek);
+    f.px(15, 11 + y0, s.cheek);
+    if (s.style === 'ghost') {
+      // Светящиеся мистические глаза призрака
+      f.rect(9, 9 + y0, 2, 2, '#c79bff');
+      f.rect(13, 9 + y0, 2, 2, '#c79bff');
+      if (!blink) {
+        f.px(9, 9 + y0, '#ffffff');
+        f.px(13, 9 + y0, '#ffffff');
+      }
+    } else if (blink) {
+      f.rect(9, 10 + y0, 2, 1, '#2b1b17');
+      f.rect(13, 10 + y0, 2, 1, '#2b1b17');
+    } else {
+      f.rect(9, 9 + y0, 2, 2, '#1f1618');
+      f.rect(13, 9 + y0, 2, 2, '#1f1618');
       f.px(9, 9 + y0, '#ffffff');
       f.px(13, 9 + y0, '#ffffff');
     }
-  } else if (blink) {
-    f.rect(9, 10 + y0, 2, 1, '#2b1b17');
-    f.rect(13, 10 + y0, 2, 1, '#2b1b17');
-  } else {
-    f.rect(9, 9 + y0, 2, 2, '#1f1618');
-    f.rect(13, 9 + y0, 2, 2, '#1f1618');
-    f.px(9, 9 + y0, '#ffffff');
-    f.px(13, 9 + y0, '#ffffff');
-  }
 
-  // Лицевые аксессуары (монокль, очки, визор, усы/бородка)
-  if (s.accessory === 'monocle') {
-    f.rect(12, 8 + y0, 4, 4, '#f4c95d');
-    f.rect(13, 9 + y0, 2, 2, '#9ce0fa');
-    f.px(13, 9 + y0, '#ffffff');
-    f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
-  } else if (s.accessory === 'shades') {
-    f.rect(8, 9 + y0, 4, 2, '#111217');
-    f.rect(12, 9 + y0, 4, 2, '#111217');
-    f.px(11, 9 + y0, '#323642');
-    f.px(9, 9 + y0, '#6c758a');
-    f.px(13, 9 + y0, '#6c758a');
-    f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
-  } else if (s.accessory === 'visor') {
-    f.rect(8, 9 + y0, 8, 2, '#e63946');
-    f.px(9, 9 + y0, '#ffb3ba');
-    f.px(13, 9 + y0, '#ffb3ba');
-    f.rect(9, 12 + y0, 6, 2, s.hairLo); // бородка
-  }
+    // Лицевые аксессуары (монокль, очки, визор, усы/бородка)
+    if (s.accessory === 'monocle') {
+      f.rect(12, 8 + y0, 4, 4, '#f4c95d');
+      f.rect(13, 9 + y0, 2, 2, '#9ce0fa');
+      f.px(13, 9 + y0, '#ffffff');
+      f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
+    } else if (s.accessory === 'shades') {
+      f.rect(8, 9 + y0, 4, 2, '#111217');
+      f.rect(12, 9 + y0, 4, 2, '#111217');
+      f.px(11, 9 + y0, '#323642');
+      f.px(9, 9 + y0, '#6c758a');
+      f.px(13, 9 + y0, '#6c758a');
+      f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
+    } else if (s.accessory === 'visor') {
+      f.rect(8, 9 + y0, 8, 2, '#e63946');
+      f.px(9, 9 + y0, '#ffb3ba');
+      f.px(13, 9 + y0, '#ffb3ba');
+      f.rect(9, 12 + y0, 6, 2, s.hairLo); // бородка
+    }
 
-  // Волосы (базовая шапка, длинные локоны, чёлка)
-  f.rect(7, 3 + y0, 10, 4, s.hair);
-  f.rect(8, 2 + y0, 8, 2, s.hairHi);
-  f.rect(6, 5 + y0, 2, s.longHair ? 10 : 5, s.hair);
-  f.rect(16, 5 + y0, 2, s.longHair ? 10 : 5, s.hairLo);
-  f.rect(8, 6 + y0, 3, 2, s.hair);
-  f.px(11, 6 + y0, s.hairLo);
-  f.rect(13, 6 + y0, 3, 1, s.hair);
-  f.px(9, 3 + y0, s.hairHi);
-  f.px(10, 3 + y0, s.hairHi);
+    // Волосы (базовая шапка, длинные локоны, чёлка)
+    f.rect(7, 3 + y0, 10, 4, s.hair);
+    f.rect(8, 2 + y0, 8, 2, s.hairHi);
+    f.rect(6, 5 + y0, 2, s.longHair ? 10 : 5, s.hair);
+    f.rect(16, 5 + y0, 2, s.longHair ? 10 : 5, s.hairLo);
+    f.rect(8, 6 + y0, 3, 2, s.hair);
+    f.px(11, 6 + y0, s.hairLo);
+    f.rect(13, 6 + y0, 3, 1, s.hair);
+    f.px(9, 3 + y0, s.hairHi);
+    f.px(10, 3 + y0, s.hairHi);
 
-  if (s.hairStyle === 'emo') {
-    // Косая чёлка 2008 года, частично прикрывающая глаз
-    f.rect(8, 5 + y0, 5, 3, s.hair);
-    f.rect(8, 8 + y0, 3, 2, s.hairLo);
-    f.px(12, 6 + y0, s.accent); // красная прядь
-  } else if (s.hairStyle === 'spiky') {
-    // Огненные торчащие вверх языки-вихоры
-    f.rect(8, 1 + y0, 2, 2, s.hairHi);
-    f.rect(11, 0 + y0, 2, 3, '#ffd000');
-    f.rect(14, 1 + y0, 2, 2, s.hair);
-  }
+    if (s.hairStyle === 'emo') {
+      // Косая чёлка 2008 года, частично прикрывающая глаз
+      f.rect(8, 5 + y0, 5, 3, s.hair);
+      f.rect(8, 8 + y0, 3, 2, s.hairLo);
+      f.px(12, 6 + y0, s.accent); // красная прядь
+    } else if (s.hairStyle === 'spiky') {
+      // Огненные торчащие вверх языки-вихоры
+      f.rect(8, 1 + y0, 2, 2, s.hairHi);
+      f.rect(11, 0 + y0, 2, 3, '#ffd000');
+      f.rect(14, 1 + y0, 2, 2, s.hair);
+    }
 
-  if (s.style === 'hoodie' && !s.hat) {
-    f.rect(7, 4 + y0, 10, 1, s.accent);
-  } else if (s.style === 'flannel') {
-    f.rect(11, 1 + y0, 3, 1, s.hairHi);
+    if (s.style === 'hoodie' && !s.hat) {
+      f.rect(7, 4 + y0, 10, 1, s.accent);
+    } else if (s.style === 'flannel') {
+      f.rect(11, 1 + y0, 3, 1, s.hairHi);
+    }
   }
 
   // Головные уборы
@@ -851,6 +911,12 @@ function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
     // Зелёный жгутик эвглены на макушке
     f.rect(11, 1 + y0, 1, 2, '#70e000');
     f.rect(12, 1 + y0, 3, 1, '#b5ff4d');
+  } else if (hat === 'jauntyTophat') {
+    // Небольшой чёрный цилиндр набекрень с красной лентой
+    f.rect(5, 1 + y0, 6, 4, '#1b1d24');
+    f.rect(6, 1 + y0, 2, 2, '#343947');
+    f.rect(6, 4 + y0, 5, 1, s.accent);
+    f.rect(4, 5 + y0, 9, 1, '#121318');
   }
 
   // Магический огонёк для призрака

@@ -51,6 +51,7 @@ skins:
     - evglenagreene
     - moobotsosi
     - gufather
+    - gufovicky
   private: []                       # закрытые скины (id), доступны админу и тем, кому выданы
 
 emotes:

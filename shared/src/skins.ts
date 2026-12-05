@@ -45,6 +45,7 @@ export const PERSONAL_SKINS: Readonly<Record<string, string>> = {
   evglenagreene: 'evglenagreene',
   moobotsosi: 'moobotsosi',
   gufather: 'gufather',
+  gufovicky: 'gufovicky',
 };
 
 /** Возвращает именной скин чатера по логину Twitch или null, если его нет. */
