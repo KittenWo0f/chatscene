@@ -13,12 +13,19 @@ interface FlagRecord {
   bot: boolean | null;
 }
 
+export interface TwitchChatTokenRecord {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+}
+
 /** MOCKED — in-memory Store replacing better-sqlite3 (data is lost on container sleep). */
 export class Store {
   private readonly users = new Map<string, UserRecord>();
   private readonly flags = new Map<string, FlagRecord>();
   private readonly settings = new Map<string, string>();
   private readonly grants = new Map<string, Set<string>>();
+  private readonly chatTokens = new Map<string, TwitchChatTokenRecord>();
 
   constructor(file: string) {
     if (file !== ':memory:') {
@@ -126,6 +133,18 @@ export class Store {
 
   setSetting(key: string, value: string): void {
     this.settings.set(key, value);
+  }
+
+  getChatToken(userId: string): TwitchChatTokenRecord | null {
+    return this.chatTokens.get(userId) ?? null;
+  }
+
+  setChatToken(userId: string, token: TwitchChatTokenRecord): void {
+    this.chatTokens.set(userId, token);
+  }
+
+  deleteChatToken(userId: string): void {
+    this.chatTokens.delete(userId);
   }
 
   close(): void {

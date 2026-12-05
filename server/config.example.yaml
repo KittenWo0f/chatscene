@@ -1,9 +1,9 @@
 # Скопируйте в config.yaml. Секреты (TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET,
 # SESSION_SECRET) задаются только переменными окружения.
 channel: your_channel          # логин канала Twitch
-location: town                 # локация по умолчанию
-# locations: [town, park]       # доступные локации (переключает админ)
-port: 8080
+location: winter               # локация по умолчанию (town, park, winter)
+locations: [winter, town, park] # доступные локации (переключает админ)
+port: 3000
 public_url: https://chat.example.com   # публичный адрес сервера; redirect_uri в Twitch: <public_url>/auth/callback
 db_path: data/chatscene.db
 session_ttl_days: 30
@@ -24,15 +24,15 @@ allowed_origins:
   - http://localhost:5173
 
 skins:
-  default: [person1, person2, person3, person4]
+  default: [winter1, winter2, winter3, winter4]
   bot: robot
-  # selectable: [person1, person2]   # по умолчанию = default
+  selectable: [winter1, winter2, winter3, winter4, person1, person2, person3, person4]
   private: []                       # закрытые скины (id), доступны админу и тем, кому выданы
 
 emotes:
   twitch: true                 # эмоуты Twitch из IRC-тегов
-  seventv: false                # 7TV (глобальные + канала)
-  bttv: false                   # BetterTTV (глобальные + канала)
+  seventv: true                 # 7TV (глобальные + канала)
+  bttv: true                    # BetterTTV (глобальные + канала)
   refresh_min: 30
 
 limits:

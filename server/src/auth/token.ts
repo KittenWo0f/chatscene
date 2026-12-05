@@ -49,12 +49,14 @@ export function verifySessionToken(token: string, secret: string, now: number): 
 export interface StatePayload {
   /** Куда вернуть пользователя после входа. */
   ret: string;
+  /** Запрошено ли право писать в чат Twitch с сайта. */
+  chat?: boolean;
   nonce: string;
   exp: number;
 }
 
-export function createState(ret: string, secret: string, now: number): string {
-  return signToken({ ret, nonce: randomBytes(12).toString('base64url'), exp: now + 10 * 60_000 }, secret);
+export function createState(ret: string, secret: string, now: number, chat = false): string {
+  return signToken({ ret, ...(chat ? { chat: true } : {}), nonce: randomBytes(12).toString('base64url'), exp: now + 10 * 60_000 }, secret);
 }
 
 export function verifyState(state: string, secret: string, now: number): StatePayload | null {

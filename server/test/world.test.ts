@@ -171,3 +171,30 @@ describe('теги и группы', () => {
     expect(w.groupMembers()).toEqual([['1', '2']]);
   });
 });
+
+describe('ручное перемещение кликом', () => {
+  it('если персонажа нет на сцене — появляется на входе и идёт в указанную точку (в пределах проходимого поля)', () => {
+    const w = makeWorld({ manualMoveTtlMs: 10_000 });
+    expect(w.has('42')).toBe(false);
+    w.moveCharacter({ userId: '42', login: 'u42', displayName: 'U42', x: 10, y: 10, now: 0 });
+    expect(w.has('42')).toBe(true);
+    const initial = w.snapshot()[0]!;
+    expect(initial).toMatchObject({ x: town.entrance.x, y: town.entrance.y });
+    run(w, 0, 8000);
+    const moved = w.snapshot()[0]!;
+    expect(isWalkable(town, moved)).toBe(true);
+    expect(Math.hypot(moved.x - town.entrance.x, moved.y - town.entrance.y)).toBeGreaterThan(20);
+  });
+
+  it('после простоя без кликов возвращается к автономному движению', () => {
+    const w = makeWorld({ manualMoveTtlMs: 3000 });
+    const target = { x: 100, y: 210 };
+    w.moveCharacter({ userId: '42', login: 'u42', displayName: 'U42', x: target.x, y: target.y, now: 0 });
+    let t = run(w, 0, 2600);
+    const atManual = w.snapshot()[0]!;
+    expect(Math.hypot(atManual.x - target.x, atManual.y - target.y)).toBeLessThan(10);
+    t = run(w, t, 5000); // истёк manualMoveTtlMs — персонаж уходит к своей точке простоя
+    const autonomous = w.snapshot()[0]!;
+    expect(Math.hypot(autonomous.x - atManual.x, autonomous.y - atManual.y)).toBeGreaterThan(5);
+  });
+});

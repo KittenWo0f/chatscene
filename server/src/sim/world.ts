@@ -37,6 +37,8 @@ export interface WorldOptions {
   bubbleMaxChars: number;
   bubble: BubbleDurationConfig;
   rng: Rng;
+  /** Через сколько мс бездействия после клика персонаж возвращается к автоперемещению. */
+  manualMoveTtlMs?: number;
   /** Выбранный пользователем скин (из БД); null — скин по умолчанию. */
   skinLookup?: (userId: string) => string | null;
   /** Сторонние эмоуты (7TV/BTTV): имя → URL; вызывается при каждом сообщении. */
@@ -72,6 +74,8 @@ interface Character {
   lastSeen: number;
   leaving: boolean;
   idleSpot: Vec2;
+  manualTarget: Vec2 | null;
+  manualUntil: number;
   groupId: string | null;
   bubble: { text: string; emotes: BubbleEmote[]; endsAt: number } | null;
   queue: Bubble[];
@@ -120,6 +124,8 @@ export class World {
     this.lastGroupApply = Number.NEGATIVE_INFINITY;
     for (const c of this.chars.values()) {
       c.groupId = null;
+      c.manualTarget = null;
+      c.manualUntil = 0;
       c.pos = { ...loc.entrance };
       c.idleSpot = { x: 0, y: 0 };
     }
@@ -212,6 +218,21 @@ export class World {
     for (const t of targets) addLink(this.links, msg.userId, t, msg.now, this.opt.tagLinkTtlMs);
   }
 
+  /** Перемещение персонажа кликом по сцене (появляется у входа, если его ещё не было на сцене). */
+  moveCharacter(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
+    if (this.hidden.has(input.userId)) return;
+    const login = input.login.toLowerCase();
+    let ch = this.chars.get(input.userId);
+    if (!ch || ch.leaving) {
+      if (ch) this.dropCharacter(ch.id);
+      ch = this.spawn({ userId: input.userId, login, displayName: input.displayName, text: '', now: input.now }, login);
+    }
+    ch.lastSeen = input.now;
+    ch.name = input.displayName;
+    ch.manualTarget = clampToWalkable(this.opt.location, { x: input.x, y: input.y }, ch.pos);
+    ch.manualUntil = input.now + (this.opt.manualMoveTtlMs ?? 25_000);
+  }
+
   /** Один шаг симуляции. */
   tick(now: number): void {
     const dt = this.lastTick === null ? 0 : Math.min((now - this.lastTick) / 1000, 1);
@@ -219,6 +240,7 @@ export class World {
 
     for (const ch of this.chars.values()) {
       if (!ch.leaving && now - ch.lastSeen > this.opt.presenceTtlMs) this.startLeaving(ch);
+      if (ch.manualTarget !== null && now >= ch.manualUntil) ch.manualTarget = null;
     }
 
     pruneLinks(this.links, now);
@@ -284,6 +306,8 @@ export class World {
       lastSeen: msg.now,
       leaving: false,
       idleSpot: { x: 0, y: 0 },
+      manualTarget: null,
+      manualUntil: 0,
       groupId: null,
       bubble: null,
       queue: [],
@@ -296,6 +320,8 @@ export class World {
 
   private startLeaving(ch: Character): void {
     ch.leaving = true;
+    ch.manualTarget = null;
+    ch.manualUntil = 0;
     ch.groupId = null;
     ch.queue = [];
     removeLinksOf(this.links, ch.id);
@@ -398,6 +424,7 @@ export class World {
 
   private targetOf(ch: Character): Vec2 {
     if (ch.leaving) return this.opt.location.exit;
+    if (ch.manualTarget !== null) return ch.manualTarget;
     if (ch.groupId) {
       const slot = this.groups.get(ch.groupId)?.slots.get(ch.id);
       if (slot) return slot;
@@ -413,7 +440,7 @@ export class World {
     ch.moving = res.moved && dt > 0;
     if (ch.moving && Math.abs(dx) > 1e-3) {
       ch.facing = dx < 0 ? 'l' : 'r';
-    } else if (!ch.moving && ch.groupId) {
+    } else if (!ch.moving && ch.groupId && ch.manualTarget === null) {
       // Стоим в круге — смотрим в центр.
       const c = this.groups.get(ch.groupId)?.center;
       if (c && Math.abs(c.x - ch.pos.x) > 1) ch.facing = c.x < ch.pos.x ? 'l' : 'r';

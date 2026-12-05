@@ -1,7 +1,10 @@
+import { EventEmitter } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { isAllowedEmoteUrl, parseClientMessage, twitchEmoteUrl, validateLocation, type Location, type ServerMessage } from '@chatscene/shared';
 import { createSessionToken } from '../src/auth/token.js';
+import { createEmoteProxyHandler } from '../src/emotes/http.js';
 import { ThirdPartyEmotes } from '../src/emotes/providers.js';
 import { ClientHandler, type Conn } from '../src/net/clientHandler.js';
 import { parseEmoteOffsets } from '../src/net/twitch.js';
@@ -49,6 +52,7 @@ describe('buildBubble', () => {
 describe('эмоуты: URL и теги', () => {
   it('URL Twitch строится только из безопасного id; хосты в белом списке', () => {
     expect(twitchEmoteUrl('emotesv2_abc123')).toContain('static-cdn.jtvnw.net');
+    expect(twitchEmoteUrl('emotesv2_abc-123')).toContain('static-cdn.jtvnw.net');
     expect(twitchEmoteUrl('../x')).toBeNull();
     expect(isAllowedEmoteUrl(T('25'))).toBe(true);
     expect(isAllowedEmoteUrl('http://cdn.7tv.app/x')).toBe(false);
@@ -82,11 +86,93 @@ describe('ThirdPartyEmotes', () => {
     await p.setChannelId('123'); // тот же канал — повторных запросов нет
     expect(urls.length).toBe(before);
   });
+  it('параллельный setChannelId дожидается загрузки и 404 канала не ломает глобальные', async () => {
+    let chCalls = 0;
+    const fake = (async (url: string) => {
+      if (url.includes('betterttv.net/3/cached/emotes/global')) return new Response(JSON.stringify([{ id: 'g1', code: 'G1' }]));
+      if (url.includes('betterttv.net/3/cached/users')) {
+        chCalls++;
+        await new Promise((r) => setTimeout(r, 15));
+        return new Response('', { status: 404 });
+      }
+      return new Response(JSON.stringify({ emotes: [] }));
+    }) as unknown as typeof fetch;
+    const p = new ThirdPartyEmotes({ seventv: false, bttv: true, fetchFn: fake });
+    await Promise.all([p.setChannelId('555'), p.setChannelId('555')]);
+    expect(chCalls).toBe(1);
+    expect(p.words.get('G1')).toBe('https://cdn.betterttv.net/emote/g1/1x.webp');
+  });
   it('выключенные источники не запрашиваются', async () => {
     let calls = 0;
     const p = new ThirdPartyEmotes({ seventv: false, bttv: false, fetchFn: (async () => (calls++, new Response('[]'))) as unknown as typeof fetch });
     await p.setChannelId('1');
     expect(calls).toBe(0);
+  });
+});
+
+describe('createEmoteProxyHandler', () => {
+  const runReq = (
+    handler: (req: IncomingMessage, res: ServerResponse) => boolean,
+    method: string,
+    url: string,
+  ): Promise<{ handled: boolean; status: number; headers: Record<string, string>; body: Buffer }> =>
+    new Promise((resolve) => {
+      const headers: Record<string, string> = {};
+      const chunks: Buffer[] = [];
+      let status = 200;
+      let done = false;
+      const res = new EventEmitter() as unknown as ServerResponse & {
+        writeHead: (code: number, h?: Record<string, string | number>) => ServerResponse;
+        end: (b?: Buffer | string) => ServerResponse;
+        headersSent: boolean;
+      };
+      res.headersSent = false;
+      res.setHeader = ((k: string, v: string | number | readonly string[]) => {
+        headers[k.toLowerCase()] = String(v);
+        return res;
+      }) as ServerResponse['setHeader'];
+      res.writeHead = (code, h) => {
+        status = code;
+        res.headersSent = true;
+        if (h) for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = String(v);
+        return res;
+      };
+      res.end = (b) => {
+        if (b !== undefined) chunks.push(Buffer.isBuffer(b) ? b : Buffer.from(b));
+        if (!done) {
+          done = true;
+          resolve({ handled: true, status, headers, body: Buffer.concat(chunks) });
+        }
+        return res;
+      };
+      const req = { method, url } as IncomingMessage;
+      const handled = handler(req, res);
+      if (!handled) resolve({ handled: false, status: 0, headers: {}, body: Buffer.alloc(0) });
+    });
+
+  it('проксирует разрешённый CDN с CORS и кэшем, отклоняет чужие URL', async () => {
+    let fetches = 0;
+    const fake = (async () => {
+      fetches++;
+      return new Response(Uint8Array.from([1, 2, 3, 4]), { status: 200, headers: { 'content-type': 'image/webp' } });
+    }) as unknown as typeof fetch;
+    const h = createEmoteProxyHandler({ fetchFn: fake });
+
+    const miss = await runReq(h, 'GET', '/other');
+    expect(miss.handled).toBe(false);
+
+    const bad = await runReq(h, 'GET', '/emote?u=' + encodeURIComponent('https://evil.example/a.png'));
+    expect(bad.status).toBe(400);
+
+    const ok1 = await runReq(h, 'GET', '/emote?u=' + encodeURIComponent('https://cdn.betterttv.net/emote/abc/1x.webp'));
+    expect(ok1.status).toBe(200);
+    expect(ok1.headers['access-control-allow-origin']).toBe('*');
+    expect(ok1.headers['content-type']).toBe('image/webp');
+    expect([...ok1.body]).toEqual([1, 2, 3, 4]);
+
+    const ok2 = await runReq(h, 'GET', '/emote?u=' + encodeURIComponent('https://cdn.betterttv.net/emote/abc/1x.webp'));
+    expect(ok2.status).toBe(200);
+    expect(fetches).toBe(1);
   });
 });
 

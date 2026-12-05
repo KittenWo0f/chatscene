@@ -1,6 +1,7 @@
 import type { AdminAction, AdminStateMessage, AdminTarget, ClientMessage, MeMessage, ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
+import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
 import { allSkins, canUseSkin, selectableFor, type SkinCatalog } from '../skins.js';
 import type { Store } from '../store/store.js';
 
@@ -18,6 +19,15 @@ export interface ClientHandlerDeps {
   sessionSecret: string | undefined;
   /** Применить выбор скина к персонажу на сцене. */
   applySkin: (userId: string, skin: string | null) => void;
+  /** Перемещение своего персонажа кликом по сцене. */
+  move?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
+  /** Отправка сообщения в чат Twitch от имени пользователя. */
+  sendChat?: (
+    user: { userId: string; login: string; name: string },
+    text: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string; revoked?: boolean }>;
+  /** Лимит сообщений чата с сайта (сообщений за 10 с). */
+  chatMsgsPer10s?: number;
   /** Операции над сценой для админ-действий. */
   scene?: {
     find: (t: AdminTarget) => { id: string; login: string; name: string } | null;
@@ -34,6 +44,9 @@ export interface ClientHandlerDeps {
 
 /** Обработка сообщений клиента: проверка токена и выбор скина. Админ определяется только здесь, по admin_ids. */
 export class ClientHandler {
+  private readonly moveBuckets = new Map<string, Bucket>();
+  private readonly chatBuckets = new Map<string, Bucket>();
+
   constructor(private readonly d: ClientHandlerDeps) {}
 
   private me(c: Conn): MeMessage {
@@ -47,6 +60,7 @@ export class ClientHandler {
       skin: this.d.store.getSkin(s.userId),
       skins: selectableFor(this.d.catalog, this.d.store.grantedSkins(s.userId), admin),
       admin,
+      canChat: Boolean(this.d.sendChat && this.d.store.getChatToken(s.userId)),
     };
   }
 
@@ -135,6 +149,11 @@ export class ClientHandler {
       return;
     }
     if (!c.session) return c.send({ type: 'error', code: 'auth', message: 'Требуется вход' });
+    if (msg.type === 'logout') {
+      this.d.store.deleteChatToken(c.session.userId);
+      c.session = null;
+      return;
+    }
     if (msg.type === 'admin') {
       if (!this.d.adminIds.has(c.session.userId)) return c.send({ type: 'error', code: 'forbidden', message: 'Только для администратора' });
       return this.admin(c, msg.target, msg.action);
@@ -146,6 +165,45 @@ export class ClientHandler {
       this.d.store.setSkin(uid, msg.skin);
       this.d.applySkin(uid, msg.skin);
       c.send(this.me(c));
+      return;
+    }
+    if (msg.type === 'move') {
+      const uid = c.session.userId;
+      let b = this.moveBuckets.get(uid);
+      if (!b) {
+        b = createBucket(6, 3, now);
+        this.moveBuckets.set(uid, b);
+      }
+      if (!tryConsume(b, now)) return;
+      this.d.move?.(c.session, msg.x, msg.y);
+      return;
+    }
+    if (msg.type === 'chat') {
+      const uid = c.session.userId;
+      if (!this.d.sendChat || !this.d.store.getChatToken(uid)) {
+        c.send({ type: 'error', code: 'forbidden', message: 'Отправка в чат не подключена' });
+        return;
+      }
+      const limit = this.d.chatMsgsPer10s ?? 6;
+      let b = this.chatBuckets.get(uid);
+      if (!b) {
+        b = createBucket(limit, limit / 10, now);
+        this.chatBuckets.set(uid, b);
+      }
+      if (!tryConsume(b, now)) {
+        c.send({ type: 'error', code: 'rate_limit', message: 'Слишком много сообщений, подождите немного' });
+        return;
+      }
+      const sess = c.session;
+      return this.d.sendChat(sess, msg.text).then((res) => {
+        if (!res.ok) {
+          if (res.revoked) {
+            this.d.store.deleteChatToken(sess.userId);
+            if (c.session?.userId === sess.userId) c.send(this.me(c));
+          }
+          c.send({ type: 'error', code: 'forbidden', message: res.error });
+        }
+      });
     }
   }
 }

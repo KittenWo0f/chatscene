@@ -3,6 +3,7 @@ import { ChatClient } from '@twurple/chat';
 import type { EmoteRange } from '../sim/bubbles.js';
 
 export interface IncomingChat {
+  messageId?: string;
   userId: string;
   login: string;
   displayName: string;
@@ -38,6 +39,7 @@ export async function startChatReader(channel: string, onMessage: (m: IncomingCh
     const userId = msg.userInfo.userId;
     if (!userId) return;
     onMessage({
+      messageId: msg.id,
       userId,
       login: user,
       displayName: msg.userInfo.displayName || user,

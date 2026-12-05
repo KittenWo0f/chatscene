@@ -4,11 +4,13 @@ import path from 'node:path';
 import { PROTOCOL_VERSION, validateLocation, type Location } from '@chatscene/shared';
 import { loadConfig, loadSecrets } from './config.js';
 import { createAuthHandler } from './auth/http.js';
+import { refreshTwitchToken, sendTwitchChatMessage } from './auth/twitch.js';
 import { ClientHandler } from './net/clientHandler.js';
 import { HelixClient } from './auth/helix.js';
 import { Store } from './store/store.js';
 import { SceneServer } from './net/wsServer.js';
 import { startChatReader } from './net/twitch.js';
+import { createEmoteProxyHandler } from './emotes/http.js';
 import { ThirdPartyEmotes } from './emotes/providers.js';
 import { createBucket, tryConsume, type Bucket } from './sim/ratelimit.js';
 import { World } from './sim/world.js';
@@ -117,6 +119,20 @@ async function main(): Promise<void> {
   });
 
   const helix = new HelixClient(secrets.twitchClientId ?? '', secrets.twitchClientSecret ?? '');
+  let broadcasterId: string | null = null;
+  if (authEnabled) {
+    void helix
+      .byLogin(config.channel)
+      .then((u) => {
+        if (!u) return;
+        broadcasterId = u.id;
+        if (thirdParty.enabled) return thirdParty.setChannelId(u.id);
+      })
+      .catch(() => undefined);
+  }
+
+  const pendingSiteMsgs = new Map<string, ReturnType<typeof setTimeout>>();
+
   const tickMs = Math.round(1000 / config.tick_hz);
   const handler = new ClientHandler({
     store,
@@ -124,6 +140,74 @@ async function main(): Promise<void> {
     adminIds: new Set(config.admin_ids),
     sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
     applySkin: (id, skin) => world.setSkin(id, skin),
+    move: (user, x, y) => world.moveCharacter({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
+    chatMsgsPer10s: config.limits.user_msgs_per_10s,
+    ...(authEnabled
+      ? {
+          sendChat: async (user, text) => {
+            let tok = store.getChatToken(user.userId);
+            if (!tok) return { ok: false, error: 'Отправка в чат не подключена', revoked: true };
+            if (!broadcasterId) {
+              try {
+                const b = await helix.byLogin(config.channel);
+                if (b) broadcasterId = b.id;
+              } catch {
+                /* ignore */
+              }
+            }
+            if (!broadcasterId) return { ok: false, error: 'Не удалось определить ID канала Twitch' };
+
+            const tryRefresh = async (): Promise<typeof tok> => {
+              if (!tok?.refreshToken) return null;
+              const next = await refreshTwitchToken(secrets.twitchClientId!, secrets.twitchClientSecret!, tok.refreshToken);
+              if (next) store.setChatToken(user.userId, next);
+              return next;
+            };
+
+            if (tok.expiresAt <= Date.now() + 30_000) {
+              const refreshed = await tryRefresh();
+              if (!refreshed) return { ok: false, error: 'Сессия чата Twitch истекла — войдите заново', revoked: true };
+              tok = refreshed;
+            }
+
+            let out = await sendTwitchChatMessage({
+              clientId: secrets.twitchClientId!,
+              accessToken: tok.accessToken,
+              broadcasterId,
+              senderId: user.userId,
+              message: text,
+            });
+            if (out.status === 'unauthorized') {
+              const refreshed = await tryRefresh();
+              if (!refreshed) return { ok: false, error: 'Нет прав на чат Twitch — разрешите доступ при входе', revoked: true };
+              tok = refreshed;
+              out = await sendTwitchChatMessage({
+                clientId: secrets.twitchClientId!,
+                accessToken: tok.accessToken,
+                broadcasterId,
+                senderId: user.userId,
+                message: text,
+              });
+              if (out.status === 'unauthorized') {
+                return { ok: false, error: 'Доступ к чату Twitch отозван — войдите заново', revoked: true };
+              }
+            }
+            if (out.status === 'rejected') return { ok: false, error: out.reason };
+
+            if (out.messageId) {
+              const msgId = out.messageId;
+              const fallback = setTimeout(() => {
+                pendingSiteMsgs.delete(msgId);
+                world.onChat({ userId: user.userId, login: user.login, displayName: user.name, text, now: Date.now() });
+              }, 1500);
+              pendingSiteMsgs.set(msgId, fallback);
+            } else {
+              world.onChat({ userId: user.userId, login: user.login, displayName: user.name, text, now: Date.now() });
+            }
+            return { ok: true };
+          },
+        }
+      : {}),
     scene: {
       find: (t) => world.find(t),
       setHidden: (id, h) => world.setHidden(id, h),
@@ -154,11 +238,17 @@ async function main(): Promise<void> {
         publicUrl: config.public_url!.replace(/\/$/, ''),
         allowedOrigins: config.allowed_origins,
         sessionTtlMs: config.session_ttl_days * 86_400_000,
+        onLogin: (u, chatRequested) => {
+          if (chatRequested && u.chatToken) store.setChatToken(u.id, u.chatToken);
+          else store.deleteChatToken(u.id);
+        },
       })
     : undefined;
+  const emoteProxyHandler = createEmoteProxyHandler();
   const staticHandler = createStaticHandler(process.env.CLIENT_DIST_DIR ?? 'client/dist');
   const httpHandler = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (authHandler?.(req, res)) return true;
+    if (emoteProxyHandler(req, res)) return true;
     return staticHandler(req, res);
   };
 
@@ -182,16 +272,25 @@ async function main(): Promise<void> {
   const userBuckets = new Map<string, Bucket>();
   let stopChat = (): void => {};
   try {
-    stopChat = await startChatReader(config.channel, (m) => {
-      const now = Date.now();
-      let b = userBuckets.get(m.userId);
-      if (!b) {
-        b = createBucket(config.limits.user_msgs_per_10s, config.limits.user_msgs_per_10s / 10, now);
-        userBuckets.set(m.userId, b);
+    stopChat = await startChatReader(config.channel, async (m) => {
+      if (m.channelId) {
+        broadcasterId ??= m.channelId;
+        await thirdParty.setChannelId(m.channelId);
       }
-      if (!tryConsume(b, now)) return;
-      if (m.channelId) void thirdParty.setChannelId(m.channelId);
-      world.onChat({ ...m, now });
+      const fromSite = m.messageId ? pendingSiteMsgs.get(m.messageId) : undefined;
+      if (fromSite) {
+        clearTimeout(fromSite);
+        pendingSiteMsgs.delete(m.messageId!);
+      } else {
+        const now = Date.now();
+        let b = userBuckets.get(m.userId);
+        if (!b) {
+          b = createBucket(config.limits.user_msgs_per_10s, config.limits.user_msgs_per_10s / 10, now);
+          userBuckets.set(m.userId, b);
+        }
+        if (!tryConsume(b, now)) return;
+      }
+      world.onChat({ ...m, now: Date.now() });
     }, config.emotes.twitch);
   } catch (err) {
     console.warn('[twitch] не удалось запустить чтение чата:', err instanceof Error ? err.message : err);
@@ -212,6 +311,8 @@ async function main(): Promise<void> {
     clearInterval(timer);
     clearInterval(cleanup);
     clearInterval(refreshTimer);
+    for (const t of pendingSiteMsgs.values()) clearTimeout(t);
+    pendingSiteMsgs.clear();
     stopChat();
     store.close();
     server.close();

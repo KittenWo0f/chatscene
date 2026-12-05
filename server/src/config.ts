@@ -90,16 +90,21 @@ export function parseConfig(yamlText: string): Config {
 }
 
 export function loadConfig(path: string): Config {
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch {
+  const candidates = path === 'config.yaml' ? [path, 'server/config.yaml', 'server/config.example.yaml'] : [path];
+  let text: string | undefined;
+  for (const candidate of candidates) {
     try {
-      text = readFileSync('server/config.example.yaml', 'utf8');
-      console.warn(`[warn] Конфиг ${path} не найден — использую server/config.example.yaml`);
+      text = readFileSync(candidate, 'utf8');
+      if (candidate !== path) {
+        console.warn(`[config] Использую ${candidate} (файл ${path} не найден)`);
+      }
+      break;
     } catch {
-      throw new Error(`Не найден конфиг ${path}. Скопируйте config.example.yaml в config.yaml.`);
+      /* try next candidate */
     }
+  }
+  if (text === undefined) {
+    throw new Error(`Не найден конфиг ${path}. Скопируйте config.example.yaml в config.yaml.`);
   }
   return parseConfig(text);
 }

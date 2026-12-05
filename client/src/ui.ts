@@ -1,10 +1,11 @@
 import type { AdminAction, AdminStateMessage, AdminTarget, MeMessage, SkinManifest } from '@chatscene/shared';
 
 export interface UiHandlers {
-  onLogin: () => void;
+  onLogin: (withChat: boolean) => void;
   onLogout: () => void;
   onPickSkin: (skin: string) => void;
   onAdmin: (target: AdminTarget, action: AdminAction) => void;
+  onSendChat: (text: string) => void;
 }
 
 function skinUrl(id: string, file: string): string {
@@ -34,7 +35,10 @@ async function preview(id: string): Promise<HTMLCanvasElement | null> {
 /** Панель входа и выбора скина. Весь текст — через textContent. */
 export class Panel {
   private readonly root = document.createElement('div');
+  private readonly chatRoot = document.createElement('form');
+  private readonly chatInput = document.createElement('input');
   private open = false;
+  private wantChat = false;
   private me: MeMessage | null = null;
   private note = '';
   private adminState: AdminStateMessage | null = null;
@@ -45,13 +49,40 @@ export class Panel {
 
   constructor(private readonly h: UiHandlers) {
     this.root.style.cssText =
-      'position:fixed;right:12px;top:12px;font:13px/1.3 system-ui,sans-serif;color:#fff;max-width:300px;display:flex;flex-direction:column;align-items:flex-end;gap:6px';
+      'position:fixed;right:12px;top:12px;z-index:10;font:13px/1.3 system-ui,sans-serif;color:#fff;max-width:300px;display:flex;flex-direction:column;align-items:flex-end;gap:6px';
+    this.root.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.root.addEventListener('pointerup', (e) => e.stopPropagation());
     document.body.appendChild(this.root);
+
+    this.chatRoot.style.cssText =
+      'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:10;display:none;gap:6px;align-items:center;background:rgba(15,17,22,.82);padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.14);font:13px/1.3 system-ui,sans-serif;color:#fff;width:min(460px,calc(100vw - 24px));box-sizing:border-box';
+    this.chatRoot.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.chatRoot.addEventListener('pointerup', (e) => e.stopPropagation());
+
+    this.chatInput.type = 'text';
+    this.chatInput.maxLength = 500;
+    this.chatInput.placeholder = 'Написать в чат Twitch…';
+    this.chatInput.autocomplete = 'off';
+    this.chatInput.style.cssText =
+      'flex:1;min-width:0;padding:6px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;font:inherit;outline:none';
+    const sendBtn = this.button('Отправить', () => undefined);
+    sendBtn.type = 'submit';
+    this.chatRoot.append(this.chatInput, sendBtn);
+    this.chatRoot.onsubmit = (e) => {
+      e.preventDefault();
+      const text = this.chatInput.value.trim();
+      if (!text) return;
+      this.h.onSendChat(text);
+      this.chatInput.value = '';
+    };
+    document.body.appendChild(this.chatRoot);
+
     this.render();
   }
 
   setMe(me: MeMessage | null): void {
     this.me = me;
+    if (!me) this.chatInput.value = '';
     this.render();
   }
 
@@ -81,6 +112,10 @@ export class Panel {
     return b;
   }
 
+  private renderChatBar(): void {
+    this.chatRoot.style.display = this.me?.canChat ? 'flex' : 'none';
+  }
+
   private render(): void {
     this.root.replaceChildren();
     if (this.note) {
@@ -90,18 +125,38 @@ export class Panel {
       this.root.appendChild(n);
     }
     if (!this.me) {
-      this.root.appendChild(this.button('Войти через Twitch', this.h.onLogin));
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;gap:6px;background:rgba(0,0,0,.65);padding:8px;border-radius:8px';
+      const lbl = document.createElement('label');
+      lbl.style.cssText = 'display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:#e4e6eb;user-select:none';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = this.wantChat;
+      cb.onchange = () => (this.wantChat = cb.checked);
+      const txt = document.createElement('span');
+      txt.textContent = 'Разрешить писать в чат';
+      lbl.append(cb, txt);
+      wrap.append(this.button('Войти через Twitch', () => this.h.onLogin(this.wantChat)), lbl);
+      this.root.appendChild(wrap);
+      this.renderChatBar();
       return;
     }
     const me = this.me;
     const bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;gap:6px;align-items:center;background:rgba(0,0,0,.6);padding:4px 6px;border-radius:6px';
+    bar.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;background:rgba(0,0,0,.6);padding:4px 6px;border-radius:6px';
     const name = document.createElement('span');
     name.textContent = me.name;
-    bar.append(name, this.button('Скин', () => ((this.open = !this.open), this.render())), this.button('Выйти', this.h.onLogout));
+    bar.append(name);
+    if (!me.canChat) {
+      const chatBtn = this.button('Включить чат', () => this.h.onLogin(true));
+      chatBtn.style.background = '#3b404c';
+      bar.append(chatBtn);
+    }
+    bar.append(this.button('Скин', () => ((this.open = !this.open), this.render())), this.button('Выйти', this.h.onLogout));
     this.root.appendChild(bar);
     if (this.open) this.renderSkins(me);
     if (me.admin) this.renderAdmin();
+    this.renderChatBar();
   }
 
   private renderSkins(me: MeMessage): void {

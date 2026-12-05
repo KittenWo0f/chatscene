@@ -69,6 +69,8 @@ export interface MeMessage {
   /** Скины, доступные этому пользователю для выбора (закрытые — только выданные). */
   skins: string[];
   admin: boolean;
+  /** Разрешена ли отправка сообщений в чат Twitch с сайта. */
+  canChat: boolean;
 }
 
 /** Результат административного действия. */
@@ -110,6 +112,9 @@ export type AdminAction =
 export type ClientMessage =
   | { type: 'auth'; token: string }
   | { type: 'setSkin'; skin: string }
+  | { type: 'chat'; text: string }
+  | { type: 'move'; x: number; y: number }
+  | { type: 'logout' }
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -128,11 +133,28 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     return null;
   }
   if (typeof data !== 'object' || data === null) return null;
-  const m = data as { type?: unknown; token?: unknown; skin?: unknown };
+  const m = data as { type?: unknown; token?: unknown; skin?: unknown; text?: unknown; x?: unknown; y?: unknown };
   if (m.type === 'auth' && typeof m.token === 'string' && m.token.length > 0 && m.token.length <= 1024) {
     return { type: 'auth', token: m.token };
   }
   if (m.type === 'setSkin' && isSkinId(m.skin)) return { type: 'setSkin', skin: m.skin };
+  if (m.type === 'chat' && typeof m.text === 'string' && m.text.length <= 500 && m.text.trim().length > 0) {
+    return { type: 'chat', text: m.text };
+  }
+  if (
+    m.type === 'move' &&
+    typeof m.x === 'number' &&
+    typeof m.y === 'number' &&
+    Number.isFinite(m.x) &&
+    Number.isFinite(m.y) &&
+    m.x >= -1000 &&
+    m.x <= 10_000 &&
+    m.y >= -1000 &&
+    m.y <= 10_000
+  ) {
+    return { type: 'move', x: m.x, y: m.y };
+  }
+  if (m.type === 'logout') return { type: 'logout' };
   if (m.type === 'admin') {
     const target = parseTarget((data as { target?: unknown }).target);
     const action = parseAction((data as { action?: unknown }).action);

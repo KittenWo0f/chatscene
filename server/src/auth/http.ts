@@ -10,7 +10,7 @@ export interface AuthHttpOptions {
   publicUrl: string;
   allowedOrigins: readonly string[];
   sessionTtlMs: number;
-  onLogin?: (u: TwitchUser) => void;
+  onLogin?: (u: TwitchUser, chatRequested: boolean) => void;
   /** Подмена обмена кода (тесты). */
   fetchUser?: (code: string, redirectUri: string) => Promise<TwitchUser>;
 }
@@ -36,7 +36,8 @@ export function createAuthHandler(o: AuthHttpOptions): (req: IncomingMessage, re
     if (url.pathname === '/auth/login') {
       const ret = safeReturnUrl(url.searchParams.get('return') ?? '', o.allowedOrigins);
       if (!ret) return fail(res, 400, 'Недопустимый адрес возврата'), true;
-      redirect(res, buildAuthorizeUrl(o.clientId, redirectUri, createState(ret, o.sessionSecret, Date.now())));
+      const chat = url.searchParams.get('chat') === '1';
+      redirect(res, buildAuthorizeUrl(o.clientId, redirectUri, createState(ret, o.sessionSecret, Date.now(), chat), chat));
       return true;
     }
 
@@ -52,7 +53,7 @@ export function createAuthHandler(o: AuthHttpOptions): (req: IncomingMessage, re
       const getUser = o.fetchUser ?? ((c, r) => fetchUserByCode(o.clientId, o.clientSecret, r, c));
       getUser(code, redirectUri)
         .then((u) => {
-          o.onLogin?.(u);
+          o.onLogin?.(u, Boolean(state.chat));
           const token = createSessionToken({ uid: u.id, login: u.login, name: u.displayName }, o.sessionSecret, Date.now(), o.sessionTtlMs);
           redirect(res, `${ret}#token=${token}`);
         })

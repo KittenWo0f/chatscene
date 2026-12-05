@@ -1,5 +1,5 @@
 import type { Location } from '@chatscene/shared';
-import { clearToken, consumeAuthHash, getToken, loginUrl } from './auth.js';
+import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
 import { connect, type ConnState } from './net.js';
 import { Scene } from './scene.js';
 import { Panel } from './ui.js';
@@ -27,21 +27,31 @@ function setStatus(state: ConnState): void {
 async function main(): Promise<void> {
   const url = serverUrl();
   const authError = consumeAuthHash();
-  const scene = await Scene.create(document.getElementById('app')!);
+  const scene = await Scene.create(document.getElementById('app')!, httpBase(url));
 
   let conn: ReturnType<typeof connect> | null = null;
+  let noteTimer: number | null = null;
   const panel = new Panel({
-    onLogin: () => window.location.assign(loginUrl(url)),
+    onLogin: (withChat) => window.location.assign(loginUrl(url, withChat)),
     onLogout: () => {
+      conn?.send({ type: 'logout' });
       clearToken();
       panel.setMe(null);
-      // сессия на сервере живёт до закрытия сокета — перезагрузка закрывает его
-      window.location.reload();
+      scene.setPickHandler(null);
+      scene.setMoveHandler(null);
+      // Даём кадру logout уйти в сокет перед закрытием вкладки/перезагрузкой.
+      window.setTimeout(() => window.location.reload(), 50);
     },
     onPickSkin: (skin) => conn?.send({ type: 'setSkin', skin }),
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
+    onSendChat: (text) => conn?.send({ type: 'chat', text }),
   });
-  if (authError) panel.setNote('Не удалось войти через Twitch');
+  const showNote = (text: string, ms = 5000): void => {
+    if (noteTimer !== null) window.clearTimeout(noteTimer);
+    panel.setNote(text);
+    noteTimer = text ? window.setTimeout(() => panel.setNote(''), ms) : null;
+  };
+  if (authError) showNote('Не удалось войти через Twitch');
 
   let currentLocation = '';
   conn = connect(url, {
@@ -54,6 +64,7 @@ async function main(): Promise<void> {
         panel.setMe(null);
         panel.setAdminState(null);
         scene.setPickHandler(null);
+        scene.setMoveHandler(null);
       }
     },
     onMessage: (msg) => {
@@ -70,14 +81,20 @@ async function main(): Promise<void> {
         panel.setMe(msg);
         // Клик по персонажу выбирает цель админ-действий (сервер всё равно проверяет права).
         scene.setPickHandler(msg.admin ? (id, name) => panel.pickTarget(id, name) : null);
+        scene.setMoveHandler((x, y) => conn?.send({ type: 'move', x, y }));
       } else if (msg.type === 'adminState') {
         panel.setAdminState(msg);
       } else if (msg.type === 'adminResult') {
-        panel.setNote(msg.message);
-        window.setTimeout(() => panel.setNote(''), 6000);
-      } else if (msg.type === 'error' && msg.code === 'auth') {
-        clearToken(); // токен просрочен или недействителен
-        panel.setMe(null);
+        showNote(msg.message, 6000);
+      } else if (msg.type === 'error') {
+        if (msg.code === 'auth') {
+          clearToken(); // токен просрочен или недействителен
+          panel.setMe(null);
+          scene.setPickHandler(null);
+          scene.setMoveHandler(null);
+        } else {
+          showNote(msg.message, 5000);
+        }
       }
     },
   });

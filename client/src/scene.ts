@@ -1,4 +1,4 @@
-import { Application, Assets, CanvasTextMetrics, Container, Graphics, Sprite, Text, TextStyle, Texture, type TextStyleOptions } from 'pixi.js';
+import { Application, Assets, CanvasTextMetrics, Container, Graphics, ImageSource, Sprite, Text, TextStyle, Texture, type TextStyleOptions } from 'pixi.js';
 import { isAllowedEmoteUrl, type BubbleEmote, type CharacterView, type Location } from '@chatscene/shared';
 import { loadSkin, type LoadedSkin } from './skins.js';
 
@@ -22,17 +22,129 @@ const NAME_STYLE: TextStyleOptions = {
 const EMOTE_SIZE = 20;
 const LINE_H = 22;
 const MAX_W = 170;
-const emoteTextures = new Map<string, Promise<Texture | null>>();
 
-/** Загрузка картинки эмоута; адрес повторно проверяется по списку разрешённых CDN. */
-function loadEmote(url: string): Promise<Texture | null> {
+interface LoadedEmote {
+  frames: Texture[];
+  durationsMs: number[];
+  totalMs: number;
+}
+
+const emoteTextures = new Map<string, Promise<LoadedEmote | null>>();
+let emoteProxyBase = '';
+
+function makeEmoteTexture(resource: ImageBitmap | HTMLImageElement): Texture {
+  return new Texture({
+    source: new ImageSource({ resource, scaleMode: 'linear', alphaMode: 'premultiply-alpha-on-upload' }),
+  });
+}
+
+async function decodeAnimatedEmote(buf: ArrayBuffer, mime: string): Promise<LoadedEmote | null> {
+  if (typeof ImageDecoder !== 'function' || !mime) return null;
+  try {
+    if (!(await ImageDecoder.isTypeSupported(mime))) return null;
+  } catch {
+    return null;
+  }
+  const decoder = new ImageDecoder({ data: buf, type: mime });
+  try {
+    await decoder.tracks.ready;
+    const track = decoder.tracks.selectedTrack;
+    const count = track ? Math.min(track.frameCount, 180) : 1;
+    if (count <= 1) return null;
+    const frames: Texture[] = [];
+    const durationsMs: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const { image } = await decoder.decode({ frameIndex: i });
+      try {
+        const bmp = await createImageBitmap(image);
+        frames.push(makeEmoteTexture(bmp));
+        const rawMs = (image.duration ?? 0) / 1000;
+        durationsMs.push(rawMs > 0 ? Math.max(rawMs, 16) : 100);
+      } finally {
+        image.close();
+      }
+    }
+    if (frames.length <= 1) return null;
+    return {
+      frames,
+      durationsMs,
+      totalMs: durationsMs.reduce((a, b) => a + b, 0),
+    };
+  } catch {
+    return null;
+  } finally {
+    decoder.close();
+  }
+}
+
+async function fetchEmoteTexture(targetUrl: string): Promise<LoadedEmote | null> {
+  const res = await fetch(targetUrl, { mode: 'cors' });
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  const mime = (blob.type || res.headers.get('content-type') || '').split(';')[0]!.trim().toLowerCase();
+  if (typeof ImageDecoder === 'function' && (mime === 'image/gif' || mime === 'image/webp' || mime === 'image/png' || mime === 'image/avif')) {
+    const animated = await decodeAnimatedEmote(await blob.arrayBuffer(), mime);
+    if (animated) return animated;
+  }
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(blob);
+      return { frames: [makeEmoteTexture(bmp)], durationsMs: [0], totalMs: 0 };
+    } catch {
+      /* fallback к HTMLImageElement */
+    }
+  }
+  const objUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = objUrl;
+    });
+    return { frames: [makeEmoteTexture(img)], durationsMs: [0], totalMs: 0 };
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
+/**
+ * Загрузка картинки (и кадров анимации) эмоута с обходом ограничений Pixi Assets
+ * и отсутствия CORS у cdn.betterttv.net через серверный прокси /emote.
+ */
+function loadEmote(url: string): Promise<LoadedEmote | null> {
   if (!isAllowedEmoteUrl(url)) return Promise.resolve(null);
   let p = emoteTextures.get(url);
   if (!p) {
-    p = Assets.load<Texture>({ src: url, data: { scaleMode: 'linear' } }).then(
-      (t) => t,
-      () => null,
-    );
+    p = (async () => {
+      const proxyUrl = emoteProxyBase ? `${emoteProxyBase}/emote?u=${encodeURIComponent(url)}` : null;
+      const host = new URL(url).hostname;
+      if (host === 'cdn.betterttv.net' && proxyUrl) {
+        try {
+          const tex = await fetchEmoteTexture(proxyUrl);
+          if (tex) return tex;
+        } catch {
+          /* fallback ниже */
+        }
+      }
+      try {
+        const tex = await fetchEmoteTexture(url);
+        if (tex) return tex;
+      } catch {
+        /* пробуем через прокси, если прямой запрос не удался */
+      }
+      if (proxyUrl && host !== 'cdn.betterttv.net') {
+        try {
+          return await fetchEmoteTexture(proxyUrl);
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    })().then((tex) => {
+      if (!tex) emoteTextures.delete(url);
+      return tex;
+    });
     emoteTextures.set(url, p);
   }
   return p;
@@ -73,11 +185,13 @@ function toPieces(text: string, emotes: readonly BubbleEmote[]): Piece[] {
 class BubbleView {
   readonly container = new Container();
   private key = '';
+  private animatedEmotes: { sprite: Sprite; emote: LoadedEmote }[] = [];
 
   setContent(text: string | null, emotes: readonly BubbleEmote[]): void {
     const key = text === null ? '' : `${text}\u0000${emotes.map((e) => `${e.s}:${e.l}:${e.u}`).join('|')}`;
     if (key === this.key) return;
     this.key = key;
+    this.animatedEmotes = [];
     this.container.removeChildren().forEach((c) => c.destroy());
     if (!text) {
       this.container.visible = false;
@@ -149,20 +263,40 @@ class BubbleView {
           this.container.addChild(t);
         } else if (p.kind === 'emote') {
           const sprite = new Sprite(Texture.EMPTY);
-          sprite.anchor.set(0, 0.5);
-          sprite.position.set(x, cy);
+          sprite.anchor.set(0.5, 0.5);
+          sprite.position.set(x + EMOTE_SIZE / 2, cy);
           this.container.addChild(sprite);
-          void loadEmote(p.url).then((tex) => {
-            if (!tex || sprite.destroyed) return;
-            sprite.texture = tex;
-            const k = Math.min(EMOTE_SIZE / tex.height, (EMOTE_SIZE * 2) / tex.width);
+          void loadEmote(p.url).then((loaded) => {
+            if (!loaded || sprite.destroyed) return;
+            const first = loaded.frames[0];
+            if (!first) return;
+            sprite.texture = first;
+            const k = Math.min(EMOTE_SIZE / first.height, EMOTE_SIZE / first.width);
             sprite.scale.set(k);
+            if (loaded.frames.length > 1 && loaded.totalMs > 0) {
+              this.animatedEmotes.push({ sprite, emote: loaded });
+            }
           });
         }
         x += p.w;
       }
     });
     this.container.visible = true;
+  }
+
+  tick(nowMs: number): void {
+    for (const item of this.animatedEmotes) {
+      if (item.sprite.destroyed) continue;
+      const { frames, durationsMs, totalMs } = item.emote;
+      let t = nowMs % totalMs;
+      let idx = 0;
+      while (idx < durationsMs.length - 1 && t >= durationsMs[idx]!) {
+        t -= durationsMs[idx]!;
+        idx++;
+      }
+      const next = frames[idx]!;
+      if (item.sprite.texture !== next) item.sprite.texture = next;
+    }
   }
 }
 
@@ -194,26 +328,45 @@ class CharacterNode {
   }
 }
 
+interface Snowflake {
+  sprite: Sprite;
+  x: number;
+  y: number;
+  vy: number;
+  vx: number;
+  swayAmp: number;
+  swayFreq: number;
+  phase: number;
+}
+
 export class Scene {
   private readonly world = new Container();
   private readonly overlay = new Container();
   private readonly nodes = new Map<string, CharacterNode>();
   private location: Location | null = null;
   private bg: Sprite | null = null;
+  private snowLayer: Container | null = null;
+  private snowMask: Graphics | null = null;
+  private snowflakes: Snowflake[] = [];
+  private snowClock = 0;
+  private emoteClockMs = 0;
   private scale = 1;
   private offX = 0;
   private offY = 0;
   private pick: ((id: string, name: string) => void) | null = null;
+  private move: ((x: number, y: number) => void) | null = null;
 
   private constructor(private readonly app: Application) {
     this.world.sortableChildren = true;
     this.overlay.sortableChildren = true;
+    this.overlay.eventMode = 'none';
     app.stage.addChild(this.world, this.overlay);
     app.ticker.add((t) => this.update(t.deltaMS / 1000));
     window.addEventListener('resize', () => this.layout());
   }
 
-  static async create(host: HTMLElement): Promise<Scene> {
+  static async create(host: HTMLElement, proxyBase = ''): Promise<Scene> {
+    emoteProxyBase = proxyBase.replace(/\/$/, '');
     const app = new Application();
     await app.init({ resizeTo: window, background: 0x14161a, antialias: false, autoDensity: true, resolution: window.devicePixelRatio });
     host.appendChild(app.canvas);
@@ -223,18 +376,94 @@ export class Scene {
   /** Включает выбор персонажа кликом (для админ-панели); null — выключает. */
   setPickHandler(cb: ((id: string, name: string) => void) | null): void {
     this.pick = cb;
+    for (const n of this.nodes.values()) {
+      n.sprite.eventMode = cb ? 'static' : 'none';
+    }
+  }
+
+  /** Включает перемещение своего персонажа кликом по сцене; null — выключает. */
+  setMoveHandler(cb: ((x: number, y: number) => void) | null): void {
+    this.move = cb;
+    this.syncBgInteraction();
+  }
+
+  private syncBgInteraction(): void {
+    if (!this.bg) return;
+    this.bg.eventMode = this.move ? 'static' : 'none';
+    this.bg.cursor = this.move ? 'pointer' : 'default';
   }
 
   async setLocation(loc: Location): Promise<void> {
     this.location = loc;
     for (const n of this.nodes.values()) n.destroy();
     this.nodes.clear();
+    this.clearSnow();
     this.bg?.destroy();
     const tex = await Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}${loc.background}`, data: { scaleMode: 'nearest' } });
     this.bg = new Sprite(tex);
     this.bg.zIndex = -1e6;
+    this.bg.on('pointertap', (e) => {
+      if (!this.move || !this.location) return;
+      const p = this.world.toLocal(e.global);
+      this.move(p.x, p.y);
+    });
+    this.syncBgInteraction();
     this.world.addChild(this.bg);
+    if (loc.id === 'winter') {
+      this.initSnow(loc.width, loc.height);
+    }
     this.layout();
+  }
+
+  private clearSnow(): void {
+    if (this.snowLayer) {
+      this.snowLayer.mask = null;
+      this.snowLayer.destroy({ children: true });
+      this.snowLayer = null;
+    }
+    if (this.snowMask) {
+      this.snowMask.destroy();
+      this.snowMask = null;
+    }
+    this.snowflakes = [];
+    this.snowClock = 0;
+  }
+
+  private initSnow(width: number, height: number): void {
+    const layer = new Container();
+    layer.zIndex = 10000;
+    layer.eventMode = 'none';
+    const mask = new Graphics().rect(0, 0, width, height).fill(0xffffff);
+    mask.eventMode = 'none';
+    layer.mask = mask;
+    this.world.addChild(mask, layer);
+    this.snowLayer = layer;
+    this.snowMask = mask;
+
+    const count = 115;
+    for (let i = 0; i < count; i++) {
+      const near = i % 3 === 0;
+      const size = near ? 2 : 1;
+      const sprite = new Sprite(Texture.WHITE);
+      sprite.width = size;
+      sprite.height = size;
+      sprite.tint = i % 5 === 0 ? 0xd9ecff : 0xffffff;
+      sprite.alpha = near ? 0.55 + Math.random() * 0.35 : 0.35 + Math.random() * 0.35;
+      const x = Math.random() * width;
+      const y = Math.random() * height;
+      sprite.position.set(x, y);
+      layer.addChild(sprite);
+      this.snowflakes.push({
+        sprite,
+        x,
+        y,
+        vy: near ? 26 + Math.random() * 18 : 14 + Math.random() * 12,
+        vx: near ? -7 - Math.random() * 6 : -4 - Math.random() * 4,
+        swayAmp: near ? 6 + Math.random() * 6 : 3 + Math.random() * 4,
+        swayFreq: 0.9 + Math.random() * 1.1,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
   }
 
   private layout(): void {
@@ -258,9 +487,13 @@ export class Scene {
       if (!n) {
         n = new CharacterNode(c.name);
         this.nodes.set(c.id, n);
-        n.sprite.eventMode = 'static';
+        n.sprite.eventMode = this.pick ? 'static' : 'none';
         const id = c.id;
-        n.sprite.on('pointertap', () => this.pick?.(id, this.nodes.get(id)?.name.text ?? id));
+        n.sprite.on('pointertap', (e) => {
+          if (!this.pick) return;
+          e.stopPropagation();
+          this.pick(id, this.nodes.get(id)?.name.text ?? id);
+        });
         this.world.addChild(n.sprite);
         this.overlay.addChild(n.name, n.bubble.container);
       }
@@ -291,6 +524,7 @@ export class Scene {
   }
 
   private update(dt: number): void {
+    this.emoteClockMs += Math.min(dt, 0.1) * 1000;
     const k = 1 - Math.exp(-SMOOTHING * dt);
     for (const n of this.nodes.values()) {
       if (Math.hypot(n.tx - n.x, n.ty - n.y) > SNAP_DISTANCE) {
@@ -321,6 +555,22 @@ export class Scene {
       n.name.zIndex = n.y;
       n.bubble.container.position.set(sx, sy - headH);
       n.bubble.container.zIndex = n.y + 1000;
+      n.bubble.tick(this.emoteClockMs);
+    }
+
+    if (this.location && this.snowflakes.length > 0) {
+      const stepDt = Math.min(dt, 0.1);
+      this.snowClock += stepDt;
+      const { width, height } = this.location;
+      for (const f of this.snowflakes) {
+        f.y += f.vy * stepDt;
+        f.x += f.vx * stepDt;
+        if (f.y >= height) f.y -= height;
+        if (f.x < 0) f.x += width;
+        else if (f.x >= width) f.x -= width;
+        const sway = Math.sin(this.snowClock * f.swayFreq + f.phase) * f.swayAmp;
+        f.sprite.position.set((f.x + sway + width) % width, f.y);
+      }
     }
   }
 }

@@ -20,7 +20,7 @@ export function isAllowedEmoteUrl(url: string): boolean {
 }
 
 export function twitchEmoteUrl(id: string): string | null {
-  return /^\w{1,64}$/.test(id) ? `https://static-cdn.jtvnw.net/emoticons/v2/${id}/default/dark/1.0` : null;
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? `https://static-cdn.jtvnw.net/emoticons/v2/${id}/default/dark/1.0` : null;
 }
 
 export function sevenTvEmoteUrl(id: string): string | null {

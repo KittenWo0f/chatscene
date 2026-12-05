@@ -42,7 +42,8 @@ export function httpBase(wsUrl: string): string {
   return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/$/, '');
 }
 
-export function loginUrl(wsUrl: string): string {
+export function loginUrl(wsUrl: string, withChat = false): string {
   const ret = window.location.origin + window.location.pathname;
-  return `${httpBase(wsUrl)}/auth/login?return=${encodeURIComponent(ret)}`;
+  const chat = withChat ? '&chat=1' : '';
+  return `${httpBase(wsUrl)}/auth/login?return=${encodeURIComponent(ret)}${chat}`;
 }

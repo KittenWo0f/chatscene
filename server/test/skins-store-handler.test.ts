@@ -108,3 +108,74 @@ describe('World + выбранный скин', () => {
     expect(['person1', 'person2']).toContain(skin('2'));
   });
 });
+
+describe('чат с сайта и перемещение в ClientHandler и Store', () => {
+  const secret = 'y'.repeat(32);
+
+  it('Store хранит и удаляет chatToken, не раскрывая его в профиле', () => {
+    const s = new Store(':memory:');
+    s.upsertUser('10', 'viewer', 'Viewer', 1);
+    expect(s.getChatToken('10')).toBeNull();
+    s.setChatToken('10', { accessToken: 'at', refreshToken: 'rt', expiresAt: 5000 });
+    expect(s.getChatToken('10')).toEqual({ accessToken: 'at', refreshToken: 'rt', expiresAt: 5000 });
+    s.deleteChatToken('10');
+    expect(s.getChatToken('10')).toBeNull();
+  });
+
+  it('canChat зависит от наличия chatToken, logout удаляет токен и сбрасывает сессию', async () => {
+    const store = new Store(':memory:');
+    let now = 1000;
+    const moved: [string, number, number][] = [];
+    const sent: [string, string][] = [];
+    const h = new ClientHandler({
+      store,
+      catalog: cat,
+      adminIds: new Set(),
+      sessionSecret: secret,
+      applySkin: () => undefined,
+      move: (u, x, y) => moved.push([u.userId, x, y]),
+      sendChat: async (u, text) => {
+        sent.push([u.userId, text]);
+        return text === 'revoked' ? { ok: false, error: 'отозвано', revoked: true } : { ok: true };
+      },
+      now: () => now,
+    });
+
+    const out: ServerMessage[] = [];
+    const conn: Conn = { send: (m) => out.push(m), session: null };
+    const tok = createSessionToken({ uid: '10', login: 'viewer', name: 'Viewer' }, secret, 1000, 60_000);
+
+    // Без входа move и chat отклоняются
+    await h.handle(conn, { type: 'move', x: 100, y: 120 });
+    await h.handle(conn, { type: 'chat', text: 'hi' });
+    expect(out.map((m) => m.type === 'error' && m.code)).toEqual(['auth', 'auth']);
+
+    // Вход без chatToken → canChat: false, отправка в чат запрещена, но move работает
+    await h.handle(conn, { type: 'auth', token: tok });
+    expect(out.at(-1)).toMatchObject({ type: 'me', canChat: false });
+    await h.handle(conn, { type: 'move', x: 120, y: 140 });
+    expect(moved).toEqual([['10', 120, 140]]);
+    await h.handle(conn, { type: 'chat', text: 'hi' });
+    expect(out.at(-1)).toMatchObject({ type: 'error', code: 'forbidden' });
+
+    // Вход с chatToken → canChat: true, отправка работает, при revoked сбрасывает canChat
+    store.setChatToken('10', { accessToken: 'at', refreshToken: 'rt', expiresAt: 99_999 });
+    await h.handle(conn, { type: 'auth', token: tok });
+    expect(out.at(-1)).toMatchObject({ type: 'me', canChat: true });
+    await h.handle(conn, { type: 'chat', text: 'привет' });
+    expect(sent).toEqual([['10', 'привет']]);
+
+    await h.handle(conn, { type: 'chat', text: 'revoked' });
+    expect(store.getChatToken('10')).toBeNull();
+    expect(out.slice(-2)).toMatchObject([
+      { type: 'me', canChat: false },
+      { type: 'error', code: 'forbidden' },
+    ]);
+
+    // logout чистит chatToken и сессию
+    store.setChatToken('10', { accessToken: 'at2', refreshToken: 'rt2', expiresAt: 99_999 });
+    await h.handle(conn, { type: 'logout' });
+    expect(store.getChatToken('10')).toBeNull();
+    expect(conn.session).toBeNull();
+  });
+});
