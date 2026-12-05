@@ -26,6 +26,7 @@ export class Store {
   private readonly settings = new Map<string, string>();
   private readonly grants = new Map<string, Set<string>>();
   private readonly chatTokens = new Map<string, TwitchChatTokenRecord>();
+  private readonly userColors = new Map<string, string>();
 
   constructor(file: string) {
     if (file !== ':memory:') {
@@ -145,6 +146,15 @@ export class Store {
 
   deleteChatToken(userId: string): void {
     this.chatTokens.delete(userId);
+  }
+
+  getColor(userId: string): string | null {
+    return this.userColors.get(userId) ?? null;
+  }
+
+  setColor(userId: string, color: string | null): void {
+    if (color === null) this.userColors.delete(userId);
+    else this.userColors.set(userId, color);
   }
 
   close(): void {

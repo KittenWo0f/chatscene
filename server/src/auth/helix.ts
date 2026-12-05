@@ -1,3 +1,5 @@
+import { isHexColor } from '@chatscene/shared';
+
 export interface ResolvedUser {
   id: string;
   login: string;
@@ -37,5 +39,18 @@ export class HelixClient {
     const j = (await res.json()) as { data?: { id: string; login: string; display_name: string }[] };
     const u = j.data?.[0];
     return u ? { id: u.id, login: u.login, displayName: u.display_name } : null;
+  }
+
+  async getUserColor(userId: string): Promise<string | null> {
+    if (!/^\d{1,20}$/.test(userId)) return null;
+    const token = await this.appToken(Date.now());
+    const res = await this.fetchFn(`https://api.twitch.tv/helix/chat/color?${new URLSearchParams({ user_id: userId })}`, {
+      headers: { authorization: `Bearer ${token}`, 'client-id': this.clientId },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { data?: { color?: string }[] };
+    const c = j.data?.[0]?.color;
+    return isHexColor(c) ? c : null;
   }
 }

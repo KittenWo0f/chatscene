@@ -34,6 +34,8 @@ export interface CharacterView {
   b: string | null;
   /** Эмоуты внутри текста облачка (позиции в кодпоинтах `b`). Отсутствует, если эмоутов нет. */
   be?: BubbleEmote[];
+  /** Цвет ника с Twitch (#rrggbb), если задан. */
+  c?: string;
 }
 
 export interface HelloMessage {
@@ -118,10 +120,16 @@ export type ClientMessage =
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /** Идентификатор скина: безопасные символы, до 64 знаков. */
 export function isSkinId(v: unknown): v is string {
   return typeof v === 'string' && ID_RE.test(v);
+}
+
+/** Цвет в формате #rrggbb. */
+export function isHexColor(v: unknown): v is string {
+  return typeof v === 'string' && HEX_COLOR_RE.test(v);
 }
 
 /** Строгий разбор входящего сообщения клиента на сервере. */

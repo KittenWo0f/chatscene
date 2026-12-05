@@ -1,4 +1,4 @@
-import { twitchEmoteUrl } from '@chatscene/shared';
+import { isHexColor, twitchEmoteUrl } from '@chatscene/shared';
 import { ChatClient } from '@twurple/chat';
 import type { EmoteRange } from '../sim/bubbles.js';
 
@@ -13,6 +13,8 @@ export interface IncomingChat {
   emotes: EmoteRange[];
   /** Id канала (room-id) — нужен для эмоутов 7TV/BTTV. */
   channelId: string | null;
+  /** Цвет ника с Twitch (#rrggbb), если задан. */
+  color?: string;
 }
 
 /** Разбор тега emotes: Map<id, ['0-4', ...]> → диапазоны с URL; некорректные пропускаются. */
@@ -38,16 +40,20 @@ export async function startChatReader(channel: string, onMessage: (m: IncomingCh
   client.onMessage((_channel, user, text, msg) => {
     const userId = msg.userInfo.userId;
     if (!userId) return;
-    onMessage({
-      messageId: msg.id,
-      userId,
-      login: user,
-      displayName: msg.userInfo.displayName || user,
-      text,
-      replyToLogin: msg.parentMessageUserName ?? null,
-      emotes: withEmotes ? parseEmoteOffsets(msg.emoteOffsets) : [],
-      channelId: msg.channelId ?? null,
-    });
+    const rawColor = msg.userInfo.color;
+    void Promise.resolve(
+      onMessage({
+        messageId: msg.id,
+        userId,
+        login: user,
+        displayName: msg.userInfo.displayName || user,
+        text,
+        replyToLogin: msg.parentMessageUserName ?? null,
+        emotes: withEmotes ? parseEmoteOffsets(msg.emoteOffsets) : [],
+        channelId: msg.channelId ?? null,
+        ...(isHexColor(rawColor) ? { color: rawColor } : {}),
+      }),
+    ).catch((err: unknown) => console.warn('[twitch] ошибка обработки сообщения:', err instanceof Error ? err.message : err));
   });
   client.onConnect(() => console.log(`[twitch] подключено к #${channel} (анонимно)`));
   client.onDisconnect((manually, reason) => {

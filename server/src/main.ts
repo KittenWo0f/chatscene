@@ -74,6 +74,9 @@ function loadLocation(dir: string, id: string): Location {
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env.CONFIG_PATH ?? 'config.yaml');
+  if (config.channel === 'your_channel') {
+    console.warn('[config] Укажите логин вашего канала Twitch в channel (config.yaml) или TWITCH_CHANNEL — сейчас используется заглушка your_channel');
+  }
   const locationsDir = process.env.LOCATIONS_DIR ?? path.resolve('shared/locations');
   const locationIds = [...new Set([config.location, ...(config.locations ?? [])])];
   const locations = new Map(locationIds.map((id) => [id, loadLocation(locationsDir, id)] as const));
@@ -103,6 +106,7 @@ async function main(): Promise<void> {
   const world = new World({
     wordEmotes: () => thirdParty.words,
     skinLookup: (id) => store.getSkin(id),
+    colorLookup: (id) => store.getColor(id),
     location,
     humanSkins: config.skins.default,
     botSkin: config.skins.bot,
@@ -140,6 +144,17 @@ async function main(): Promise<void> {
     adminIds: new Set(config.admin_ids),
     sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
     applySkin: (id, skin) => world.setSkin(id, skin),
+    onAuthenticated: (uid) => {
+      if (!authEnabled || store.getColor(uid)) return;
+      void helix
+        .getUserColor(uid)
+        .then((col) => {
+          if (!col) return;
+          store.setColor(uid, col);
+          world.setColor(uid, col);
+        })
+        .catch(() => undefined);
+    },
     move: (user, x, y) => world.moveCharacter({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
     chatMsgsPer10s: config.limits.user_msgs_per_10s,
     ...(authEnabled
@@ -230,13 +245,18 @@ async function main(): Promise<void> {
   // Восстанавливаем скрытых и ручные пометки ботов.
   for (const u of store.hiddenUsers()) world.setHidden(u.id, true);
   for (const b of store.botOverrides()) world.setBotOverride(b.id, b.bot);
+  const publicOrigin = config.public_url ? new URL(config.public_url).origin : null;
+  const authAllowedOrigins =
+    publicOrigin && !config.allowed_origins.includes(publicOrigin)
+      ? [...config.allowed_origins, publicOrigin]
+      : config.allowed_origins;
   const authHandler = authEnabled
     ? createAuthHandler({
         clientId: secrets.twitchClientId!,
         clientSecret: secrets.twitchClientSecret!,
         sessionSecret: secrets.sessionSecret!,
         publicUrl: config.public_url!.replace(/\/$/, ''),
-        allowedOrigins: config.allowed_origins,
+        allowedOrigins: authAllowedOrigins,
         sessionTtlMs: config.session_ttl_days * 86_400_000,
         onLogin: (u, chatRequested) => {
           if (chatRequested && u.chatToken) store.setChatToken(u.id, u.chatToken);
@@ -266,6 +286,9 @@ async function main(): Promise<void> {
     currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), characters: world.snapshot() }),
   });
   const port = Number(process.env.PORT) || config.port || 3000;
+  server.http.on('error', (err) => {
+    console.error('[http] ошибка сервера:', err instanceof Error ? err.message : err);
+  });
   server.listen(port, '0.0.0.0');
 
   // Ограничение частоты сообщений одного пользователя, попадающих в симуляцию.
@@ -275,7 +298,11 @@ async function main(): Promise<void> {
     stopChat = await startChatReader(config.channel, async (m) => {
       if (m.channelId) {
         broadcasterId ??= m.channelId;
-        await thirdParty.setChannelId(m.channelId);
+        try {
+          await thirdParty.setChannelId(m.channelId);
+        } catch (err) {
+          console.warn('[emotes] ошибка загрузки эмоутов канала:', err instanceof Error ? err.message : err);
+        }
       }
       const fromSite = m.messageId ? pendingSiteMsgs.get(m.messageId) : undefined;
       if (fromSite) {
@@ -290,6 +317,7 @@ async function main(): Promise<void> {
         }
         if (!tryConsume(b, now)) return;
       }
+      if (m.color) store.setColor(m.userId, m.color);
       world.onChat({ ...m, now: Date.now() });
     }, config.emotes.twitch);
   } catch (err) {

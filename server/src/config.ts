@@ -80,8 +80,19 @@ export function loadSecrets(env: NodeJS.ProcessEnv = process.env): Secrets {
   };
 }
 
-export function parseConfig(yamlText: string): Config {
-  const result = ConfigSchema.safeParse(parse(yamlText) ?? {});
+export function parseConfig(yamlText: string, env: NodeJS.ProcessEnv = process.env): Config {
+  const raw = (parse(yamlText) ?? {}) as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...raw };
+  if (env.TWITCH_CHANNEL?.trim()) merged.channel = env.TWITCH_CHANNEL.trim();
+  if (env.PUBLIC_URL?.trim()) merged.public_url = env.PUBLIC_URL.trim().replace(/\/$/, '');
+  if (env.TRUST_PROXY === 'true' || env.TRUST_PROXY === '1') merged.trust_proxy = true;
+  if (env.ADMIN_IDS?.trim()) {
+    merged.admin_ids = env.ADMIN_IDS.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  if (env.ALLOWED_ORIGINS?.trim()) {
+    merged.allowed_origins = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  const result = ConfigSchema.safeParse(merged);
   if (!result.success) {
     const issues = result.error.issues.map((i) => `  ${i.path.join('.') || '(корень)'}: ${i.message}`).join('\n');
     throw new Error(`Ошибка в config.yaml:\n${issues}`);
@@ -89,7 +100,7 @@ export function parseConfig(yamlText: string): Config {
   return result.data;
 }
 
-export function loadConfig(path: string): Config {
+export function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env): Config {
   const candidates = path === 'config.yaml' ? [path, 'server/config.yaml', 'server/config.example.yaml'] : [path];
   let text: string | undefined;
   for (const candidate of candidates) {
@@ -106,5 +117,5 @@ export function loadConfig(path: string): Config {
   if (text === undefined) {
     throw new Error(`Не найден конфиг ${path}. Скопируйте config.example.yaml в config.yaml.`);
   }
-  return parseConfig(text);
+  return parseConfig(text, env);
 }

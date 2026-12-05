@@ -19,6 +19,8 @@ export interface ClientHandlerDeps {
   sessionSecret: string | undefined;
   /** Применить выбор скина к персонажу на сцене. */
   applySkin: (userId: string, skin: string | null) => void;
+  /** Вызывается после успешной авторизации WebSocket-сессии. */
+  onAuthenticated?: (userId: string) => void;
   /** Перемещение своего персонажа кликом по сцене. */
   move?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Отправка сообщения в чат Twitch от имени пользователя. */
@@ -144,6 +146,7 @@ export class ClientHandler {
       if (!p) return c.send({ type: 'error', code: 'auth', message: 'Недействительный токен' });
       c.session = { userId: p.uid, login: p.login, name: p.name };
       this.d.store.upsertUser(p.uid, p.login, p.name, now);
+      this.d.onAuthenticated?.(p.uid);
       c.send(this.me(c));
       if (this.d.adminIds.has(p.uid)) c.send(this.adminState());
       return;

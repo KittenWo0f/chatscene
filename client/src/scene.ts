@@ -1,5 +1,5 @@
 import { Application, Assets, CanvasTextMetrics, Container, Graphics, ImageSource, Sprite, Text, TextStyle, Texture, type TextStyleOptions } from 'pixi.js';
-import { isAllowedEmoteUrl, type BubbleEmote, type CharacterView, type Location } from '@chatscene/shared';
+import { isAllowedEmoteUrl, isHexColor, type BubbleEmote, type CharacterView, type Location } from '@chatscene/shared';
 import { loadSkin, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
@@ -15,9 +15,77 @@ const BUBBLE_STYLE: TextStyleOptions = {
 const NAME_STYLE: TextStyleOptions = {
   fontFamily: 'system-ui, "Segoe UI", sans-serif',
   fontSize: 11,
+  fontWeight: '600',
   fill: 0xffffff,
-  stroke: { color: 0x000000, width: 3 },
 };
+
+function relLuminance(r: number, g: number, b: number): number {
+  const lin = (c: number): number => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return [v, v, v];
+  }
+  const hue2rgb = (p: number, q: number, t: number): number => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    Math.round(hue2rgb(p, q, h) * 255),
+    Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+function readableNameColor(raw?: string): string {
+  if (!isHexColor(raw)) return '#ffffff';
+  const r = parseInt(raw.slice(1, 3), 16);
+  const g = parseInt(raw.slice(3, 5), 16);
+  const b = parseInt(raw.slice(5, 7), 16);
+  const targetLum = 0.34;
+  if (relLuminance(r, g, b) >= targetLum) return raw;
+  const [h, s, l0] = rgbToHsl(r, g, b);
+  let lo = l0;
+  let hi = 0.96;
+  for (let i = 0; i < 14; i++) {
+    const mid = (lo + hi) / 2;
+    const [mr, mg, mb] = hslToRgb(h, s, mid);
+    if (relLuminance(mr, mg, mb) >= targetLum) hi = mid;
+    else lo = mid;
+  }
+  const [fr, fg, fb] = hslToRgb(h, s, hi);
+  return `#${[fr, fg, fb].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
 const EMOTE_SIZE = 20;
 const LINE_H = 22;
@@ -302,10 +370,13 @@ class BubbleView {
 
 class CharacterNode {
   readonly sprite = new Sprite();
+  readonly nameBox = new Container();
+  private readonly nameBg = new Graphics();
   readonly name: Text;
   readonly bubble = new BubbleView();
   skin: LoadedSkin | null = null;
   skinId = '';
+  nameColor = '#ffffff';
   x = 0;
   y = 0;
   tx = 0;
@@ -316,14 +387,38 @@ class CharacterNode {
   initialized = false;
 
   constructor(displayName: string) {
-    this.name = new Text({ text: displayName, style: NAME_STYLE });
+    this.name = new Text({ text: displayName, style: { ...NAME_STYLE } });
     this.name.anchor.set(0.5, 0);
+    this.nameBox.addChild(this.nameBg, this.name);
+    this.redrawNameBg();
     this.sprite.texture = Texture.EMPTY;
+  }
+
+  setName(text: string, color: string): void {
+    let resized = false;
+    if (this.name.text !== text) {
+      this.name.text = text;
+      resized = true;
+    }
+    if (this.nameColor !== color) {
+      this.nameColor = color;
+      this.name.style.fill = color;
+    }
+    if (resized) this.redrawNameBg();
+  }
+
+  private redrawNameBg(): void {
+    const padX = 5;
+    const padY = 1.5;
+    const w = Math.ceil(this.name.width + padX * 2);
+    const h = Math.ceil(this.name.height + padY * 2);
+    this.name.position.set(0, padY);
+    this.nameBg.clear().roundRect(-w / 2, 0, w, h, 4).fill({ color: 0x0b0e14, alpha: 0.66 });
   }
 
   destroy(): void {
     this.sprite.destroy();
-    this.name.destroy();
+    this.nameBox.destroy({ children: true });
     this.bubble.container.destroy({ children: true });
   }
 }
@@ -339,6 +434,26 @@ interface Snowflake {
   phase: number;
 }
 
+interface SmokePuff {
+  sprite: Sprite;
+  originX: number;
+  originY: number;
+  age: number;
+  life: number;
+  vx: number;
+  vy: number;
+  swayAmp: number;
+  phase: number;
+}
+
+interface GarlandLight {
+  core: Sprite;
+  halo: Sprite;
+  glint: Sprite;
+  phase: number;
+  speed: number;
+}
+
 export class Scene {
   private readonly world = new Container();
   private readonly overlay = new Container();
@@ -349,6 +464,12 @@ export class Scene {
   private snowMask: Graphics | null = null;
   private snowflakes: Snowflake[] = [];
   private snowClock = 0;
+  private ambientLayer: Container | null = null;
+  private treeLightsLayer: Container | null = null;
+  private smokePuffs: SmokePuff[] = [];
+  private garlandLights: GarlandLight[] = [];
+  private starGlow: Sprite | null = null;
+  private ambientClock = 0;
   private emoteClockMs = 0;
   private scale = 1;
   private offX = 0;
@@ -356,21 +477,32 @@ export class Scene {
   private pick: ((id: string, name: string) => void) | null = null;
   private move: ((x: number, y: number) => void) | null = null;
 
-  private constructor(private readonly app: Application) {
+  private constructor(private readonly app: Application, host: HTMLElement) {
     this.world.sortableChildren = true;
     this.overlay.sortableChildren = true;
     this.overlay.eventMode = 'none';
     app.stage.addChild(this.world, this.overlay);
     app.ticker.add((t) => this.update(t.deltaMS / 1000));
-    window.addEventListener('resize', () => this.layout());
+    app.renderer.on('resize', () => this.layout());
+    const syncSize = (): void => {
+      app.resize();
+      this.layout();
+    };
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncSize).observe(host);
+    }
+    window.addEventListener('resize', syncSize);
   }
 
   static async create(host: HTMLElement, proxyBase = ''): Promise<Scene> {
     emoteProxyBase = proxyBase.replace(/\/$/, '');
     const app = new Application();
-    await app.init({ resizeTo: window, background: 0x14161a, antialias: false, autoDensity: true, resolution: window.devicePixelRatio });
+    await app.init({ resizeTo: host, background: 0x14161a, antialias: false, autoDensity: true, resolution: window.devicePixelRatio || 1 });
+    app.canvas.style.display = 'block';
+    app.canvas.style.width = '100%';
+    app.canvas.style.height = '100%';
     host.appendChild(app.canvas);
-    return new Scene(app);
+    return new Scene(app, host);
   }
 
   /** Включает выбор персонажа кликом (для админ-панели); null — выключает. */
@@ -398,6 +530,7 @@ export class Scene {
     for (const n of this.nodes.values()) n.destroy();
     this.nodes.clear();
     this.clearSnow();
+    this.clearWinterAmbience();
     this.bg?.destroy();
     const tex = await Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}${loc.background}`, data: { scaleMode: 'nearest' } });
     this.bg = new Sprite(tex);
@@ -410,6 +543,7 @@ export class Scene {
     this.syncBgInteraction();
     this.world.addChild(this.bg);
     if (loc.id === 'winter') {
+      this.initWinterAmbience();
       this.initSnow(loc.width, loc.height);
     }
     this.layout();
@@ -427,6 +561,142 @@ export class Scene {
     }
     this.snowflakes = [];
     this.snowClock = 0;
+  }
+
+  private clearWinterAmbience(): void {
+    if (this.ambientLayer) {
+      this.ambientLayer.destroy({ children: true });
+      this.ambientLayer = null;
+    }
+    if (this.treeLightsLayer) {
+      this.treeLightsLayer.destroy({ children: true });
+      this.treeLightsLayer = null;
+    }
+    this.smokePuffs = [];
+    this.garlandLights = [];
+    this.starGlow = null;
+    this.ambientClock = 0;
+  }
+
+  private initWinterAmbience(): void {
+    const ambient = new Container();
+    ambient.zIndex = 60;
+    ambient.eventMode = 'none';
+    const treeLayer = new Container();
+    treeLayer.zIndex = 205;
+    treeLayer.eventMode = 'none';
+    this.world.addChild(ambient, treeLayer);
+    this.ambientLayer = ambient;
+    this.treeLightsLayer = treeLayer;
+
+    // 1. Анимация дыма из труб всех 5 домиков
+    const chimneys = [
+      { x: 104, y: 38 },
+      { x: 208, y: 44 },
+      { x: 362, y: 30 },
+      { x: 484, y: 40 },
+      { x: 618, y: 38 },
+    ];
+    for (const ch of chimneys) {
+      for (let i = 0; i < 6; i++) {
+        const sprite = new Sprite(Texture.WHITE);
+        sprite.tint = 0xeef5ff;
+        ambient.addChild(sprite);
+        const life = 2.4 + Math.random() * 0.8;
+        this.smokePuffs.push({
+          sprite,
+          originX: ch.x + (Math.random() - 0.5) * 2,
+          originY: ch.y,
+          age: (i / 6) * life,
+          life,
+          vx: 3.5 + Math.random() * 2.5,
+          vy: -10 - Math.random() * 4,
+          swayAmp: 1.5 + Math.random() * 1.5,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+
+    // 2. Анимация гирлянд: карнизы домиков, перетяжки между фонарями и новогодняя ёлка
+    const addBulb = (layer: Container, x: number, y: number, color: number, idx: number, speed: number): void => {
+      const halo = new Sprite(Texture.WHITE);
+      halo.anchor.set(0.5);
+      halo.width = 6;
+      halo.height = 6;
+      halo.position.set(x + 1, y + 1);
+      halo.tint = color;
+
+      const core = new Sprite(Texture.WHITE);
+      core.width = 2;
+      core.height = 2;
+      core.position.set(x, y);
+      core.tint = color;
+
+      const glint = new Sprite(Texture.WHITE);
+      glint.width = 1;
+      glint.height = 1;
+      glint.position.set(x, y);
+      glint.tint = 0xffffff;
+
+      layer.addChild(halo, core, glint);
+      this.garlandLights.push({ core, halo, glint, phase: idx * 0.72, speed });
+    };
+
+    const houseCols = [0xff5964, 0xffe066, 0x4dd2ff, 0x6ef7a7];
+    const houses = [
+      { x: 8, y: 46, w: 108 },
+      { x: 122, y: 52, w: 98 },
+      { x: 228, y: 38, w: 146 },
+      { x: 382, y: 48, w: 114 },
+      { x: 504, y: 46, w: 126 },
+    ];
+    let idx = 0;
+    for (const h of houses) {
+      for (let lx = h.x + 3; lx < h.x + h.w - 4; lx += 8) {
+        addBulb(ambient, lx, h.y + 27, houseCols[Math.floor(lx / 8) % houseCols.length]!, idx++, 2.8);
+      }
+    }
+
+    const strings = [
+      { x1: 74, y1: 135, x2: 224, y2: 135, droop: 10 },
+      { x1: 416, y1: 135, x2: 566, y2: 135, droop: 10 },
+    ];
+    for (const s of strings) {
+      const steps = Math.max(1, Math.abs(s.x2 - s.x1));
+      for (let i = 0; i <= steps; i += 6) {
+        const t = i / steps;
+        const bx = Math.round(s.x1 + (s.x2 - s.x1) * t);
+        const by = Math.round(s.y1 + (s.y2 - s.y1) * t + Math.sin(t * Math.PI) * s.droop) + 1;
+        addBulb(ambient, bx, by, houseCols[(i / 6) % houseCols.length]!, idx++, 3.3);
+      }
+    }
+
+    const treeCols = [0xff5964, 0xffe066, 0x4dd2ff, 0xff85d8, 0x6ef7a7];
+    const tcx = 320;
+    const treeBaseY = 256;
+    const garlandRows = [
+      { y: treeBaseY - 62, hw: 10 },
+      { y: treeBaseY - 47, hw: 17 },
+      { y: treeBaseY - 31, hw: 24 },
+      { y: treeBaseY - 14, hw: 31 },
+    ];
+    garlandRows.forEach((g, rowIdx) => {
+      for (let x = -g.hw + 3; x <= g.hw - 3; x += 4) {
+        if (Math.abs(x) % 8 === 3) {
+          const droop = Math.round(Math.cos((x / g.hw) * 1.3) * 3);
+          addBulb(treeLayer, tcx + x - 1, g.y + droop, treeCols[(Math.abs(x) + rowIdx) % treeCols.length]!, idx++, 3.6);
+        }
+      }
+    });
+
+    const star = new Sprite(Texture.WHITE);
+    star.anchor.set(0.5);
+    star.position.set(tcx, treeBaseY - 90);
+    star.width = 14;
+    star.height = 14;
+    star.tint = 0xffe67a;
+    treeLayer.addChild(star);
+    this.starGlow = star;
   }
 
   private initSnow(width: number, height: number): void {
@@ -495,9 +765,9 @@ export class Scene {
           this.pick(id, this.nodes.get(id)?.name.text ?? id);
         });
         this.world.addChild(n.sprite);
-        this.overlay.addChild(n.name, n.bubble.container);
+        this.overlay.addChild(n.nameBox, n.bubble.container);
       }
-      if (n.name.text !== c.name) n.name.text = c.name;
+      n.setName(c.name, readableNameColor(c.c));
       n.tx = c.x;
       n.ty = c.y;
       n.facing = c.f;
@@ -551,16 +821,17 @@ export class Scene {
       const sx = this.offX + n.x * this.scale;
       const sy = this.offY + n.y * this.scale;
       const headH = (skin?.manifest.anchor.y ?? 30) * this.scale;
-      n.name.position.set(sx, sy + 2);
-      n.name.zIndex = n.y;
+      n.nameBox.position.set(sx, sy + 2);
+      n.nameBox.zIndex = n.y;
       n.bubble.container.position.set(sx, sy - headH);
       n.bubble.container.zIndex = n.y + 1000;
       n.bubble.tick(this.emoteClockMs);
     }
 
-    if (this.location && this.snowflakes.length > 0) {
+    if (this.location && (this.snowflakes.length > 0 || this.smokePuffs.length > 0 || this.garlandLights.length > 0)) {
       const stepDt = Math.min(dt, 0.1);
       this.snowClock += stepDt;
+      this.ambientClock += stepDt;
       const { width, height } = this.location;
       for (const f of this.snowflakes) {
         f.y += f.vy * stepDt;
@@ -570,6 +841,41 @@ export class Scene {
         else if (f.x >= width) f.x -= width;
         const sway = Math.sin(this.snowClock * f.swayFreq + f.phase) * f.swayAmp;
         f.sprite.position.set((f.x + sway + width) % width, f.y);
+      }
+
+      for (const p of this.smokePuffs) {
+        p.age += stepDt;
+        if (p.age >= p.life) p.age -= p.life;
+        const t = p.age / p.life;
+        const px = Math.round(p.originX + p.vx * p.age + Math.sin(p.age * 2.4 + p.phase) * p.swayAmp);
+        const py = Math.round(p.originY + p.vy * p.age);
+        const w = 2 + Math.round(t * 4);
+        const h = 2 + Math.round(t * 2);
+        p.sprite.width = w;
+        p.sprite.height = h;
+        p.sprite.position.set(px - Math.floor(w / 2), py - Math.floor(h / 2));
+        p.sprite.tint = t < 0.45 ? 0xf2f7ff : 0xd0dfef;
+        const fadeIn = Math.min(1, t / 0.14);
+        const fadeOut = Math.max(0, 1 - t);
+        p.sprite.alpha = 0.62 * fadeIn * fadeOut * fadeOut;
+      }
+
+      for (let i = 0; i < this.garlandLights.length; i++) {
+        const g = this.garlandLights[i]!;
+        const wave = 0.5 + 0.5 * Math.sin(this.ambientClock * g.speed + g.phase);
+        const twinkle = 0.5 + 0.5 * Math.sin(this.ambientClock * 5.7 + i * 2.13);
+        const intensity = Math.min(1, wave * 0.72 + twinkle * 0.42);
+        g.core.alpha = 0.12 + 0.88 * intensity;
+        g.halo.alpha = 0.03 + 0.34 * intensity * intensity;
+        g.glint.alpha = intensity > 0.72 ? (intensity - 0.72) / 0.28 : 0;
+      }
+
+      if (this.starGlow) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.ambientClock * 2.4);
+        this.starGlow.alpha = 0.14 + 0.24 * pulse;
+        const size = 12 + pulse * 5;
+        this.starGlow.width = size;
+        this.starGlow.height = size;
       }
     }
   }

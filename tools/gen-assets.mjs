@@ -675,8 +675,6 @@ function drawBuildingBase(c, x, y, w, h, roofCol, wallCol, trimCol, winter) {
   c.rect(chX, y - 7, 9, 2, '#734130');
   if (winter) {
     c.rect(chX, y - 8, 9, 2, '#eef6ff');
-    c.ellipse(chX + 5, y - 12, 3, 2, [235, 244, 255, 130]);
-    c.ellipse(chX + 7, y - 17, 4, 2, [235, 244, 255, 85]);
   }
 }
 

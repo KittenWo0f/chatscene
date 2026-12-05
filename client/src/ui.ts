@@ -49,7 +49,7 @@ export class Panel {
 
   constructor(private readonly h: UiHandlers) {
     this.root.style.cssText =
-      'position:fixed;right:12px;top:12px;z-index:10;font:13px/1.3 system-ui,sans-serif;color:#fff;max-width:300px;display:flex;flex-direction:column;align-items:flex-end;gap:6px';
+      'position:fixed;right:12px;top:12px;z-index:10;font:13px/1.3 system-ui,sans-serif;color:#fff;max-width:min(300px,calc(100vw - 24px));max-height:calc(100dvh - 82px);overflow-y:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px';
     this.root.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.root.addEventListener('pointerup', (e) => e.stopPropagation());
     document.body.appendChild(this.root);

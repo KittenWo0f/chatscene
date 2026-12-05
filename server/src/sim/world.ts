@@ -1,5 +1,6 @@
 import {
   defaultSkinFor,
+  isHexColor,
   isWalkable,
   type BubbleEmote,
   type CharacterView,
@@ -41,6 +42,8 @@ export interface WorldOptions {
   manualMoveTtlMs?: number;
   /** Выбранный пользователем скин (из БД); null — скин по умолчанию. */
   skinLookup?: (userId: string) => string | null;
+  /** Кэшированный цвет ника Twitch (#rrggbb); null — белый по умолчанию. */
+  colorLookup?: (userId: string) => string | null;
   /** Сторонние эмоуты (7TV/BTTV): имя → URL; вызывается при каждом сообщении. */
   wordEmotes?: () => ReadonlyMap<string, string>;
 }
@@ -53,6 +56,8 @@ export interface ChatInput {
   replyToLogin?: string | null;
   /** Эмоуты Twitch из IRC-тегов (позиции в кодпоинтах, end включительно). */
   emotes?: readonly EmoteRange[];
+  /** Цвет ника с Twitch (#rrggbb), если задан. */
+  color?: string | null;
   now: number;
 }
 
@@ -68,6 +73,7 @@ interface Character {
   name: string;
   isBot: boolean;
   skin: string;
+  color: string | null;
   pos: Vec2;
   facing: Facing;
   moving: boolean;
@@ -151,6 +157,13 @@ export class World {
     ch.skin = skin ?? defaultSkinFor(userId, this.opt.humanSkins);
   }
 
+  /** Обновляет цвет ника персонажа (#rrggbb или null). */
+  setColor(userId: string, color: string | null): void {
+    const ch = this.chars.get(userId);
+    if (!ch) return;
+    ch.color = isHexColor(color) ? color : null;
+  }
+
   /** Персонаж на сцене по id или логину (для админ-действий). */
   find(target: { userId: string } | { login: string }): { id: string; login: string; name: string } | null {
     const id = 'userId' in target ? target.userId : this.loginIndex.get(target.login.toLowerCase());
@@ -203,6 +216,7 @@ export class World {
     }
     ch.lastSeen = msg.now;
     ch.name = msg.displayName;
+    if (isHexColor(msg.color)) ch.color = msg.color;
 
     const built = buildBubble(msg.text, msg.emotes ?? [], this.opt.bubbleMaxChars, this.opt.wordEmotes?.());
     const text = built.text;
@@ -269,6 +283,7 @@ export class World {
         g: c.groupId,
         b: c.bubble?.text ?? null,
         ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
+        ...(c.color ? { c: c.color } : {}),
       }));
   }
 
@@ -300,6 +315,7 @@ export class World {
       name: msg.displayName,
       isBot,
       skin: isBot ? this.opt.botSkin : (this.opt.skinLookup?.(msg.userId) ?? defaultSkinFor(msg.userId, this.opt.humanSkins)),
+      color: isHexColor(msg.color) ? msg.color : (this.opt.colorLookup?.(msg.userId) ?? null),
       pos: { ...this.opt.location.entrance },
       facing: 'r',
       moving: false,

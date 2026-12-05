@@ -198,3 +198,21 @@ describe('ручное перемещение кликом', () => {
     expect(Math.hypot(autonomous.x - atManual.x, autonomous.y - atManual.y)).toBeGreaterThan(5);
   });
 });
+
+describe('цвета ников с Twitch', () => {
+  it('сохраняет валидный hex-цвет, игнорирует невалидный и восстанавливает через colorLookup', () => {
+    const colors = new Map<string, string>();
+    const w = makeWorld({ colorLookup: (id) => colors.get(id) ?? null });
+    w.onChat({ userId: '1', login: 'u1', displayName: 'U1', text: 'hi', color: '#FF69B4', now: 0 });
+    w.onChat({ userId: '2', login: 'u2', displayName: 'U2', text: 'hi', color: 'red', now: 0 });
+    expect(w.snapshot().find((c) => c.id === '1')?.c).toBe('#FF69B4');
+    expect(w.snapshot().find((c) => c.id === '2')?.c).toBeUndefined();
+
+    colors.set('3', '#1E90FF');
+    w.moveCharacter({ userId: '3', login: 'u3', displayName: 'U3', x: 100, y: 200, now: 10 });
+    expect(w.snapshot().find((c) => c.id === '3')?.c).toBe('#1E90FF');
+
+    w.setColor('3', '#00FF7F');
+    expect(w.snapshot().find((c) => c.id === '3')?.c).toBe('#00FF7F');
+  });
+});
