@@ -579,6 +579,13 @@ interface SnowballNode {
   box: Container;
   shadow: Graphics;
   ball: Graphics;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  durationMs: number;
+  elapsedMs: number;
+  splashed: boolean;
 }
 
 interface SplashParticle {
@@ -602,6 +609,7 @@ export class Scene {
   private readonly nodes = new Map<string, CharacterNode>();
   private readonly snowballNodes = new Map<string, SnowballNode>();
   private readonly seenSplashes = new Map<string, number>();
+  private localLandings: { x: number; y: number; at: number }[] = [];
   private readonly splashEffects: SplashEffect[] = [];
   private readonly rangeRing = new Graphics();
   private readonly aimReticle = new Graphics();
@@ -892,6 +900,7 @@ export class Scene {
     for (const sp of this.splashEffects) sp.box.destroy({ children: true });
     this.splashEffects.length = 0;
     this.seenSplashes.clear();
+    this.localLandings = [];
     this.clearSnow();
     this.clearWinterAmbience();
     this.bg?.destroy();
@@ -1200,12 +1209,45 @@ export class Scene {
           .stroke({ color: 0x3b638f, width: 1 });
         box.addChild(shadow, ball);
         this.world.addChild(box);
-        node = { box, shadow, ball };
+        node = {
+          box,
+          shadow,
+          ball,
+          sx: b.sx,
+          sy: b.sy,
+          tx: b.tx,
+          ty: b.ty,
+          durationMs: Math.max(1, b.durationMs),
+          elapsedMs: Math.max(0, b.elapsedMs),
+          splashed: false,
+        };
         this.snowballNodes.set(b.id, node);
+        if (node.elapsedMs >= node.durationMs) {
+          node.splashed = true;
+          node.box.visible = false;
+          this.spawnSplash(node.tx, node.ty, false);
+          this.localLandings.push({ x: node.tx, y: node.ty, at: performance.now() });
+        } else {
+          this.positionSnowball(node);
+        }
+      } else if (!node.splashed) {
+        node.sx = b.sx;
+        node.sy = b.sy;
+        node.tx = b.tx;
+        node.ty = b.ty;
+        node.durationMs = Math.max(1, b.durationMs);
+        if (Math.abs(b.elapsedMs - node.elapsedMs) > 90) {
+          node.elapsedMs = Math.max(0, b.elapsedMs);
+          if (node.elapsedMs >= node.durationMs) {
+            node.splashed = true;
+            node.box.visible = false;
+            this.spawnSplash(node.tx, node.ty, false);
+            this.localLandings.push({ x: node.tx, y: node.ty, at: performance.now() });
+          } else {
+            this.positionSnowball(node);
+          }
+        }
       }
-      node.box.position.set(b.x, b.y);
-      node.box.zIndex = b.y + 4;
-      node.ball.position.set(0, -b.h);
     }
     for (const [id, node] of this.snowballNodes) {
       if (!aliveBalls.has(id)) {
@@ -1215,16 +1257,25 @@ export class Scene {
     }
 
     // Всплески от попадания/приземления снежков
+    const nowPerf = performance.now();
+    this.localLandings = this.localLandings.filter((l) => nowPerf - l.at < 800);
     for (const sp of splashes) {
       if (this.seenSplashes.has(sp.id)) continue;
-      this.seenSplashes.set(sp.id, performance.now());
-      this.spawnSplash(sp.x, sp.y, Boolean(sp.hitId));
+      this.seenSplashes.set(sp.id, nowPerf);
       if (sp.hitId) {
+        this.spawnSplash(sp.x, sp.y, true);
         const hitNode = this.nodes.get(sp.hitId);
         if (hitNode) hitNode.hitFlash = 0.28;
+      } else {
+        const idx = this.localLandings.findIndex((l) => Math.hypot(l.x - sp.x, l.y - sp.y) <= 8);
+        if (idx !== -1) {
+          this.localLandings.splice(idx, 1);
+        } else {
+          this.spawnSplash(sp.x, sp.y, false);
+        }
       }
     }
-    const cutoff = performance.now() - 5000;
+    const cutoff = nowPerf - 5000;
     for (const [id, ts] of this.seenSplashes) {
       if (ts < cutoff) this.seenSplashes.delete(id);
     }
@@ -1252,8 +1303,34 @@ export class Scene {
     this.splashEffects.push({ box, age: 0, life: 0.36, particles });
   }
 
+  private positionSnowball(node: SnowballNode): void {
+    const u = Math.max(0, Math.min(1, node.elapsedMs / node.durationMs));
+    const bx = node.sx + (node.tx - node.sx) * u;
+    const by = node.sy + (node.ty - node.sy) * u;
+    const dist = Math.hypot(node.tx - node.sx, node.ty - node.sy);
+    const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
+    node.box.position.set(bx, by);
+    node.box.zIndex = by + 4;
+    node.ball.position.set(0, -h);
+    const s = Math.max(0.55, 1 - (h - 10) / 52);
+    node.shadow.scale.set(s);
+    node.shadow.alpha = 0.65 + 0.35 * s;
+  }
+
   private update(dt: number): void {
     this.emoteClockMs += Math.min(dt, 0.1) * 1000;
+    const stepMs = Math.min(dt, 0.1) * 1000;
+    for (const sb of this.snowballNodes.values()) {
+      if (sb.splashed) continue;
+      sb.elapsedMs = Math.min(sb.durationMs, sb.elapsedMs + stepMs);
+      this.positionSnowball(sb);
+      if (sb.elapsedMs >= sb.durationMs) {
+        sb.splashed = true;
+        sb.box.visible = false;
+        this.spawnSplash(sb.tx, sb.ty, false);
+        this.localLandings.push({ x: sb.tx, y: sb.ty, at: performance.now() });
+      }
+    }
     const k = 1 - Math.exp(-SMOOTHING * dt);
     const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
     for (const n of this.nodes.values()) {

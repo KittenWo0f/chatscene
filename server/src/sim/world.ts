@@ -114,6 +114,7 @@ interface Snowball {
   ty: number;
   startAt: number;
   durationMs: number;
+  lastCheckU: number;
 }
 
 interface SnowSplash {
@@ -329,7 +330,7 @@ export class World {
     const tx = Math.max(4, Math.min(this.opt.location.width - 4, ch.pos.x + dx));
     const ty = Math.max(4, Math.min(this.opt.location.height - 4, ch.pos.y + dy));
     const dist = Math.hypot(tx - ch.pos.x, ty - ch.pos.y);
-    const durationMs = Math.max(180, Math.min(680, Math.round((dist / 280) * 1000)));
+    const durationMs = Math.max(240, Math.min(760, Math.round((dist / 240) * 1000)));
     if (this.snowballs.length >= MAX_SNOWBALLS) this.snowballs.shift();
     this.snowballs.push({
       id: `sb${++this.snowballCounter}`,
@@ -340,6 +341,7 @@ export class World {
       ty,
       startAt: input.now,
       durationMs,
+      lastCheckU: 0,
     });
   }
 
@@ -372,20 +374,26 @@ export class World {
     const remaining: Snowball[] = [];
     for (const b of this.snowballs) {
       const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
-      const bx = b.sx + (b.tx - b.sx) * u;
-      const by = b.sy + (b.ty - b.sy) * u;
-      let hit: Character | null = null;
-      if (u >= 0.12) {
-        for (const c of this.chars.values()) {
-          if (c.id === b.fromId || c.leaving) continue;
-          if (Math.hypot(bx - c.pos.x, by - c.pos.y) <= 13) {
-            hit = c;
-            break;
+      const uStart = Math.max(0.12, b.lastCheckU);
+      let hit: { c: Character; x: number; y: number } | null = null;
+      if (u >= 0.12 && u >= uStart) {
+        const steps = 4;
+        for (let s = 1; s <= steps && !hit; s++) {
+          const su = uStart + ((u - uStart) * s) / steps;
+          const bx = b.sx + (b.tx - b.sx) * su;
+          const by = b.sy + (b.ty - b.sy) * su;
+          for (const c of this.chars.values()) {
+            if (c.id === b.fromId || c.leaving) continue;
+            if (Math.hypot(bx - c.pos.x, by - c.pos.y) <= 13) {
+              hit = { c, x: bx, y: by };
+              break;
+            }
           }
         }
       }
+      b.lastCheckU = u;
       if (hit) {
-        this.splashes.push({ id: `sp${++this.snowballCounter}`, x: bx, y: by, hitId: hit.id, endsAt: now + 380 });
+        this.splashes.push({ id: `sp${++this.snowballCounter}`, x: hit.x, y: hit.y, hitId: hit.c.id, endsAt: now + 380 });
       } else if (u >= 1) {
         this.splashes.push({ id: `sp${++this.snowballCounter}`, x: b.tx, y: b.ty, endsAt: now + 320 });
       } else {
@@ -421,7 +429,8 @@ export class World {
   snapshotFrame(now = this.lastTick ?? 0): { characters: CharacterView[]; snowballs?: SnowballView[]; splashes?: SnowSplashView[] } {
     const characters = this.snapshotCharacters();
     const snowballs: SnowballView[] = this.snowballs.map((b) => {
-      const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
+      const elapsedMs = Math.max(0, Math.min(b.durationMs, now - b.startAt));
+      const u = elapsedMs / b.durationMs;
       const dist = Math.hypot(b.tx - b.sx, b.ty - b.sy);
       const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
       return {
@@ -429,6 +438,12 @@ export class World {
         x: Math.round((b.sx + (b.tx - b.sx) * u) * 10) / 10,
         y: Math.round((b.sy + (b.ty - b.sy) * u) * 10) / 10,
         h: Math.round(h * 10) / 10,
+        sx: Math.round(b.sx * 10) / 10,
+        sy: Math.round(b.sy * 10) / 10,
+        tx: Math.round(b.tx * 10) / 10,
+        ty: Math.round(b.ty * 10) / 10,
+        durationMs: b.durationMs,
+        elapsedMs: Math.round(elapsedMs),
       };
     });
     const splashes: SnowSplashView[] = this.splashes

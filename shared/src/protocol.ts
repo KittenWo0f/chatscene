@@ -61,6 +61,13 @@ export interface SnowballView {
   y: number;
   /** Высота полёта снежка над точкой (x, y) для параболической дуги. */
   h: number;
+  /** Траектория и прогресс полёта для плавной 60fps-анимации на клиенте. */
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  durationMs: number;
+  elapsedMs: number;
 }
 
 export interface SnowSplashView {
