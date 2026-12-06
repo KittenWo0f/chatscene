@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SNOWBALL_MAX_RANGE, isWalkable } from '@chatscene/shared';
+import { SNOWBALL_MAX_RANGE, isWalkable, parseServerMessage, type ChatHistoryItem } from '@chatscene/shared';
 import { makeWorld, run, say, town, winter } from './helpers.js';
 
 describe('присутствие', () => {
@@ -333,5 +333,85 @@ describe('снежки на зимней локации', () => {
       }
     }
     expect(hitSplash).toBe(true);
+  });
+});
+
+describe('история чата', () => {
+  it('передаёт очищенное сообщение в onChatMessage и игнорирует скрытых и пустые строки', () => {
+    const logged: ChatHistoryItem[] = [];
+    const w = makeWorld({ onChatMessage: (e) => logged.push(e) });
+    w.setHidden('2', true);
+    w.onChat({ userId: '2', login: 'hidden', displayName: 'Hidden', text: 'не должно попасть', now: 100 });
+    w.onChat({ userId: '1', login: 'alice', displayName: 'Alice', text: '   ', now: 200 });
+    w.onChat({
+      userId: '1',
+      login: 'alice',
+      displayName: 'Alice',
+      text: '  привет  Kappa  ',
+      emotes: [{ start: 10, end: 14, url: 'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0' }],
+      color: '#ff5500',
+      role: 'mod',
+      now: 300,
+    });
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({
+      userId: '1',
+      name: 'Alice',
+      text: 'привет Kappa',
+      color: '#ff5500',
+      role: 'mod',
+      ts: 300,
+      emotes: [{ s: 7, l: 5, u: 'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0' }],
+    });
+  });
+
+  it('parseServerMessage строго проверяет chatHistory и chatMessage', () => {
+    const validMsg = {
+      id: 'cm1',
+      userId: '1',
+      name: 'Alice',
+      text: 'hi Kappa',
+      color: '#112233',
+      role: 'vip',
+      ts: 12345,
+      emotes: [{ s: 3, l: 5, u: 'https://cdn.7tv.app/emote/abc/1x.webp' }],
+    };
+    expect(parseServerMessage(JSON.stringify({ type: 'chatMessage', message: validMsg }))).toEqual({
+      type: 'chatMessage',
+      message: validMsg,
+    });
+    expect(parseServerMessage(JSON.stringify({ type: 'chatHistory', messages: [validMsg] }))).toEqual({
+      type: 'chatHistory',
+      messages: [validMsg],
+    });
+    // Запрещённый хост эмоута или невалидный цвет отклоняются
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'chatMessage',
+          message: { ...validMsg, emotes: [{ s: 0, l: 2, u: 'https://evil.example/a.png' }] },
+        }),
+      ),
+    ).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'chatMessage', message: { ...validMsg, color: 'red' } }))).toBeNull();
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'emoteCatalog',
+          emotes: [{ name: 'Kappa', url: 'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0', source: 'twitch' }],
+        }),
+      ),
+    ).toEqual({
+      type: 'emoteCatalog',
+      emotes: [{ name: 'Kappa', url: 'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0', source: 'twitch' }],
+    });
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'emoteCatalog',
+          emotes: [{ name: 'Bad', url: 'https://evil.example/x.png' }],
+        }),
+      ),
+    ).toBeNull();
   });
 });

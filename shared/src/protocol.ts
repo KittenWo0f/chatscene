@@ -4,7 +4,7 @@
  * (на этапе 3 добавится `auth`).
  */
 
-import type { BubbleEmote } from './emotes.js';
+import { isAllowedEmoteUrl, type BubbleEmote } from './emotes.js';
 
 /** Версия протокола: клиент сравнивает с `hello.protocol`. */
 export const PROTOCOL_VERSION = 1;
@@ -132,7 +132,49 @@ export interface AdminStateMessage {
   bots: { id: string; login: string; bot: boolean }[];
 }
 
-export type ServerMessage = HelloMessage | SnapshotMessage | ErrorMessage | MeMessage | AdminResultMessage | AdminStateMessage;
+/** Запись сообщения в истории чата на клиенте. */
+export interface ChatHistoryItem {
+  id: string;
+  userId: string;
+  name: string;
+  text: string;
+  emotes?: BubbleEmote[];
+  color?: string;
+  role?: ChatRole;
+  ts: number;
+}
+
+export interface ChatHistoryMessage {
+  type: 'chatHistory';
+  messages: ChatHistoryItem[];
+}
+
+export interface ChatEntryMessage {
+  type: 'chatMessage';
+  message: ChatHistoryItem;
+}
+
+export interface EmoteCatalogItem {
+  name: string;
+  url: string;
+  source?: 'twitch' | '7tv' | 'bttv';
+}
+
+export interface EmoteCatalogMessage {
+  type: 'emoteCatalog';
+  emotes: EmoteCatalogItem[];
+}
+
+export type ServerMessage =
+  | HelloMessage
+  | SnapshotMessage
+  | ErrorMessage
+  | MeMessage
+  | AdminResultMessage
+  | AdminStateMessage
+  | ChatHistoryMessage
+  | ChatEntryMessage
+  | EmoteCatalogMessage;
 
 /** Цель админ-действия: Twitch user id или логин. */
 export type AdminTarget = { userId: string } | { login: string };
@@ -241,6 +283,91 @@ function parseAction(v: unknown): AdminAction | null {
   }
 }
 
+function isChatRole(v: unknown): v is ChatRole {
+  return v === 'broadcaster' || v === 'mod' || v === 'vip';
+}
+
+function parseBubbleEmote(v: unknown): BubbleEmote | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const e = v as { s?: unknown; l?: unknown; u?: unknown };
+  if (
+    typeof e.s !== 'number' ||
+    !Number.isInteger(e.s) ||
+    e.s < 0 ||
+    typeof e.l !== 'number' ||
+    !Number.isInteger(e.l) ||
+    e.l <= 0 ||
+    typeof e.u !== 'string' ||
+    !isAllowedEmoteUrl(e.u)
+  ) {
+    return null;
+  }
+  return { s: e.s, l: e.l, u: e.u };
+}
+
+function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const m = v as Record<string, unknown>;
+  if (
+    typeof m.id !== 'string' ||
+    m.id.length === 0 ||
+    m.id.length > 64 ||
+    typeof m.userId !== 'string' ||
+    m.userId.length === 0 ||
+    m.userId.length > 64 ||
+    typeof m.name !== 'string' ||
+    m.name.length === 0 ||
+    m.name.length > 100 ||
+    typeof m.text !== 'string' ||
+    m.text.length === 0 ||
+    m.text.length > 2000 ||
+    typeof m.ts !== 'number' ||
+    !Number.isFinite(m.ts) ||
+    m.ts < 0
+  ) {
+    return null;
+  }
+  const out: ChatHistoryItem = {
+    id: m.id,
+    userId: m.userId,
+    name: m.name,
+    text: m.text,
+    ts: m.ts,
+  };
+  if (m.color !== undefined) {
+    if (!isHexColor(m.color)) return null;
+    out.color = m.color;
+  }
+  if (m.role !== undefined) {
+    if (!isChatRole(m.role)) return null;
+    out.role = m.role;
+  }
+  if (m.emotes !== undefined) {
+    if (!Array.isArray(m.emotes) || m.emotes.length > 200) return null;
+    const emotes: BubbleEmote[] = [];
+    for (const rawEmote of m.emotes) {
+      const parsed = parseBubbleEmote(rawEmote);
+      if (!parsed) return null;
+      emotes.push(parsed);
+    }
+    if (emotes.length > 0) out.emotes = emotes;
+  }
+  return out;
+}
+
+function parseEmoteCatalogItem(v: unknown): EmoteCatalogItem | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const e = v as { name?: unknown; url?: unknown; source?: unknown };
+  if (typeof e.name !== 'string' || e.name.length === 0 || e.name.length > 64 || /\s/.test(e.name)) return null;
+  if (typeof e.url !== 'string' || !isAllowedEmoteUrl(e.url)) return null;
+  const out: EmoteCatalogItem = { name: e.name, url: e.url };
+  if (e.source !== undefined) {
+    if (e.source !== 'twitch' && e.source !== '7tv' && e.source !== 'bttv') return null;
+    out.source = e.source;
+  }
+  return out;
+}
+
 /** Строгий разбор входящего JSON на клиенте. Возвращает null, если формат неверен. */
 export function parseServerMessage(raw: string): ServerMessage | null {
   let data: unknown;
@@ -250,9 +377,33 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     return null;
   }
   if (typeof data !== 'object' || data === null) return null;
-  const m = data as { type?: unknown };
+  const m = data as { type?: unknown; messages?: unknown; message?: unknown; emotes?: unknown };
   if (m.type === 'hello' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'adminState') {
     return data as ServerMessage;
+  }
+  if (m.type === 'chatMessage') {
+    const item = parseChatHistoryItem(m.message);
+    return item ? { type: 'chatMessage', message: item } : null;
+  }
+  if (m.type === 'chatHistory') {
+    if (!Array.isArray(m.messages) || m.messages.length > 200) return null;
+    const messages: ChatHistoryItem[] = [];
+    for (const rawItem of m.messages) {
+      const parsed = parseChatHistoryItem(rawItem);
+      if (!parsed) return null;
+      messages.push(parsed);
+    }
+    return { type: 'chatHistory', messages };
+  }
+  if (m.type === 'emoteCatalog') {
+    if (!Array.isArray(m.emotes) || m.emotes.length > 2000) return null;
+    const emotes: EmoteCatalogItem[] = [];
+    for (const rawEmote of m.emotes) {
+      const parsed = parseEmoteCatalogItem(rawEmote);
+      if (!parsed) return null;
+      emotes.push(parsed);
+    }
+    return { type: 'emoteCatalog', emotes };
   }
   return null;
 }

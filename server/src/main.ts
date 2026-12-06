@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { PERSONAL_SKINS, PROTOCOL_VERSION, validateLocation, type Location } from '@chatscene/shared';
+import { PERSONAL_SKINS, PROTOCOL_VERSION, validateLocation, type ChatHistoryItem, type EmoteCatalogItem, type Location } from '@chatscene/shared';
 import { loadConfig, loadSecrets } from './config.js';
 import { createAuthHandler } from './auth/http.js';
 import { refreshTwitchToken, sendTwitchChatMessage } from './auth/twitch.js';
@@ -100,7 +100,32 @@ async function main(): Promise<void> {
   const savedLocation = store.getSetting('location');
   const location = locations.get(savedLocation ?? '') ?? locations.get(config.location)!;
 
-  const thirdParty = new ThirdPartyEmotes({ seventv: config.emotes.seventv, bttv: config.emotes.bttv });
+  const chatHistory: ChatHistoryItem[] = [];
+  const MAX_CHAT_HISTORY = 100;
+  let server: SceneServer | null = null;
+  let twitchEmotes: EmoteCatalogItem[] = [];
+
+  const buildEmoteCatalog = (): EmoteCatalogItem[] => {
+    const map = new Map<string, EmoteCatalogItem>();
+    for (const [name, url] of thirdParty.words) {
+      const source: EmoteCatalogItem['source'] = url.includes('cdn.7tv.app') ? '7tv' : url.includes('cdn.betterttv.net') ? 'bttv' : undefined;
+      map.set(name, source ? { name, url, source } : { name, url });
+    }
+    for (const e of twitchEmotes) {
+      if (!map.has(e.name)) map.set(e.name, e);
+    }
+    return [...map.values()].slice(0, 1200);
+  };
+
+  const broadcastEmoteCatalog = (): void => {
+    server?.broadcast({ type: 'emoteCatalog', emotes: buildEmoteCatalog() });
+  };
+
+  const thirdParty = new ThirdPartyEmotes({
+    seventv: config.emotes.seventv,
+    bttv: config.emotes.bttv,
+    onUpdate: broadcastEmoteCatalog,
+  });
   void thirdParty.refresh();
   const refreshTimer = setInterval(() => void thirdParty.refresh(), config.emotes.refresh_min * 60_000);
 
@@ -123,17 +148,40 @@ async function main(): Promise<void> {
     bubbleMaxChars: 0,
     bubble: { ...config.bubble_duration, max_sec: Math.max(config.bubble_duration.max_sec, 24) },
     rng: Math.random,
+    onChatMessage: (entry) => {
+      chatHistory.push(entry);
+      while (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
+      server?.broadcast({ type: 'chatMessage', message: entry });
+    },
   });
 
   const helix = new HelixClient(secrets.twitchClientId ?? '', secrets.twitchClientSecret ?? '');
   let broadcasterId: string | null = null;
+  let twitchEmotesChannelId: string | null = null;
+  const refreshTwitchEmotes = async (channelId?: string | null): Promise<void> => {
+    if (!authEnabled || !config.emotes.twitch) return;
+    if (channelId && twitchEmotesChannelId === channelId) return;
+    if (!channelId && twitchEmotes.length > 0) return;
+    try {
+      const list = await helix.getChatEmotes(channelId);
+      if (channelId) twitchEmotesChannelId = channelId;
+      if (list.length > 0) {
+        twitchEmotes = list.map((e) => ({ name: e.name, url: e.url, source: 'twitch' as const }));
+        broadcastEmoteCatalog();
+      }
+    } catch {
+      /* ignore Helix emote fetch error */
+    }
+  };
   if (authEnabled) {
+    void refreshTwitchEmotes(null);
     void helix
       .byLogin(config.channel)
-      .then((u) => {
+      .then(async (u) => {
         if (!u) return;
         broadcasterId = u.id;
-        if (thirdParty.enabled) return thirdParty.setChannelId(u.id);
+        await refreshTwitchEmotes(u.id);
+        if (thirdParty.enabled) await thirdParty.setChannelId(u.id);
       })
       .catch(() => undefined);
   }
@@ -229,7 +277,14 @@ async function main(): Promise<void> {
       : {}),
     scene: {
       find: (t) => world.find(t),
-      setHidden: (id, h) => world.setHidden(id, h),
+      setHidden: (id, h) => {
+        world.setHidden(id, h);
+        if (h) {
+          for (let i = chatHistory.length - 1; i >= 0; i--) {
+            if (chatHistory[i]!.userId === id) chatHistory.splice(i, 1);
+          }
+        }
+      },
       kick: (id) => world.kick(id),
       setBot: (id, b) => world.setBotOverride(id, b),
     },
@@ -239,7 +294,7 @@ async function main(): Promise<void> {
       switchTo: (id) => {
         world.setLocation(locations.get(id)!);
         store.setSetting('location', id);
-        server.broadcast({ type: 'hello', protocol: PROTOCOL_VERSION, location: id, tickMs });
+        server?.broadcast({ type: 'hello', protocol: PROTOCOL_VERSION, location: id, tickMs });
       },
     },
     ...(authEnabled
@@ -276,7 +331,7 @@ async function main(): Promise<void> {
     return staticHandler(req, res);
   };
 
-  const server = new SceneServer({
+  server = new SceneServer({
     allowedOrigins: config.allowed_origins,
     allowSameOrigin: true,
     trustProxy: config.trust_proxy,
@@ -288,6 +343,8 @@ async function main(): Promise<void> {
       void Promise.resolve(handler.handle(conn, msg)).catch((err: unknown) => console.error('[handler]', err));
     },
     currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), ...world.snapshotFrame(Date.now()) }),
+    currentChatHistory: () => ({ type: 'chatHistory', messages: [...chatHistory] }),
+    currentEmoteCatalog: () => ({ type: 'emoteCatalog', emotes: buildEmoteCatalog() }),
   });
   const port = Number(process.env.PORT) || config.port || 3000;
   server.http.on('error', (err) => {
@@ -302,6 +359,7 @@ async function main(): Promise<void> {
     stopChat = await startChatReader(config.channel, async (m) => {
       if (m.channelId) {
         broadcasterId ??= m.channelId;
+        void refreshTwitchEmotes(m.channelId);
         try {
           await thirdParty.setChannelId(m.channelId);
         } catch (err) {
@@ -332,7 +390,7 @@ async function main(): Promise<void> {
   const timer = setInterval(() => {
     const now = Date.now();
     world.tick(now);
-    server.broadcast({ type: 'snapshot', t: now, ...world.snapshotFrame(now) });
+    server?.broadcast({ type: 'snapshot', t: now, ...world.snapshotFrame(now) });
   }, tickMs);
 
   const cleanup = setInterval(() => {

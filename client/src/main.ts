@@ -154,6 +154,12 @@ async function main(): Promise<void> {
         scene.setSelfId(msg.userId);
         scene.setMoveHandler((x, y) => conn?.send({ type: 'move', x, y }));
         scene.setSnowballHandler((x, y) => conn?.send({ type: 'snowball', x, y }));
+      } else if (msg.type === 'chatHistory') {
+        panel.setChatHistory(msg.messages);
+      } else if (msg.type === 'chatMessage') {
+        panel.addChatMessage(msg.message);
+      } else if (msg.type === 'emoteCatalog') {
+        panel.setEmoteCatalog(msg.emotes);
       } else if (msg.type === 'adminState') {
         panel.setAdminState(msg);
       } else if (msg.type === 'adminResult') {

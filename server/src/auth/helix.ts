@@ -1,4 +1,4 @@
-import { isHexColor } from '@chatscene/shared';
+import { isHexColor, twitchEmoteUrl } from '@chatscene/shared';
 
 export interface ResolvedUser {
   id: string;
@@ -52,5 +52,31 @@ export class HelixClient {
     const j = (await res.json()) as { data?: { color?: string }[] };
     const c = j.data?.[0]?.color;
     return isHexColor(c) ? c : null;
+  }
+
+  async getChatEmotes(broadcasterId?: string | null): Promise<{ name: string; url: string }[]> {
+    if (!this.clientId || !this.clientSecret) return [];
+    const token = await this.appToken(Date.now());
+    const headers = { authorization: `Bearer ${token}`, 'client-id': this.clientId };
+    const urls = ['https://api.twitch.tv/helix/chat/emotes/global'];
+    if (broadcasterId && /^\d{1,20}$/.test(broadcasterId)) {
+      urls.push(`https://api.twitch.tv/helix/chat/emotes?${new URLSearchParams({ broadcaster_id: broadcasterId })}`);
+    }
+    const byName = new Map<string, string>();
+    for (const url of urls) {
+      try {
+        const res = await this.fetchFn(url, { headers, signal: AbortSignal.timeout(6_000) });
+        if (!res.ok) continue;
+        const j = (await res.json()) as { data?: { id?: unknown; name?: unknown }[] };
+        for (const item of j.data ?? []) {
+          if (typeof item.id !== 'string' || typeof item.name !== 'string' || /\s/.test(item.name)) continue;
+          const imgUrl = twitchEmoteUrl(item.id);
+          if (imgUrl) byName.set(item.name, imgUrl);
+        }
+      } catch {
+        /* ignore single endpoint failure */
+      }
+    }
+    return [...byName.entries()].map(([name, url]) => ({ name, url }));
   }
 }

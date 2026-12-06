@@ -1,9 +1,12 @@
 import {
+  isAllowedEmoteUrl,
   isHexColor,
   type AdminAction,
   type AdminStateMessage,
   type AdminTarget,
+  type ChatHistoryItem,
   type ChatRole,
+  type EmoteCatalogItem,
   type MeMessage,
   type SkinManifest,
 } from '@chatscene/shared';
@@ -194,6 +197,100 @@ const ROLE_LABELS: Record<ChatRole, string> = {
   vip: 'VIP',
 };
 
+const ROLE_SHORT: Record<ChatRole, string> = {
+  broadcaster: 'Стр',
+  mod: 'Mod',
+  vip: 'VIP',
+};
+
+const CHAT_OPEN_STORAGE_KEY = 'chatscene:chatOpen';
+const MAX_CLIENT_CHAT = 150;
+
+function readInitialChatOpen(): boolean {
+  try {
+    const raw = window.localStorage.getItem(CHAT_OPEN_STORAGE_KEY);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+  } catch {
+    /* ignore storage restrictions */
+  }
+  return true;
+}
+
+function saveChatOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(CHAT_OPEN_STORAGE_KEY, open ? '1' : '0');
+  } catch {
+    /* ignore storage restrictions */
+  }
+}
+
+function formatChatTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+interface EmojiChoice {
+  char: string;
+  label: string;
+  keywords: string;
+}
+
+const BUILTIN_EMOJIS: readonly EmojiChoice[] = [
+  { char: '😀', label: 'smile', keywords: 'улыбка радость smile grin' },
+  { char: '😂', label: 'joy', keywords: 'смех слезы lol kekw laugh joy' },
+  { char: '🤣', label: 'rofl', keywords: 'ржу смех rofl lmao' },
+  { char: '😊', label: 'blush', keywords: 'мило смущение blush cute' },
+  { char: '😍', label: 'heart_eyes', keywords: 'любовь восторг love heart' },
+  { char: '🥰', label: 'hearts', keywords: 'сердечки любовь love' },
+  { char: '🥳', label: 'party', keywords: 'праздник вечеринка party' },
+  { char: '😎', label: 'cool', keywords: 'круто очки cool ez' },
+  { char: '🤔', label: 'think', keywords: 'думаю hmm think' },
+  { char: '😮', label: 'wow', keywords: 'ого шок удивление wow pog' },
+  { char: '😢', label: 'cry', keywords: 'грусть плачу sad cry' },
+  { char: '😭', label: 'sob', keywords: 'рыдаю слезы sob biblethump' },
+  { char: '😡', label: 'angry', keywords: 'злость гнев angry mad rage' },
+  { char: '👍', label: 'like', keywords: 'лайк класс ок thumbsup' },
+  { char: '👎', label: 'dislike', keywords: 'дизлайк плохо thumbsdown' },
+  { char: '👏', label: 'clap', keywords: 'хлопки аплодисменты clap gg' },
+  { char: '🙏', label: 'pray', keywords: 'пожалуйста спасибо молюсь pray' },
+  { char: '🔥', label: 'fire', keywords: 'огонь топ жара fire lit' },
+  { char: '❤️', label: 'heart', keywords: 'сердце любовь heart' },
+  { char: '✨', label: 'sparkles', keywords: 'искры блеск магия sparkles' },
+  { char: '❄️', label: 'snowflake', keywords: 'снег снежинка зима snow winter' },
+  { char: '⛄', label: 'snowman', keywords: 'снеговик зима snowman' },
+  { char: '🎉', label: 'tada', keywords: 'салют поздравляю ура tada gz' },
+  { char: '👀', label: 'eyes', keywords: 'глаза смотрю палю eyes' },
+  { char: '💀', label: 'skull', keywords: 'череп умер смешно skull rip' },
+  { char: '🤡', label: 'clown', keywords: 'клоун clown' },
+  { char: '🫡', label: 'salute', keywords: 'честь салют уважение salute o7' },
+  { char: '🤝', label: 'handshake', keywords: 'рукопожатие договорились deal gg' },
+  { char: '✌️', label: 'peace', keywords: 'привет мир победа peace' },
+  { char: '💯', label: '100', keywords: 'сотка точно база 100' },
+  { char: '⭐', label: 'star', keywords: 'звезда star' },
+  { char: '⚡', label: 'zap', keywords: 'молния энергия zap' },
+  { char: '🍕', label: 'pizza', keywords: 'пицца еда pizza' },
+  { char: '☕', label: 'coffee', keywords: 'кофе чай coffee tea' },
+  { char: '🎮', label: 'game', keywords: 'игра геймпад game' },
+  { char: '👑', label: 'crown', keywords: 'корона стример король crown' },
+  { char: '💎', label: 'gem', keywords: 'алмаз вип gem vip diamond' },
+];
+
+type SuggestEntry =
+  | { kind: 'mention'; userId: string; name: string; color?: string; role?: ChatRole; online: boolean }
+  | { kind: 'emote'; name: string; url: string; source?: string }
+  | { kind: 'emoji'; char: string; label: string };
+
+interface ActiveSuggestQuery {
+  mode: 'mention' | 'emote';
+  query: string;
+  start: number;
+  end: number;
+}
+
 /** Единый HUD и модальные окна управления. Весь пользовательский текст выводится через textContent. */
 export class Panel {
   private readonly snowWrap = document.createElement('div');
@@ -201,10 +298,25 @@ export class Panel {
   private readonly toast = document.createElement('div');
   private readonly drawerHost = document.createElement('div');
   private readonly modalHost = document.createElement('div');
+  private readonly chatPanel = document.createElement('aside');
+  private readonly chatCountEl = document.createElement('span');
+  private readonly chatMessagesEl = document.createElement('div');
+  private readonly chatJumpBtn = document.createElement('button');
+  private readonly emotePickerEl = document.createElement('div');
+  private readonly emoteSearchInput = document.createElement('input');
+  private readonly emotePickerBody = document.createElement('div');
+  private readonly suggestEl = document.createElement('div');
+  private readonly chatFooter = document.createElement('div');
   private readonly chatRoot = document.createElement('form');
   private readonly chatInput = document.createElement('input');
+  private readonly emoteToggleBtn = document.createElement('button');
+  private readonly chatToggleBtn = document.createElement('button');
+  private readonly chatUnreadEl = document.createElement('span');
 
   private drawerOpen = false;
+  private chatOpen = readInitialChatOpen();
+  private emotePickerOpen = false;
+  private emoteSearchQuery = '';
   private activeModal: ModalKind = null;
   private wantChat = false;
   private me: MeMessage | null = null;
@@ -219,6 +331,14 @@ export class Panel {
   private blacklist: readonly BlacklistEntry[] = [];
   private sceneUsers: readonly SceneUserInfo[] = [];
   private blacklistInputValue = '';
+  private chatMessages: ChatHistoryItem[] = [];
+  private serverEmotes: EmoteCatalogItem[] = [];
+  private seenEmotes = new Map<string, EmoteCatalogItem>();
+  private activeSuggest: ActiveSuggestQuery | null = null;
+  private suggestItems: SuggestEntry[] = [];
+  private suggestIndex = 0;
+  private stickToBottom = true;
+  private unreadCount = 0;
 
   constructor(private readonly h: UiHandlers) {
     this.snowWrap.className = 'cs-snow-wrap';
@@ -241,32 +361,151 @@ export class Panel {
     this.stopSceneEvents(this.modalHost);
     document.body.appendChild(this.modalHost);
 
-    this.chatRoot.className = 'cs-chat-bar';
-    this.stopSceneEvents(this.chatRoot);
+    // Боковая (или нижняя на портретных экранах) панель истории и ввода чата
+    this.chatPanel.className = 'cs-chat-panel';
+    this.chatPanel.setAttribute('aria-label', 'Чат');
+    this.stopSceneEvents(this.chatPanel);
 
+    const chatHeader = document.createElement('div');
+    chatHeader.className = 'cs-chat-header';
+    const chatTitleWrap = document.createElement('div');
+    chatTitleWrap.className = 'cs-chat-title-wrap';
+    const chatTitle = document.createElement('h2');
+    chatTitle.className = 'cs-chat-title';
+    chatTitle.textContent = 'Чат';
+    this.chatCountEl.className = 'cs-chat-count';
+    chatTitleWrap.append(chatTitle, this.chatCountEl);
+
+    const hideChatBtn = this.button('Скрыть', () => this.setChatOpen(false), 'ghost', true);
+    hideChatBtn.setAttribute('aria-label', 'Скрыть чат');
+    chatHeader.append(chatTitleWrap, hideChatBtn);
+
+    const chatBody = document.createElement('div');
+    chatBody.className = 'cs-chat-body';
+
+    this.chatMessagesEl.className = 'cs-chat-messages is-empty';
+    this.chatMessagesEl.setAttribute('role', 'log');
+    this.chatMessagesEl.setAttribute('aria-live', 'polite');
+    this.chatMessagesEl.addEventListener('scroll', () => {
+      const dist = this.chatMessagesEl.scrollHeight - this.chatMessagesEl.scrollTop - this.chatMessagesEl.clientHeight;
+      this.stickToBottom = dist <= 40;
+      if (this.stickToBottom) this.chatJumpBtn.style.display = 'none';
+    });
+
+    this.chatJumpBtn.type = 'button';
+    this.chatJumpBtn.className = 'cs-chat-jump';
+    this.chatJumpBtn.textContent = 'Новые сообщения ↓';
+    this.chatJumpBtn.style.display = 'none';
+    this.chatJumpBtn.onclick = () => {
+      this.stickToBottom = true;
+      this.chatJumpBtn.style.display = 'none';
+      this.scrollChatToBottom();
+    };
+
+    // Всплывающая панель выбора смайликов и эмоутов
+    this.emotePickerEl.className = 'cs-emote-picker';
+    this.emotePickerEl.style.display = 'none';
+    const pickerHead = document.createElement('div');
+    pickerHead.className = 'cs-emote-picker-head';
+    this.emoteSearchInput.type = 'text';
+    this.emoteSearchInput.className = 'cs-input';
+    this.emoteSearchInput.placeholder = 'Поиск смайлика…';
+    this.emoteSearchInput.autocomplete = 'off';
+    this.emoteSearchInput.oninput = () => {
+      this.emoteSearchQuery = this.emoteSearchInput.value.trim().toLowerCase();
+      this.renderEmotePickerBody();
+    };
+    const closePickerBtn = document.createElement('button');
+    closePickerBtn.type = 'button';
+    closePickerBtn.className = 'cs-icon-btn';
+    closePickerBtn.textContent = '×';
+    closePickerBtn.setAttribute('aria-label', 'Закрыть выбор смайликов');
+    closePickerBtn.onclick = () => this.setEmotePickerOpen(false);
+    pickerHead.append(this.emoteSearchInput, closePickerBtn);
+    this.emotePickerBody.className = 'cs-emote-picker-body';
+    this.emotePickerEl.append(pickerHead, this.emotePickerBody);
+
+    // Выпадающий список подсказок при вводе @ или :
+    this.suggestEl.className = 'cs-chat-suggest';
+    this.suggestEl.style.display = 'none';
+    this.suggestEl.setAttribute('role', 'listbox');
+
+    chatBody.append(this.chatMessagesEl, this.chatJumpBtn, this.emotePickerEl, this.suggestEl);
+
+    this.chatFooter.className = 'cs-chat-footer';
+
+    this.chatRoot.className = 'cs-chat-form';
     this.chatInput.type = 'text';
     this.chatInput.maxLength = 500;
-    this.chatInput.placeholder = 'Написать в чат Twitch…';
+    this.chatInput.placeholder = 'Сообщение (@ ник, : смайл)…';
     this.chatInput.autocomplete = 'off';
     this.chatInput.className = 'cs-input';
+    this.chatInput.addEventListener('input', () => this.syncAutocomplete());
+    this.chatInput.addEventListener('click', () => this.syncAutocomplete());
+    this.chatInput.addEventListener('keydown', (e) => this.handleChatInputKeyDown(e));
+    this.chatInput.addEventListener('keyup', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter' && e.key !== 'Tab' && e.key !== 'Escape') {
+        this.syncAutocomplete();
+      }
+    });
+    this.chatInput.addEventListener('blur', () => {
+      window.setTimeout(() => {
+        if (document.activeElement !== this.chatInput) this.closeAutocomplete();
+      }, 120);
+    });
+
+    this.emoteToggleBtn.type = 'button';
+    this.emoteToggleBtn.className = 'cs-icon-btn cs-chat-emote-btn';
+    this.emoteToggleBtn.title = 'Выбрать смайлик';
+    this.emoteToggleBtn.setAttribute('aria-label', 'Выбрать смайлик');
+    this.emoteToggleBtn.setAttribute('aria-expanded', 'false');
+    this.emoteToggleBtn.appendChild(this.smileyIcon());
+    this.emoteToggleBtn.onclick = () => this.setEmotePickerOpen(!this.emotePickerOpen);
+
     const sendBtn = this.button('Отправить', () => undefined, 'primary');
     sendBtn.type = 'submit';
-    this.chatRoot.append(this.chatInput, sendBtn);
+    this.chatRoot.append(this.chatInput, this.emoteToggleBtn, sendBtn);
     this.chatRoot.onsubmit = (e) => {
       e.preventDefault();
       const text = this.chatInput.value.trim();
       if (!text) return;
+      this.closeAutocomplete();
+      this.setEmotePickerOpen(false);
       this.h.onSendChat(text);
       this.chatInput.value = '';
     };
-    document.body.appendChild(this.chatRoot);
 
-    // Сдвиг строки чата над экранной клавиатурой на мобильных браузерах.
+    this.chatPanel.append(chatHeader, chatBody, this.chatFooter);
+    document.body.appendChild(this.chatPanel);
+
+    // Кнопка открытия скрытого чата
+    this.chatToggleBtn.type = 'button';
+    this.chatToggleBtn.className = 'cs-chat-toggle';
+    this.chatToggleBtn.setAttribute('aria-label', 'Показать чат');
+    this.stopSceneEvents(this.chatToggleBtn);
+    const chatToggleLabel = document.createElement('span');
+    chatToggleLabel.textContent = 'Чат';
+    this.chatUnreadEl.className = 'cs-chat-unread';
+    this.chatUnreadEl.style.display = 'none';
+    this.chatToggleBtn.append(this.chatIcon(), chatToggleLabel, this.chatUnreadEl);
+    this.chatToggleBtn.onclick = () => this.setChatOpen(true);
+    document.body.appendChild(this.chatToggleBtn);
+
+    // Сдвиг нижней панели чата над экранной клавиатурой на вертикальных/мобильных экранах.
     const vv = window.visualViewport;
     if (vv) {
       const syncKeyboardOffset = (): void => {
+        const portraitOrMobile =
+          typeof window.matchMedia === 'function' && window.matchMedia('(orientation: portrait), (max-width: 640px)').matches;
         const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-        this.chatRoot.style.bottom = kb > 24 ? `${Math.round(kb + 8)}px` : '';
+        if (portraitOrMobile && kb > 24 && this.chatOpen) {
+          this.chatPanel.style.bottom = `${Math.round(kb)}px`;
+          this.chatPanel.style.maxHeight = `${Math.max(170, Math.round(vv.height - 64))}px`;
+          if (this.stickToBottom) this.scrollChatToBottom();
+        } else {
+          this.chatPanel.style.bottom = '';
+          this.chatPanel.style.maxHeight = '';
+        }
       };
       vv.addEventListener('resize', syncKeyboardOffset);
       vv.addEventListener('scroll', syncKeyboardOffset);
@@ -274,7 +513,13 @@ export class Panel {
 
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (this.activeModal !== null) {
+      if (this.activeSuggest) {
+        e.preventDefault();
+        this.closeAutocomplete();
+      } else if (this.emotePickerOpen) {
+        e.preventDefault();
+        this.setEmotePickerOpen(false);
+      } else if (this.activeModal !== null) {
         e.preventDefault();
         this.closeModal();
       } else if (this.drawerOpen) {
@@ -283,6 +528,8 @@ export class Panel {
       }
     });
 
+    this.syncChatVisibility();
+    this.renderChatMessages();
     this.render();
   }
 
@@ -290,6 +537,9 @@ export class Panel {
     el.addEventListener('pointerdown', (e) => e.stopPropagation());
     el.addEventListener('pointerup', (e) => e.stopPropagation());
     el.addEventListener('click', (e) => e.stopPropagation());
+    el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+    el.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    el.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
   }
 
   setLocation(locId: string): void {
@@ -326,7 +576,76 @@ export class Panel {
 
   setBlacklist(entries: readonly BlacklistEntry[]): void {
     this.blacklist = entries;
+    this.renderChatMessages();
     this.render();
+  }
+
+  setEmoteCatalog(items: readonly EmoteCatalogItem[]): void {
+    this.serverEmotes = [...items];
+    if (this.emotePickerOpen) this.renderEmotePickerBody();
+    if (this.activeSuggest?.mode === 'emote') this.syncAutocomplete();
+  }
+
+  private learnEmotesFromMessage(item: ChatHistoryItem): void {
+    if (!item.emotes || item.emotes.length === 0) return;
+    const cps = Array.from(item.text);
+    for (const e of item.emotes) {
+      if (e.s < 0 || e.l <= 0 || e.s + e.l > cps.length || !isAllowedEmoteUrl(e.u)) continue;
+      const code = cps.slice(e.s, e.s + e.l).join('');
+      if (!code || /\s/.test(code)) continue;
+      if (!this.seenEmotes.has(code)) {
+        this.seenEmotes.set(code, { name: code, url: e.u });
+      }
+    }
+  }
+
+  private allAvailableEmotes(): EmoteCatalogItem[] {
+    const map = new Map<string, EmoteCatalogItem>();
+    for (const e of this.serverEmotes) map.set(e.name, e);
+    for (const [name, e] of this.seenEmotes) {
+      if (!map.has(name)) map.set(name, e);
+    }
+    return [...map.values()];
+  }
+
+  setChatHistory(items: readonly ChatHistoryItem[]): void {
+    this.chatMessages = items.slice(-MAX_CLIENT_CHAT);
+    for (const item of this.chatMessages) this.learnEmotesFromMessage(item);
+    this.unreadCount = 0;
+    this.stickToBottom = true;
+    this.chatJumpBtn.style.display = 'none';
+    this.syncUnreadBadge();
+    this.renderChatMessages();
+    if (this.emotePickerOpen) this.renderEmotePickerBody();
+  }
+
+  addChatMessage(item: ChatHistoryItem): void {
+    this.learnEmotesFromMessage(item);
+    this.chatMessages.push(item);
+    while (this.chatMessages.length > MAX_CLIENT_CHAT) this.chatMessages.shift();
+    if (!this.isChatItemVisible(item)) return;
+
+    if (!this.chatOpen) {
+      this.unreadCount = Math.min(99, this.unreadCount + 1);
+      this.syncUnreadBadge();
+    }
+
+    const empty = this.chatMessagesEl.querySelector('.cs-chat-empty');
+    if (empty) empty.remove();
+    this.chatMessagesEl.classList.remove('is-empty');
+
+    this.chatMessagesEl.appendChild(this.buildChatRow(item));
+    while (this.chatMessagesEl.childElementCount > MAX_CLIENT_CHAT) {
+      this.chatMessagesEl.firstElementChild?.remove();
+    }
+    this.syncChatCount();
+
+    if (this.stickToBottom) {
+      this.scrollChatToBottom();
+    } else if (this.chatOpen) {
+      this.chatJumpBtn.style.display = 'block';
+    }
+    if (this.emotePickerOpen) this.renderEmotePickerBody();
   }
 
   setSceneUsers(users: readonly SceneUserInfo[]): void {
@@ -335,6 +654,7 @@ export class Panel {
       const fresh = users.find((u) => u.id === this.pickedChar!.id);
       if (fresh) this.pickedChar = fresh;
     }
+    if (this.activeSuggest?.mode === 'mention') this.syncAutocomplete();
     // Перерисовываем только список подсказок ЧС, чтобы не сбивать фокус ввода.
     if (this.activeModal === 'blacklist') {
       this.syncSceneUsersDatalist();
@@ -441,8 +761,523 @@ export class Panel {
     return svg;
   }
 
+  private chatIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.3l-2.9 2.2v-2.2H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.45');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  private smileyIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '8');
+    circle.setAttribute('cy', '8');
+    circle.setAttribute('r', '6.2');
+    circle.setAttribute('stroke', 'currentColor');
+    circle.setAttribute('stroke-width', '1.4');
+    const eye1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    eye1.setAttribute('cx', '5.8');
+    eye1.setAttribute('cy', '6.6');
+    eye1.setAttribute('r', '0.9');
+    eye1.setAttribute('fill', 'currentColor');
+    const eye2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    eye2.setAttribute('cx', '10.2');
+    eye2.setAttribute('cy', '6.6');
+    eye2.setAttribute('r', '0.9');
+    eye2.setAttribute('fill', 'currentColor');
+    const smile = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    smile.setAttribute('d', 'M5.4 9.7c.6 1.1 1.6 1.6 2.6 1.6s2-.5 2.6-1.6');
+    smile.setAttribute('stroke', 'currentColor');
+    smile.setAttribute('stroke-width', '1.4');
+    smile.setAttribute('stroke-linecap', 'round');
+    svg.append(circle, eye1, eye2, smile);
+    return svg;
+  }
+
+  private setChatOpen(open: boolean): void {
+    this.chatOpen = open;
+    saveChatOpen(open);
+    if (open) {
+      this.unreadCount = 0;
+      this.stickToBottom = true;
+      this.chatJumpBtn.style.display = 'none';
+      this.syncUnreadBadge();
+    } else {
+      this.closeAutocomplete();
+      this.setEmotePickerOpen(false);
+      this.chatPanel.style.bottom = '';
+      this.chatPanel.style.maxHeight = '';
+    }
+    this.syncChatVisibility();
+    if (open) this.scrollChatToBottom();
+  }
+
+  private syncChatVisibility(): void {
+    document.body.classList.toggle('cs-chat-open', this.chatOpen);
+    this.chatPanel.classList.toggle('is-collapsed', !this.chatOpen);
+    this.chatPanel.setAttribute('aria-hidden', String(!this.chatOpen));
+    this.chatToggleBtn.classList.toggle('is-hidden', this.chatOpen);
+    this.chatToggleBtn.setAttribute('aria-expanded', String(this.chatOpen));
+  }
+
+  private syncUnreadBadge(): void {
+    if (this.unreadCount > 0 && !this.chatOpen) {
+      this.chatUnreadEl.textContent = this.unreadCount >= 99 ? '99+' : String(this.unreadCount);
+      this.chatUnreadEl.style.display = 'inline-block';
+    } else {
+      this.chatUnreadEl.style.display = 'none';
+    }
+  }
+
+  private isChatItemVisible(item: ChatHistoryItem): boolean {
+    const norm = item.name.trim().toLowerCase();
+    return !this.blacklist.some((b) => (b.id && b.id === item.userId) || b.name.trim().toLowerCase() === norm);
+  }
+
+  private syncChatCount(): void {
+    const visible = this.chatMessages.reduce((acc, m) => (this.isChatItemVisible(m) ? acc + 1 : acc), 0);
+    this.chatCountEl.textContent = visible > 0 ? String(visible) : '';
+  }
+
+  private scrollChatToBottom(): void {
+    window.requestAnimationFrame(() => {
+      this.chatMessagesEl.scrollTop = this.chatMessagesEl.scrollHeight;
+    });
+  }
+
+  private buildChatRow(item: ChatHistoryItem): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'cs-chat-msg';
+
+    const time = formatChatTime(item.ts);
+    if (time) {
+      const timeEl = document.createElement('span');
+      timeEl.className = 'cs-chat-time';
+      timeEl.textContent = time;
+      row.appendChild(timeEl);
+    }
+
+    if (item.role) {
+      const roleEl = document.createElement('span');
+      roleEl.className = `cs-chat-role is-${item.role}`;
+      roleEl.textContent = ROLE_SHORT[item.role];
+      roleEl.title = ROLE_LABELS[item.role];
+      row.appendChild(roleEl);
+    }
+
+    const authorBtn = document.createElement('button');
+    authorBtn.type = 'button';
+    authorBtn.className = 'cs-chat-author';
+    authorBtn.textContent = item.name;
+    authorBtn.style.color = readablePreviewColor(item.color);
+    authorBtn.onclick = () => {
+      const live = this.sceneUsers.find((u) => u.id === item.userId);
+      this.pickCharacter(live ?? { id: item.userId, name: item.name, color: item.color, role: item.role });
+    };
+    row.appendChild(authorBtn);
+
+    const colon = document.createElement('span');
+    colon.className = 'cs-chat-colon';
+    colon.textContent = ':';
+    row.appendChild(colon);
+
+    const textWrap = document.createElement('span');
+    textWrap.className = 'cs-chat-text';
+
+    const cps = Array.from(item.text);
+    const emotes = (item.emotes ?? [])
+      .filter((e) => e.s >= 0 && e.l > 0 && e.s + e.l <= cps.length && isAllowedEmoteUrl(e.u))
+      .sort((a, b) => a.s - b.s);
+
+    let cursor = 0;
+    for (const e of emotes) {
+      if (e.s < cursor) continue;
+      if (e.s > cursor) {
+        textWrap.appendChild(document.createTextNode(cps.slice(cursor, e.s).join('')));
+      }
+      const code = cps.slice(e.s, e.s + e.l).join('');
+      const img = document.createElement('img');
+      img.className = 'cs-chat-emote';
+      img.src = e.u;
+      img.alt = code;
+      img.title = code;
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      textWrap.appendChild(img);
+      cursor = e.s + e.l;
+    }
+    if (cursor < cps.length) {
+      textWrap.appendChild(document.createTextNode(cps.slice(cursor).join('')));
+    }
+
+    row.appendChild(textWrap);
+    return row;
+  }
+
+  private renderChatMessages(): void {
+    const visible = this.chatMessages.filter((m) => this.isChatItemVisible(m));
+    this.chatMessagesEl.replaceChildren();
+    this.chatMessagesEl.classList.toggle('is-empty', visible.length === 0);
+    if (visible.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cs-chat-empty';
+      empty.textContent = 'Сообщений пока нет — новые сообщения чата появятся здесь.';
+      this.chatMessagesEl.appendChild(empty);
+    } else {
+      const frag = document.createDocumentFragment();
+      for (const item of visible) frag.appendChild(this.buildChatRow(item));
+      this.chatMessagesEl.appendChild(frag);
+    }
+    this.syncChatCount();
+    if (this.stickToBottom) this.scrollChatToBottom();
+  }
+
+  private setEmotePickerOpen(open: boolean): void {
+    this.emotePickerOpen = open && Boolean(this.me?.canChat);
+    this.emoteToggleBtn.classList.toggle('is-active', this.emotePickerOpen);
+    this.emoteToggleBtn.setAttribute('aria-expanded', String(this.emotePickerOpen));
+    this.emotePickerEl.style.display = this.emotePickerOpen ? 'flex' : 'none';
+    if (this.emotePickerOpen) {
+      this.closeAutocomplete();
+      this.renderEmotePickerBody();
+    } else {
+      this.emoteSearchQuery = '';
+      this.emoteSearchInput.value = '';
+    }
+  }
+
+  private renderEmotePickerBody(): void {
+    this.emotePickerBody.replaceChildren();
+    const q = this.emoteSearchQuery;
+    const emotes = this.allAvailableEmotes()
+      .filter((e) => !q || e.name.toLowerCase().includes(q))
+      .slice(0, 120);
+    const emojis = BUILTIN_EMOJIS.filter(
+      (e) => !q || e.label.includes(q) || e.keywords.toLowerCase().includes(q) || e.char.includes(q),
+    );
+
+    if (emotes.length > 0) {
+      const sec = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'cs-emote-sec-title';
+      title.textContent = `Эмоуты (${emotes.length})`;
+      const grid = document.createElement('div');
+      grid.className = 'cs-emote-grid';
+      for (const e of emotes) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cs-emote-tile';
+        btn.title = e.name;
+        btn.setAttribute('aria-label', e.name);
+        const img = document.createElement('img');
+        img.src = e.url;
+        img.alt = e.name;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        btn.appendChild(img);
+        btn.onmousedown = (ev) => ev.preventDefault();
+        btn.onclick = () => this.insertTokenAtCaret(e.name);
+        grid.appendChild(btn);
+      }
+      sec.append(title, grid);
+      this.emotePickerBody.appendChild(sec);
+    }
+
+    if (emojis.length > 0) {
+      const sec = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'cs-emote-sec-title';
+      title.textContent = 'Смайлы';
+      const grid = document.createElement('div');
+      grid.className = 'cs-emote-grid';
+      for (const e of emojis) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cs-emote-tile';
+        btn.textContent = e.char;
+        btn.title = e.label;
+        btn.setAttribute('aria-label', e.label);
+        btn.onmousedown = (ev) => ev.preventDefault();
+        btn.onclick = () => this.insertTokenAtCaret(e.char);
+        grid.appendChild(btn);
+      }
+      sec.append(title, grid);
+      this.emotePickerBody.appendChild(sec);
+    }
+
+    if (emotes.length === 0 && emojis.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cs-chat-empty';
+      empty.textContent = 'Ничего не найдено';
+      this.emotePickerBody.appendChild(empty);
+    }
+  }
+
+  private insertTokenAtCaret(token: string): void {
+    const val = this.chatInput.value;
+    const start = this.chatInput.selectionStart ?? val.length;
+    const end = this.chatInput.selectionEnd ?? start;
+    const before = val.slice(0, start);
+    const after = val.slice(end);
+    const needLead = before.length > 0 && !/\s$/.test(before);
+    const needTrail = after.length === 0 || !/^\s/.test(after);
+    const insert = `${needLead ? ' ' : ''}${token}${needTrail ? ' ' : ''}`;
+    const next = `${before}${insert}${after}`.slice(0, 500);
+    const caret = Math.min(next.length, before.length + insert.length);
+    this.chatInput.value = next;
+    if (document.activeElement === this.chatInput || window.matchMedia('(pointer: fine)').matches) {
+      this.chatInput.focus();
+    }
+    this.chatInput.setSelectionRange(caret, caret);
+  }
+
+  private detectSuggestQuery(): ActiveSuggestQuery | null {
+    if (!this.me?.canChat) return null;
+    const val = this.chatInput.value;
+    const caret = this.chatInput.selectionStart ?? val.length;
+    if ((this.chatInput.selectionEnd ?? caret) !== caret) return null;
+    const before = val.slice(0, caret);
+
+    const mention = /(?:^|\s)@([^\s@:]{0,25})$/.exec(before);
+    if (mention) {
+      const q = mention[1] ?? '';
+      return { mode: 'mention', query: q.toLowerCase(), start: caret - q.length - 1, end: caret };
+    }
+
+    const emote = /(?:^|\s):([^\s@:]{0,30})$/.exec(before);
+    if (emote) {
+      const q = emote[1] ?? '';
+      if (q.length > 0 && /^[-()DPO3/|\\*]+$/.test(q)) return null;
+      return { mode: 'emote', query: q.toLowerCase(), start: caret - q.length - 1, end: caret };
+    }
+    return null;
+  }
+
+  private gatherMentionCandidates(query: string): SuggestEntry[] {
+    const blockedIds = new Set(this.blacklist.map((b) => b.id).filter((id): id is string => Boolean(id)));
+    const blockedNames = new Set(this.blacklist.map((b) => b.name.trim().toLowerCase()));
+    const byId = new Map<string, Extract<SuggestEntry, { kind: 'mention' }>>();
+
+    for (const u of this.sceneUsers) {
+      if (this.me && u.id === this.me.userId) continue;
+      if (blockedIds.has(u.id) || blockedNames.has(u.name.trim().toLowerCase())) continue;
+      byId.set(u.id, { kind: 'mention', userId: u.id, name: u.name, color: u.color, role: u.role, online: true });
+    }
+    for (let i = this.chatMessages.length - 1; i >= 0; i--) {
+      const m = this.chatMessages[i]!;
+      if (this.me && m.userId === this.me.userId) continue;
+      if (blockedIds.has(m.userId) || blockedNames.has(m.name.trim().toLowerCase())) continue;
+      if (!byId.has(m.userId)) {
+        byId.set(m.userId, { kind: 'mention', userId: m.userId, name: m.name, color: m.color, role: m.role, online: false });
+      }
+    }
+
+    const list = [...byId.values()].filter((u) => !query || u.name.toLowerCase().includes(query));
+    list.sort((a, b) => {
+      if (query) {
+        const ap = a.name.toLowerCase().startsWith(query) ? 0 : 1;
+        const bp = b.name.toLowerCase().startsWith(query) ? 0 : 1;
+        if (ap !== bp) return ap - bp;
+      }
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return a.name.localeCompare(b.name, 'ru', { sensitivity: 'base' });
+    });
+    return list.slice(0, 20);
+  }
+
+  private gatherEmoteCandidates(query: string): SuggestEntry[] {
+    const emotes = this.allAvailableEmotes()
+      .filter((e) => !query || e.name.toLowerCase().includes(query))
+      .sort((a, b) => {
+        if (query) {
+          const ap = a.name.toLowerCase().startsWith(query) ? 0 : 1;
+          const bp = b.name.toLowerCase().startsWith(query) ? 0 : 1;
+          if (ap !== bp) return ap - bp;
+        }
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 18)
+      .map((e): SuggestEntry => ({ kind: 'emote', name: e.name, url: e.url, source: e.source }));
+
+    const emojis = BUILTIN_EMOJIS.filter(
+      (e) => !query || e.label.includes(query) || e.keywords.toLowerCase().includes(query) || e.char.includes(query),
+    )
+      .slice(0, query ? 10 : 12)
+      .map((e): SuggestEntry => ({ kind: 'emoji', char: e.char, label: e.label }));
+
+    return [...emotes, ...emojis].slice(0, 24);
+  }
+
+  private syncAutocomplete(): void {
+    const q = this.detectSuggestQuery();
+    if (!q) {
+      this.closeAutocomplete();
+      return;
+    }
+    const items = q.mode === 'mention' ? this.gatherMentionCandidates(q.query) : this.gatherEmoteCandidates(q.query);
+    if (items.length === 0) {
+      this.closeAutocomplete();
+      return;
+    }
+    if (this.emotePickerOpen) this.setEmotePickerOpen(false);
+    this.activeSuggest = q;
+    this.suggestItems = items;
+    if (this.suggestIndex >= items.length) this.suggestIndex = 0;
+    this.renderAutocomplete();
+  }
+
+  private closeAutocomplete(): void {
+    this.activeSuggest = null;
+    this.suggestItems = [];
+    this.suggestIndex = 0;
+    this.suggestEl.style.display = 'none';
+    this.suggestEl.replaceChildren();
+  }
+
+  private renderAutocomplete(): void {
+    if (!this.activeSuggest || this.suggestItems.length === 0) {
+      this.suggestEl.style.display = 'none';
+      return;
+    }
+    this.suggestEl.replaceChildren();
+    this.suggestItems.forEach((item, idx) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = idx === this.suggestIndex ? 'cs-suggest-item is-active' : 'cs-suggest-item';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(idx === this.suggestIndex));
+
+      const main = document.createElement('span');
+      main.className = 'cs-suggest-main';
+
+      const meta = document.createElement('span');
+      meta.className = 'cs-suggest-meta';
+
+      if (item.kind === 'mention') {
+        if (item.role) {
+          const r = document.createElement('span');
+          r.className = `cs-chat-role is-${item.role}`;
+          r.textContent = ROLE_SHORT[item.role];
+          main.appendChild(r);
+        }
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-suggest-label';
+        lbl.textContent = `@${item.name}`;
+        lbl.style.color = readablePreviewColor(item.color);
+        main.appendChild(lbl);
+        meta.textContent = item.online ? 'на сцене' : 'в чате';
+      } else if (item.kind === 'emote') {
+        const img = document.createElement('img');
+        img.className = 'cs-suggest-img';
+        img.src = item.url;
+        img.alt = item.name;
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-suggest-label';
+        lbl.textContent = item.name;
+        main.append(img, lbl);
+        meta.textContent = item.source ? item.source.toUpperCase() : 'Эмоут';
+      } else {
+        const em = document.createElement('span');
+        em.className = 'cs-suggest-emoji';
+        em.textContent = item.char;
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-suggest-label';
+        lbl.textContent = `:${item.label}`;
+        main.append(em, lbl);
+        meta.textContent = 'Смайл';
+      }
+
+      row.append(main, meta);
+      row.onmousedown = (e) => e.preventDefault();
+      row.onclick = () => this.applyAutocomplete(item);
+      this.suggestEl.appendChild(row);
+    });
+    this.suggestEl.style.display = 'flex';
+    const activeEl = this.suggestEl.children[this.suggestIndex] as HTMLElement | undefined;
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }
+
+  private applyAutocomplete(item: SuggestEntry): void {
+    const q = this.activeSuggest;
+    if (!q) return;
+    const token = item.kind === 'mention' ? `@${item.name}` : item.kind === 'emote' ? item.name : item.char;
+    const val = this.chatInput.value;
+    const before = val.slice(0, q.start);
+    const after = val.slice(q.end);
+    const needTrail = after.length === 0 || !/^\s/.test(after);
+    const inserted = `${token}${needTrail ? ' ' : ''}`;
+    const next = `${before}${inserted}${after}`.slice(0, 500);
+    const caret = Math.min(next.length, before.length + inserted.length);
+    this.chatInput.value = next;
+    this.closeAutocomplete();
+    this.chatInput.focus();
+    this.chatInput.setSelectionRange(caret, caret);
+  }
+
+  private handleChatInputKeyDown(e: KeyboardEvent): void {
+    if (!this.activeSuggest || this.suggestItems.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      this.suggestIndex = (this.suggestIndex + 1) % this.suggestItems.length;
+      this.renderAutocomplete();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      this.suggestIndex = (this.suggestIndex - 1 + this.suggestItems.length) % this.suggestItems.length;
+      this.renderAutocomplete();
+    } else if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault();
+      const picked = this.suggestItems[this.suggestIndex];
+      if (picked) this.applyAutocomplete(picked);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeAutocomplete();
+    }
+  }
+
   private renderChatBar(): void {
-    this.chatRoot.style.display = this.me?.canChat ? 'flex' : 'none';
+    this.chatFooter.replaceChildren();
+    if (this.me?.canChat) {
+      this.chatFooter.appendChild(this.chatRoot);
+      return;
+    }
+
+    this.closeAutocomplete();
+    this.setEmotePickerOpen(false);
+    const prompt = document.createElement('div');
+    prompt.className = 'cs-chat-auth-prompt';
+
+    const note = document.createElement('span');
+    note.className = 'cs-chat-auth-note';
+    if (this.me) {
+      note.textContent = 'Отправка в чат отключена';
+      const enableBtn = this.button('Включить', () => this.h.onLogin(true), 'primary', true);
+      prompt.append(note, enableBtn);
+    } else {
+      note.textContent = 'Войдите, чтобы писать в чат';
+      const loginBtn = this.button('Войти', () => this.openModal('login'), 'primary', true);
+      prompt.append(note, loginBtn);
+    }
+    this.chatFooter.appendChild(prompt);
   }
 
   private renderSnowToggle(): void {

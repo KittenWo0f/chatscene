@@ -61,4 +61,28 @@ describe('SceneServer', () => {
     a.ws.close();
     b.ws.close();
   });
+
+  it('шлёт chatHistory при подключении, если передан currentChatHistory', async () => {
+    const port = await start({
+      currentChatHistory: () => ({
+        type: 'chatHistory',
+        messages: [{ id: 'cm1', userId: '1', name: 'Alice', text: 'привет', ts: 1000 }],
+      }),
+    });
+    const msgs = await new Promise<string[]>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: 'https://ok.github.io' });
+      const buf: string[] = [];
+      ws.on('message', (d) => {
+        buf.push(d.toString());
+        if (buf.length === 3) {
+          ws.close();
+          resolve(buf);
+        }
+      });
+    });
+    expect(JSON.parse(msgs[2]!)).toMatchObject({
+      type: 'chatHistory',
+      messages: [{ id: 'cm1', userId: '1', name: 'Alice', text: 'привет', ts: 1000 }],
+    });
+  });
 });

@@ -6,6 +6,7 @@ import {
   personalSkinFor,
   type BubbleEmote,
   type CharacterView,
+  type ChatHistoryItem,
   type ChatRole,
   type Facing,
   type Location,
@@ -55,6 +56,8 @@ export interface WorldOptions {
   roleLookup?: (userId: string) => ChatRole | null;
   /** Логин стримера (канала), чтобы распознавать его даже при входе с сайта. */
   broadcasterLogin?: string;
+  /** Событие нормализованного сообщения чата для истории и трансляции клиентам. */
+  onChatMessage?: (entry: ChatHistoryItem) => void;
 }
 
 export interface ChatInput {
@@ -139,6 +142,7 @@ export class World {
   private groups = new Map<string, Group>();
   private lastGroupApply = Number.NEGATIVE_INFINITY;
   private groupCounter = 0;
+  private chatMsgCounter = 0;
   private snowballCounter = 0;
   private snowballs: Snowball[] = [];
   private splashes: SnowSplash[] = [];
@@ -274,6 +278,16 @@ export class World {
     if (text.length > 0) {
       ch.queue.push({ text, emotes: built.emotes, durationMs: bubbleDurationMs(text, this.opt.bubble) });
       while (ch.queue.length > MAX_QUEUE) ch.queue.shift();
+      this.opt.onChatMessage?.({
+        id: `cm${++this.chatMsgCounter}`,
+        userId: ch.id,
+        name: ch.name,
+        text,
+        ...(built.emotes.length > 0 ? { emotes: built.emotes } : {}),
+        ...(ch.color ? { color: ch.color } : {}),
+        ...(ch.role ? { role: ch.role } : {}),
+        ts: msg.now,
+      });
     }
 
     if (!ch.isBot) {

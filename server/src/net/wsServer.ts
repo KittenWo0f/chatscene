@@ -13,6 +13,10 @@ export interface WsServerOptions {
   hello: () => HelloMessage;
   /** Актуальный снимок для только что подключившегося клиента. */
   currentSnapshot: () => ServerMessage;
+  /** История последних сообщений чата для только что подключившегося клиента. */
+  currentChatHistory?: () => ServerMessage | null;
+  /** Каталог доступных эмоутов для вставки в чат. */
+  currentEmoteCatalog?: () => ServerMessage | null;
   /** Дополнительные HTTP-маршруты (/auth/*). Возвращает true, если запрос обработан. */
   httpHandler?: (req: IncomingMessage, res: import('node:http').ServerResponse) => boolean;
   /** Обработка разобранных сообщений клиента. */
@@ -161,5 +165,9 @@ export class SceneServer {
 
     ws.send(JSON.stringify({ ...this.opt.hello(), protocol: PROTOCOL_VERSION }));
     ws.send(JSON.stringify(this.opt.currentSnapshot()));
+    const chatHist = this.opt.currentChatHistory?.();
+    if (chatHist) ws.send(JSON.stringify(chatHist));
+    const emoteCatalog = this.opt.currentEmoteCatalog?.();
+    if (emoteCatalog) ws.send(JSON.stringify(emoteCatalog));
   }
 }

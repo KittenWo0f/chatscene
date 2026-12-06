@@ -4,6 +4,7 @@ export interface ThirdPartyOptions {
   seventv: boolean;
   bttv: boolean;
   fetchFn?: typeof fetch;
+  onUpdate?: () => void;
 }
 
 const NAME_RE = /^\S{1,40}$/;
@@ -110,5 +111,6 @@ export class ThirdPartyEmotes {
     if (this.channelId !== chId && chId === null) return;
     this.map = next;
     console.log(`[emotes] сторонних эмоутов: ${next.size}`);
+    this.o.onUpdate?.();
   }
 }
