@@ -6,10 +6,11 @@ export interface BubbleDurationConfig {
   max_sec: number;
 }
 
-/** Убирает управляющие символы, схлопывает пробелы, обрезает по лимиту (по кодпоинтам). */
-export function sanitizeBubbleText(text: string, maxChars: number): string {
+/** Убирает управляющие символы, схлопывает пробелы; при положительном maxChars обрезает по лимиту (по кодпоинтам). */
+export function sanitizeBubbleText(text: string, maxChars?: number): string {
   // eslint-disable-next-line no-control-regex
   const cleaned = text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (maxChars === undefined || maxChars <= 0) return cleaned;
   const chars = Array.from(cleaned);
   if (chars.length <= maxChars) return cleaned;
   return chars.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd() + '…';
@@ -38,13 +39,13 @@ const CONTROL_OR_SPACE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\
 
 /**
  * Строит текст облачка и позиции эмоутов: чистит текст (как sanitizeBubbleText), пересчитывая позиции,
- * находит сторонние эмоуты по словам (`words`: имя → URL) и обрезает по лимиту, не разрезая эмоут.
+ * находит сторонние эмоуты по словам (`words`: имя → URL) и при положительном maxChars обрезает по лимиту, не разрезая эмоут.
  * Некорректные и пересекающиеся диапазоны, а также URL вне списка разрешённых хостов отбрасываются.
  */
 export function buildBubble(
   text: string,
   ranges: readonly EmoteRange[],
-  maxChars: number,
+  maxChars?: number,
   words?: ReadonlyMap<string, string>,
 ): BuiltBubble {
   const cps = Array.from(text);
@@ -100,7 +101,7 @@ export function buildBubble(
   }
   while (out.length > 0 && out[out.length - 1] === ' ') out.pop();
 
-  if (out.length <= maxChars) return { text: out.join(''), emotes };
+  if (maxChars === undefined || maxChars <= 0 || out.length <= maxChars) return { text: out.join(''), emotes };
   let cut = Math.max(1, maxChars - 1);
   for (const e of emotes) if (e.s < cut && e.s + e.l > cut) cut = e.s;
   const kept = emotes.filter((e) => e.s + e.l <= cut);

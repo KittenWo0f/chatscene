@@ -71,11 +71,16 @@ describe('облачка', () => {
     expect(w.snapshot()[0]!.b).toBeNull();
   });
 
-  it('длинный текст обрезается по лимиту', () => {
+  it('длинный текст обрезается при положительном лимите и сохраняется целиком при bubbleMaxChars = 0', () => {
     const w = makeWorld({ bubbleMaxChars: 10 });
     say(w, '1', 'x'.repeat(50), 0);
     w.tick(0);
     expect(Array.from(w.snapshot()[0]!.b!).length).toBe(10);
+
+    const wFull = makeWorld({ bubbleMaxChars: 0 });
+    say(wFull, '1', 'y'.repeat(450), 0);
+    wFull.tick(0);
+    expect(wFull.snapshot()[0]!.b!).toBe('y'.repeat(450));
   });
 });
 

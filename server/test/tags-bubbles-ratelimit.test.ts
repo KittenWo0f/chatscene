@@ -26,9 +26,11 @@ describe('resolveTagTargets', () => {
 });
 
 describe('bubbles', () => {
-  it('обрезает по кодпоинтам и убирает управляющие символы', () => {
+  it('обрезает по кодпоинтам при лимите и не обрезает без лимита', () => {
     expect(sanitizeBubbleText('a\u0000b\n  c', 10)).toBe('a b c');
     expect(sanitizeBubbleText('😀😀😀😀😀', 3)).toBe('😀😀…');
+    expect(sanitizeBubbleText('x'.repeat(400), 0)).toBe('x'.repeat(400));
+    expect(sanitizeBubbleText('x'.repeat(400))).toBe('x'.repeat(400));
   });
   it('длительность растёт с длиной и ограничена', () => {
     const cfg = { base_sec: 2, per_char_ms: 100, max_sec: 5 };

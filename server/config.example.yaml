@@ -10,8 +10,8 @@ session_ttl_days: 30
 trust_proxy: false             # true, если сервер за прокси/туннелем (читает X-Forwarded-For)
 
 presence_ttl_min: 10           # через сколько минут молчания персонаж уходит
-bubble_max_chars: 120
-bubble_duration: { base_sec: 2.5, per_char_ms: 55, max_sec: 10 }
+bubble_max_chars: 0              # 0 — без обрезания (длинные сообщения прокручиваются в облачке)
+bubble_duration: { base_sec: 2.5, per_char_ms: 55, max_sec: 24 }
 max_characters: 60             # при превышении вытесняются давно молчавшие
 tag_link_ttl_sec: 120
 max_group_size: 8

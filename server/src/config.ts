@@ -20,12 +20,12 @@ const ConfigSchema = z.object({
   tick_hz: z.number().positive().default(5),
   walk_speed: z.number().positive().default(70),
   presence_ttl_min: z.number().positive().default(10),
-  bubble_max_chars: z.number().int().positive().default(120),
+  bubble_max_chars: z.number().int().nonnegative().default(0),
   bubble_duration: z
     .object({
       base_sec: z.number().positive().default(2.5),
       per_char_ms: z.number().nonnegative().default(55),
-      max_sec: z.number().positive().default(10),
+      max_sec: z.number().positive().default(24),
     })
     .default({}),
   max_characters: z.number().int().positive().default(60),

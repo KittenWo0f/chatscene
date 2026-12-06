@@ -120,8 +120,8 @@ async function main(): Promise<void> {
     tagLinkTtlMs: config.tag_link_ttl_sec * 1000,
     groupRebalanceMs: config.group_rebalance_sec * 1000,
     walkSpeed: config.walk_speed,
-    bubbleMaxChars: config.bubble_max_chars,
-    bubble: config.bubble_duration,
+    bubbleMaxChars: 0,
+    bubble: { ...config.bubble_duration, max_sec: Math.max(config.bubble_duration.max_sec, 24) },
     rng: Math.random,
   });
 
