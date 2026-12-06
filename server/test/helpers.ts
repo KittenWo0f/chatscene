@@ -6,6 +6,10 @@ export const town = JSON.parse(
   readFileSync(new URL('../../shared/locations/town.json', import.meta.url), 'utf8'),
 ) as Location;
 
+export const winter = JSON.parse(
+  readFileSync(new URL('../../shared/locations/winter.json', import.meta.url), 'utf8'),
+) as Location;
+
 /** Детерминированный ГСЧ (mulberry32). */
 export function seeded(seed = 1): () => number {
   let a = seed;

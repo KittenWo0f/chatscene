@@ -1,5 +1,29 @@
-import { Application, Assets, CanvasTextMetrics, Container, Graphics, ImageSource, Sprite, Text, TextStyle, Texture, type TextStyleOptions } from 'pixi.js';
-import { isAllowedEmoteUrl, isHexColor, type BubbleEmote, type CharacterView, type ChatRole, type Location } from '@chatscene/shared';
+import {
+  Application,
+  Assets,
+  CanvasTextMetrics,
+  Container,
+  Graphics,
+  ImageSource,
+  Rectangle,
+  Sprite,
+  Text,
+  TextStyle,
+  Texture,
+  type TextStyleOptions,
+} from 'pixi.js';
+import {
+  SNOWBALL_MAX_RANGE,
+  isAllowedEmoteUrl,
+  isHexColor,
+  type BubbleEmote,
+  type CharacterView,
+  type ChatRole,
+  type Location,
+  type SnowSplashView,
+  type SnowballView,
+} from '@chatscene/shared';
+import { getRoleTextures } from './roleBadges.js';
 import { loadSkin, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
@@ -89,16 +113,25 @@ function readableNameColor(raw?: string): string {
 
 const EMOTE_SIZE = 20;
 const LINE_H = 22;
-const MAX_W = 170;
+const MAX_W = 195;
+const MAX_VISIBLE_LINES = 3;
 
 interface LoadedEmote {
   frames: Texture[];
   durationsMs: number[];
   totalMs: number;
+  widthPx: number;
 }
 
 const emoteTextures = new Map<string, Promise<LoadedEmote | null>>();
+const resolvedEmoteWidths = new Map<string, number>();
 let emoteProxyBase = '';
+
+function computeEmoteWidth(tex: Texture): number {
+  if (tex.height <= 0 || tex.width <= 0) return EMOTE_SIZE;
+  const scaled = Math.round((tex.width / tex.height) * EMOTE_SIZE);
+  return Math.max(12, Math.min(MAX_W, scaled));
+}
 
 function makeEmoteTexture(resource: ImageBitmap | HTMLImageElement): Texture {
   return new Texture({
@@ -137,6 +170,7 @@ async function decodeAnimatedEmote(buf: ArrayBuffer, mime: string): Promise<Load
       frames,
       durationsMs,
       totalMs: durationsMs.reduce((a, b) => a + b, 0),
+      widthPx: computeEmoteWidth(frames[0]!),
     };
   } catch {
     return null;
@@ -157,7 +191,8 @@ async function fetchEmoteTexture(targetUrl: string): Promise<LoadedEmote | null>
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(blob);
-      return { frames: [makeEmoteTexture(bmp)], durationsMs: [0], totalMs: 0 };
+      const tex = makeEmoteTexture(bmp);
+      return { frames: [tex], durationsMs: [0], totalMs: 0, widthPx: computeEmoteWidth(tex) };
     } catch {
       /* fallback к HTMLImageElement */
     }
@@ -170,7 +205,8 @@ async function fetchEmoteTexture(targetUrl: string): Promise<LoadedEmote | null>
       el.onerror = reject;
       el.src = objUrl;
     });
-    return { frames: [makeEmoteTexture(img)], durationsMs: [0], totalMs: 0 };
+    const tex = makeEmoteTexture(img);
+    return { frames: [tex], durationsMs: [0], totalMs: 0, widthPx: computeEmoteWidth(tex) };
   } finally {
     URL.revokeObjectURL(objUrl);
   }
@@ -210,7 +246,11 @@ function loadEmote(url: string): Promise<LoadedEmote | null> {
       }
       return null;
     })().then((tex) => {
-      if (!tex) emoteTextures.delete(url);
+      if (!tex) {
+        emoteTextures.delete(url);
+      } else {
+        resolvedEmoteWidths.set(url, tex.widthPx);
+      }
       return tex;
     });
     emoteTextures.set(url, p);
@@ -230,7 +270,7 @@ function toPieces(text: string, emotes: readonly BubbleEmote[]): Piece[] {
   while (i < cps.length) {
     const e = byStart.get(i);
     if (e) {
-      pieces.push({ kind: 'emote', url: e.u, w: EMOTE_SIZE });
+      pieces.push({ kind: 'emote', url: e.u, w: resolvedEmoteWidths.get(e.u) ?? EMOTE_SIZE });
       i += e.l;
     } else if (cps[i] === ' ') {
       pieces.push({ kind: 'space', w: spaceW });
@@ -248,19 +288,40 @@ function toPieces(text: string, emotes: readonly BubbleEmote[]): Piece[] {
 
 /**
  * Облачко: весь пользовательский текст рисуется как Text на canvas (никакого HTML), эмоуты — спрайты.
- * Раскладка: простой перенос по словам в пределах MAX_W, строки центрируются.
+ * Широкие эмоуты сохраняют пропорции по ширине; длинные сообщения компактно прокручиваются внутри облачка.
  */
 class BubbleView {
   readonly container = new Container();
   private key = '';
+  private currentText: string | null = null;
+  private currentEmotes: readonly BubbleEmote[] = [];
   private animatedEmotes: { sprite: Sprite; emote: LoadedEmote }[] = [];
+  private scrollContent: Container | null = null;
+  private maxScroll = 0;
+  private scrollStartMs = 0;
+  private lastClockMs = 0;
 
   setContent(text: string | null, emotes: readonly BubbleEmote[]): void {
     const key = text === null ? '' : `${text}\u0000${emotes.map((e) => `${e.s}:${e.l}:${e.u}`).join('|')}`;
     if (key === this.key) return;
     this.key = key;
+    this.currentText = text;
+    this.currentEmotes = emotes;
+    this.scrollStartMs = this.lastClockMs;
+    this.rebuild(key);
+  }
+
+  private rebuild(expectedKey: string): void {
     this.animatedEmotes = [];
-    this.container.removeChildren().forEach((c) => c.destroy());
+    this.scrollContent = null;
+    this.maxScroll = 0;
+    this.container.removeChildren().forEach((c) => {
+      if ('mask' in c && c.mask) c.mask = null;
+      c.destroy({ children: true });
+    });
+
+    const text = this.currentText;
+    const emotes = this.currentEmotes;
     if (!text) {
       this.container.visible = false;
       return;
@@ -305,11 +366,14 @@ class BubbleView {
     }
     while (lines.length > 1 && lines[lines.length - 1]!.pieces.length === 0) lines.pop();
 
+    const visibleLines = Math.min(lines.length, MAX_VISIBLE_LINES);
     const padX = 8;
     const padY = 5;
     const innerW = Math.max(...lines.map((l) => l.w), 10);
+    const visH = visibleLines * LINE_H;
+    const totalH = lines.length * LINE_H;
     const w = innerW + padX * 2;
-    const h = lines.length * LINE_H + padY * 2;
+    const h = visH + padY * 2;
     const bottom = -10;
     const top = bottom - h;
     const bg = new Graphics()
@@ -320,6 +384,17 @@ class BubbleView {
       .fill({ color: 0xffffff, alpha: 0.96 });
     this.container.addChild(bg);
 
+    const content = new Container();
+    this.container.addChild(content);
+
+    if (lines.length > MAX_VISIBLE_LINES) {
+      const mask = new Graphics().rect(-innerW / 2 - 2, top + padY, innerW + 4, visH).fill(0xffffff);
+      this.container.addChild(mask);
+      content.mask = mask;
+      this.scrollContent = content;
+      this.maxScroll = totalH - visH;
+    }
+
     lines.forEach((line, row) => {
       let x = -line.w / 2;
       const cy = top + padY + row * LINE_H + LINE_H / 2;
@@ -328,18 +403,23 @@ class BubbleView {
           const t = new Text({ text: p.text, style: BUBBLE_STYLE });
           t.anchor.set(0, 0.5);
           t.position.set(x, cy);
-          this.container.addChild(t);
+          content.addChild(t);
         } else if (p.kind === 'emote') {
           const sprite = new Sprite(Texture.EMPTY);
           sprite.anchor.set(0.5, 0.5);
-          sprite.position.set(x + EMOTE_SIZE / 2, cy);
-          this.container.addChild(sprite);
+          sprite.position.set(x + p.w / 2, cy);
+          content.addChild(sprite);
           void loadEmote(p.url).then((loaded) => {
-            if (!loaded || sprite.destroyed) return;
+            if (!loaded || sprite.destroyed || this.key !== expectedKey) return;
+            if (loaded.widthPx !== p.w) {
+              this.rebuild(expectedKey);
+              return;
+            }
             const first = loaded.frames[0];
             if (!first) return;
             sprite.texture = first;
-            const k = Math.min(EMOTE_SIZE / first.height, EMOTE_SIZE / first.width);
+            // Сохраняем естественные пропорции широких эмоутов по высоте EMOTE_SIZE.
+            const k = Math.min(EMOTE_SIZE / first.height, MAX_W / first.width);
             sprite.scale.set(k);
             if (loaded.frames.length > 1 && loaded.totalMs > 0) {
               this.animatedEmotes.push({ sprite, emote: loaded });
@@ -353,6 +433,7 @@ class BubbleView {
   }
 
   tick(nowMs: number): void {
+    this.lastClockMs = nowMs;
     for (const item of this.animatedEmotes) {
       if (item.sprite.destroyed) continue;
       const { frames, durationsMs, totalMs } = item.emote;
@@ -365,109 +446,19 @@ class BubbleView {
       const next = frames[idx]!;
       if (item.sprite.texture !== next) item.sprite.texture = next;
     }
-  }
-}
-
-function buildPixelTexture(rows: readonly string[], palette: Readonly<Record<string, string>>): Texture {
-  const h = rows.length;
-  const w = rows[0]?.length ?? 1;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    for (let y = 0; y < h; y++) {
-      const row = rows[y]!;
-      for (let x = 0; x < w; x++) {
-        const ch = row[x]!;
-        const col = palette[ch];
-        if (col) {
-          ctx.fillStyle = col;
-          ctx.fillRect(x, y, 1, 1);
-        }
+    if (this.scrollContent && this.maxScroll > 0) {
+      const pauseTop = 900;
+      const scrollMs = Math.max(1800, this.maxScroll * 38);
+      const pauseBot = 900;
+      const period = pauseTop + scrollMs + pauseBot;
+      const elapsed = Math.max(0, nowMs - this.scrollStartMs) % period;
+      let offset = 0;
+      if (elapsed >= pauseTop) {
+        offset = elapsed < pauseTop + scrollMs ? ((elapsed - pauseTop) / scrollMs) * this.maxScroll : this.maxScroll;
       }
+      this.scrollContent.y = -offset;
     }
   }
-  return new Texture({
-    source: new ImageSource({ resource: c, scaleMode: 'nearest', alphaMode: 'premultiply-alpha-on-upload' }),
-  });
-}
-
-let roleTextures: Record<ChatRole, Texture> | null = null;
-
-function getRoleTextures(): Record<ChatRole, Texture> {
-  if (roleTextures) return roleTextures;
-  roleTextures = {
-    mod: buildPixelTexture(
-      [
-        '.........OOO',
-        '........OBLO',
-        '.......OBLSO',
-        '......OBLSO.',
-        '.....OBLSO..',
-        '.OO.OBLSO...',
-        'OGGOBLSO....',
-        '.OGGSSO.....',
-        '.OHDGO......',
-        'OHHOO.......',
-        'OGO.........',
-        'OO..........',
-      ],
-      {
-        O: '#241614',
-        B: '#cbd5e1',
-        L: '#ffffff',
-        S: '#64748b',
-        G: '#f4c95d',
-        D: '#b8860b',
-        H: '#6b3e26',
-      },
-    ),
-    broadcaster: buildPixelTexture(
-      [
-        '..OOOOOO.....',
-        '.OMMMMMMO....',
-        '.OO....OO....',
-        'OOOOOOOOOO...',
-        'OMMMMMMMCCOO.',
-        'OCRRCCCCGELO.',
-        'OCCCCCCCGEGO.',
-        'ODDDDDDDGGOO.',
-        '.OOOOOOOOOO..',
-      ],
-      {
-        O: '#241614',
-        C: '#2d3340',
-        M: '#4b5568',
-        D: '#1b1f28',
-        G: '#94a3b8',
-        E: '#38bdf8',
-        L: '#ffffff',
-        R: '#ff3b3b',
-      },
-    ),
-    vip: buildPixelTexture(
-      [
-        '..OOOOOOO..',
-        '.OLLAACCCO.',
-        'OLLAAACCCDO',
-        'OCLCCCCDDDO',
-        '.OCCCDDDDO.',
-        '..OCCDDDO..',
-        '...OCDDO...',
-        '....OCO....',
-        '.....O.....',
-      ],
-      {
-        O: '#152b3c',
-        L: '#ffffff',
-        A: '#a5f3fc',
-        C: '#38bdf8',
-        D: '#0284c7',
-      },
-    ),
-  };
-  return roleTextures;
 }
 
 class CharacterNode {
@@ -489,6 +480,7 @@ class CharacterNode {
   facing: 'l' | 'r' = 'r';
   anim: 'idle' | 'walk' = 'idle';
   clock = Math.random() * 10;
+  hitFlash = 0;
   initialized = false;
 
   constructor(readonly id: string, displayName: string) {
@@ -497,6 +489,7 @@ class CharacterNode {
     this.nameBox.addChild(this.nameBg, this.name);
     this.redrawNameBg();
     this.sprite.texture = Texture.EMPTY;
+    this.sprite.hitArea = new Rectangle(-16, -34, 32, 38);
     this.badge.visible = false;
     this.badge.eventMode = 'none';
     this.body.addChild(this.sprite, this.badge);
@@ -582,10 +575,38 @@ interface GarlandLight {
   speed: number;
 }
 
+interface SnowballNode {
+  box: Container;
+  shadow: Graphics;
+  ball: Graphics;
+}
+
+interface SplashParticle {
+  sprite: Sprite;
+  vx: number;
+  vy: number;
+  x: number;
+  y: number;
+}
+
+interface SplashEffect {
+  box: Container;
+  age: number;
+  life: number;
+  particles: SplashParticle[];
+}
+
 export class Scene {
   private readonly world = new Container();
   private readonly overlay = new Container();
   private readonly nodes = new Map<string, CharacterNode>();
+  private readonly snowballNodes = new Map<string, SnowballNode>();
+  private readonly seenSplashes = new Map<string, number>();
+  private readonly splashEffects: SplashEffect[] = [];
+  private readonly rangeRing = new Graphics();
+  private readonly aimReticle = new Graphics();
+  private aimWorld: { x: number; y: number } | null = null;
+
   private location: Location | null = null;
   private bg: Sprite | null = null;
   private snowLayer: Container | null = null;
@@ -599,19 +620,37 @@ export class Scene {
   private starGlow: Sprite | null = null;
   private ambientClock = 0;
   private emoteClockMs = 0;
+
+  private fitScale = 1;
+  private camZoom = 1;
+  private camPanX = 0;
+  private camPanY = 0;
   private scale = 1;
   private offX = 0;
   private offY = 0;
+
   private pick: ((id: string, name: string) => void) | null = null;
   private move: ((x: number, y: number) => void) | null = null;
+  private throwSnowball: ((x: number, y: number) => void) | null = null;
+  private snowballMode = false;
   private selfId: string | null = null;
   private filter: ((c: CharacterView) => boolean) | null = null;
   private lastSnapshot: CharacterView[] = [];
+  private suppressTapUntil = 0;
 
-  private constructor(private readonly app: Application, host: HTMLElement) {
+  private constructor(private readonly app: Application, private readonly host: HTMLElement) {
     this.world.sortableChildren = true;
     this.overlay.sortableChildren = true;
     this.overlay.eventMode = 'none';
+
+    this.rangeRing.zIndex = 50;
+    this.rangeRing.eventMode = 'none';
+    this.rangeRing.visible = false;
+    this.aimReticle.zIndex = 9500;
+    this.aimReticle.eventMode = 'none';
+    this.aimReticle.visible = false;
+    this.world.addChild(this.rangeRing, this.aimReticle);
+
     app.stage.addChild(this.world, this.overlay);
     app.ticker.add((t) => this.update(t.deltaMS / 1000));
     app.renderer.on('resize', () => this.layout());
@@ -623,6 +662,7 @@ export class Scene {
       new ResizeObserver(syncSize).observe(host);
     }
     window.addEventListener('resize', syncSize);
+    this.installGestures();
   }
 
   static async create(host: HTMLElement, proxyBase = ''): Promise<Scene> {
@@ -632,8 +672,160 @@ export class Scene {
     app.canvas.style.display = 'block';
     app.canvas.style.width = '100%';
     app.canvas.style.height = '100%';
+    app.canvas.style.touchAction = 'none';
     host.appendChild(app.canvas);
     return new Scene(app, host);
+  }
+
+  /** Жесты для телефонов и ПК: пинч-зум, колесо мыши, перетаскивание камеры, долгий тап в режиме снежков. */
+  private installGestures(): void {
+    const canvas = this.app.canvas;
+    const active = new Map<number, { x: number; y: number }>();
+    let panMoved = false;
+    let lastSingle: { x: number; y: number } | null = null;
+    let lastPinchDist = 0;
+    let lastPinchMid: { x: number; y: number } | null = null;
+    let longPressTimer: number | null = null;
+
+    const clearLongPress = (): void => {
+      if (longPressTimer !== null) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    };
+
+    const clientToWorld = (cx: number, cy: number): { x: number; y: number } => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (cx - rect.left - this.offX) / this.scale,
+        y: (cy - rect.top - this.offY) / this.scale,
+      };
+    };
+
+    canvas.addEventListener('contextmenu', (e) => {
+      if (this.move || this.snowballMode) e.preventDefault();
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' && this.snowballMode && this.location?.id === 'winter') {
+        this.aimWorld = clientToWorld(e.clientX, e.clientY);
+      }
+      if (!active.has(e.pointerId)) return;
+      const prev = active.get(e.pointerId)!;
+      active.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (active.size === 2) {
+        clearLongPress();
+        panMoved = true;
+        this.suppressTapUntil = performance.now() + 260;
+        const pts = [...active.values()];
+        const a = pts[0]!;
+        const b = pts[1]!;
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (lastPinchDist > 0 && lastPinchMid) {
+          const factor = dist / lastPinchDist;
+          const rect = canvas.getBoundingClientRect();
+          this.zoomAt(this.camZoom * factor, mid.x - rect.left, mid.y - rect.top);
+          this.camPanX += mid.x - lastPinchMid.x;
+          this.camPanY += mid.y - lastPinchMid.y;
+          this.layout();
+        }
+        lastPinchDist = dist;
+        lastPinchMid = mid;
+        return;
+      }
+
+      if (active.size === 1 && lastSingle) {
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        const total = Math.hypot(e.clientX - lastSingle.x, e.clientY - lastSingle.y);
+        if (total > 10) {
+          clearLongPress();
+          if (this.camZoom > 1.01) {
+            panMoved = true;
+            this.camPanX += dx;
+            this.camPanY += dy;
+            this.layout();
+          }
+        }
+      }
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      active.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (active.size === 1) {
+        panMoved = false;
+        lastSingle = { x: e.clientX, y: e.clientY };
+        lastPinchDist = 0;
+        lastPinchMid = null;
+        if (e.pointerType !== 'mouse' && this.snowballMode && this.move && this.location?.id === 'winter') {
+          clearLongPress();
+          const startX = e.clientX;
+          const startY = e.clientY;
+          longPressTimer = window.setTimeout(() => {
+            longPressTimer = null;
+            if (panMoved || active.size !== 1) return;
+            const w = clientToWorld(startX, startY);
+            this.suppressTapUntil = performance.now() + 350;
+            this.move?.(w.x, w.y);
+          }, 420);
+        }
+      } else {
+        clearLongPress();
+        const pts = [...active.values()];
+        lastPinchDist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+        lastPinchMid = { x: (pts[0]!.x + pts[1]!.x) / 2, y: (pts[0]!.y + pts[1]!.y) / 2 };
+      }
+    });
+
+    const endPtr = (e: PointerEvent): void => {
+      active.delete(e.pointerId);
+      clearLongPress();
+      if (panMoved) this.suppressTapUntil = performance.now() + 180;
+      if (active.size < 2) {
+        lastPinchDist = 0;
+        lastPinchMid = null;
+      }
+      if (active.size === 0) {
+        lastSingle = null;
+        panMoved = false;
+      }
+    };
+    canvas.addEventListener('pointerup', endPtr);
+    canvas.addEventListener('pointercancel', endPtr);
+    canvas.addEventListener('pointerleave', () => {
+      this.aimWorld = null;
+    });
+
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.location) return;
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        this.zoomAt(this.camZoom * factor, e.clientX - rect.left, e.clientY - rect.top);
+      },
+      { passive: false },
+    );
+  }
+
+  private zoomAt(nextZoom: number, pivotX: number, pivotY: number): void {
+    if (!this.location) return;
+    const clamped = Math.max(1, Math.min(3.2, nextZoom));
+    const oldScale = this.scale;
+    const worldX = (pivotX - this.offX) / oldScale;
+    const worldY = (pivotY - this.offY) / oldScale;
+    this.camZoom = clamped;
+    const newScale = this.fitScale * this.camZoom;
+    const sw = this.app.screen.width;
+    const sh = this.app.screen.height;
+    const baseOffX = (sw - this.location.width * newScale) / 2;
+    const baseOffY = (sh - this.location.height * newScale) / 2;
+    this.camPanX = pivotX - worldX * newScale - baseOffX;
+    this.camPanY = pivotY - worldY * newScale - baseOffY;
+    this.layout();
   }
 
   /** Включает выбор персонажа кликом; null — выключает. */
@@ -655,8 +847,9 @@ export class Scene {
   }
 
   private syncNodeInteraction(): void {
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
     for (const n of this.nodes.values()) {
-      n.sprite.eventMode = this.pick && n.id !== this.selfId ? 'static' : 'none';
+      n.sprite.eventMode = canPick && n.id !== this.selfId ? 'static' : 'none';
     }
   }
 
@@ -666,16 +859,39 @@ export class Scene {
     this.syncBgInteraction();
   }
 
+  /** Обработчик броска снежка на зимней локации. */
+  setSnowballHandler(cb: ((x: number, y: number) => void) | null): void {
+    this.throwSnowball = cb;
+    this.syncBgInteraction();
+  }
+
+  /** Включает или выключает режим бросания снежков (ЛКМ — бросок, ПКМ — движение). */
+  setSnowballMode(enabled: boolean): void {
+    this.snowballMode = enabled;
+    if (!enabled) this.aimWorld = null;
+    this.syncNodeInteraction();
+    this.syncBgInteraction();
+  }
+
   private syncBgInteraction(): void {
     if (!this.bg) return;
-    this.bg.eventMode = this.move ? 'static' : 'none';
-    this.bg.cursor = this.move ? 'pointer' : 'default';
+    const snowActive = this.snowballMode && this.location?.id === 'winter' && Boolean(this.throwSnowball);
+    this.bg.eventMode = this.move || snowActive ? 'static' : 'none';
+    this.bg.cursor = snowActive ? 'crosshair' : this.move ? 'pointer' : 'default';
   }
 
   async setLocation(loc: Location): Promise<void> {
     this.location = loc;
+    this.camZoom = 1;
+    this.camPanX = 0;
+    this.camPanY = 0;
     for (const n of this.nodes.values()) n.destroy();
     this.nodes.clear();
+    for (const sb of this.snowballNodes.values()) sb.box.destroy({ children: true });
+    this.snowballNodes.clear();
+    for (const sp of this.splashEffects) sp.box.destroy({ children: true });
+    this.splashEffects.length = 0;
+    this.seenSplashes.clear();
     this.clearSnow();
     this.clearWinterAmbience();
     this.bg?.destroy();
@@ -683,11 +899,21 @@ export class Scene {
     this.bg = new Sprite(tex);
     this.bg.zIndex = -1e6;
     this.bg.on('pointertap', (e) => {
-      if (!this.move || !this.location) return;
+      if (performance.now() < this.suppressTapUntil || !this.location) return;
       const p = this.world.toLocal(e.global);
-      this.move(p.x, p.y);
+      const snowActive = this.snowballMode && this.location.id === 'winter' && Boolean(this.throwSnowball);
+      if (snowActive) {
+        if (e.button === 2) {
+          this.move?.(p.x, p.y);
+        } else {
+          this.throwSnowball?.(p.x, p.y);
+        }
+        return;
+      }
+      if (e.button !== 2) this.move?.(p.x, p.y);
     });
     this.syncBgInteraction();
+    this.syncNodeInteraction();
     this.world.addChild(this.bg);
     if (loc.id === 'winter') {
       this.initWinterAmbience();
@@ -888,27 +1114,44 @@ export class Scene {
     const { width, height } = this.location;
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
-    this.scale = Math.min(sw / width, sh / height);
-    this.offX = (sw - width * this.scale) / 2;
-    this.offY = (sh - height * this.scale) / 2;
+    this.fitScale = Math.min(sw / width, sh / height);
+    this.scale = this.fitScale * this.camZoom;
+    const worldW = width * this.scale;
+    const worldH = height * this.scale;
+    const baseOffX = (sw - worldW) / 2;
+    const baseOffY = (sh - worldH) / 2;
+    if (this.camZoom <= 1.001) {
+      this.camPanX = 0;
+      this.camPanY = 0;
+    } else {
+      const maxPanX = Math.max(0, (worldW - sw) / 2 + 24);
+      const maxPanY = Math.max(0, (worldH - sh) / 2 + 24);
+      this.camPanX = Math.max(-maxPanX, Math.min(maxPanX, this.camPanX));
+      this.camPanY = Math.max(-maxPanY, Math.min(maxPanY, this.camPanY));
+    }
+    this.offX = baseOffX + this.camPanX;
+    this.offY = baseOffY + this.camPanY;
     this.world.scale.set(this.scale);
     this.world.position.set(this.offX, this.offY);
   }
 
-  /** Применяет снимок сервера: создаёт, обновляет и удаляет узлы. */
-  applySnapshot(chars: CharacterView[]): void {
+  /** Применяет снимок сервера: создаёт, обновляет и удаляет узлы персонажей, снежков и всплесков. */
+  applySnapshot(chars: CharacterView[], snowballs: SnowballView[] = [], splashes: SnowSplashView[] = []): void {
     this.lastSnapshot = chars;
     const visible = this.filter ? chars.filter(this.filter) : chars;
     const alive = new Set<string>();
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
     for (const c of visible) {
       alive.add(c.id);
       let n = this.nodes.get(c.id);
       if (!n) {
         n = new CharacterNode(c.id, c.name);
         this.nodes.set(c.id, n);
-        n.sprite.eventMode = this.pick && c.id !== this.selfId ? 'static' : 'none';
+        n.sprite.eventMode = canPick && c.id !== this.selfId ? 'static' : 'none';
         const id = c.id;
         n.sprite.on('pointertap', (e) => {
+          if (performance.now() < this.suppressTapUntil) return;
+          if (this.snowballMode && this.location?.id === 'winter') return;
           if (!this.pick || id === this.selfId) return;
           e.stopPropagation();
           this.pick(id, this.nodes.get(id)?.name.text ?? id);
@@ -941,11 +1184,78 @@ export class Scene {
         this.nodes.delete(id);
       }
     }
+
+    // Снежки
+    const aliveBalls = new Set<string>();
+    for (const b of snowballs) {
+      aliveBalls.add(b.id);
+      let node = this.snowballNodes.get(b.id);
+      if (!node) {
+        const box = new Container();
+        box.eventMode = 'none';
+        const shadow = new Graphics().ellipse(0, 0, 3, 1.2).fill({ color: 0x162233, alpha: 0.35 });
+        const ball = new Graphics()
+          .circle(0, 0, 3)
+          .fill(0xffffff)
+          .stroke({ color: 0x3b638f, width: 1 });
+        box.addChild(shadow, ball);
+        this.world.addChild(box);
+        node = { box, shadow, ball };
+        this.snowballNodes.set(b.id, node);
+      }
+      node.box.position.set(b.x, b.y);
+      node.box.zIndex = b.y + 4;
+      node.ball.position.set(0, -b.h);
+    }
+    for (const [id, node] of this.snowballNodes) {
+      if (!aliveBalls.has(id)) {
+        node.box.destroy({ children: true });
+        this.snowballNodes.delete(id);
+      }
+    }
+
+    // Всплески от попадания/приземления снежков
+    for (const sp of splashes) {
+      if (this.seenSplashes.has(sp.id)) continue;
+      this.seenSplashes.set(sp.id, performance.now());
+      this.spawnSplash(sp.x, sp.y, Boolean(sp.hitId));
+      if (sp.hitId) {
+        const hitNode = this.nodes.get(sp.hitId);
+        if (hitNode) hitNode.hitFlash = 0.28;
+      }
+    }
+    const cutoff = performance.now() - 5000;
+    for (const [id, ts] of this.seenSplashes) {
+      if (ts < cutoff) this.seenSplashes.delete(id);
+    }
+  }
+
+  private spawnSplash(x: number, y: number, hit: boolean): void {
+    const box = new Container();
+    box.position.set(x, y - (hit ? 12 : 2));
+    box.zIndex = y + 8;
+    box.eventMode = 'none';
+    const particles: SplashParticle[] = [];
+    const count = hit ? 10 : 7;
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = (hit ? 34 : 24) + Math.random() * 20;
+      const sprite = new Sprite(Texture.WHITE);
+      const sz = i % 3 === 0 ? 2 : 1.5;
+      sprite.width = sz;
+      sprite.height = sz;
+      sprite.tint = i % 2 === 0 ? 0xffffff : 0xbbe8ff;
+      box.addChild(sprite);
+      particles.push({ sprite, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd - 14, x: 0, y: 0 });
+    }
+    this.world.addChild(box);
+    this.splashEffects.push({ box, age: 0, life: 0.36, particles });
   }
 
   private update(dt: number): void {
     this.emoteClockMs += Math.min(dt, 0.1) * 1000;
     const k = 1 - Math.exp(-SMOOTHING * dt);
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
     for (const n of this.nodes.values()) {
       if (Math.hypot(n.tx - n.x, n.ty - n.y) > SNAP_DISTANCE) {
         n.x = n.tx;
@@ -955,6 +1265,13 @@ export class Scene {
         n.y += (n.ty - n.y) * k;
       }
       n.clock += dt;
+      if (n.hitFlash > 0) {
+        n.hitFlash = Math.max(0, n.hitFlash - dt);
+        n.sprite.tint = n.hitFlash > 0.14 ? 0xbbe8ff : 0xffffff;
+      } else if (n.sprite.tint !== 0xffffff) {
+        n.sprite.tint = 0xffffff;
+      }
+
       const skin = n.skin;
       if (skin) {
         const def = skin.manifest.anims[n.anim];
@@ -963,7 +1280,7 @@ export class Scene {
         n.sprite.anchor.set(skin.manifest.anchor.x / skin.manifest.frameWidth, skin.manifest.anchor.y / skin.manifest.frameHeight);
       }
       n.body.scale.x = n.facing === 'l' ? -1 : 1;
-      n.sprite.cursor = this.pick && n.id !== this.selfId ? 'pointer' : 'default';
+      n.sprite.cursor = canPick && n.id !== this.selfId ? 'pointer' : 'default';
       n.body.position.set(n.x, n.y);
       n.body.zIndex = n.y;
 
@@ -990,6 +1307,59 @@ export class Scene {
       n.bubble.container.position.set(sx, sy - headH);
       n.bubble.container.zIndex = n.y + 1000;
       n.bubble.tick(this.emoteClockMs);
+    }
+
+    // Радиус броска снежка и прицел
+    const selfNode = this.selfId ? this.nodes.get(this.selfId) : null;
+    if (this.snowballMode && this.location?.id === 'winter' && selfNode) {
+      this.rangeRing.visible = true;
+      this.rangeRing
+        .clear()
+        .circle(selfNode.x, selfNode.y, SNOWBALL_MAX_RANGE)
+        .fill({ color: 0x7dd3fc, alpha: 0.04 })
+        .stroke({ color: 0x7dd3fc, width: 1.5, alpha: 0.45 });
+      if (this.aimWorld) {
+        let dx = this.aimWorld.x - selfNode.x;
+        let dy = this.aimWorld.y - selfNode.y;
+        const d = Math.hypot(dx, dy);
+        if (d > SNOWBALL_MAX_RANGE) {
+          dx *= SNOWBALL_MAX_RANGE / d;
+          dy *= SNOWBALL_MAX_RANGE / d;
+        }
+        const ax = selfNode.x + dx;
+        const ay = selfNode.y + dy;
+        this.aimReticle.visible = true;
+        this.aimReticle
+          .clear()
+          .circle(ax, ay, 5)
+          .stroke({ color: 0xffffff, width: 1.2, alpha: 0.85 })
+          .circle(ax, ay, 1.2)
+          .fill({ color: 0x38bdf8, alpha: 0.95 });
+      } else {
+        this.aimReticle.visible = false;
+      }
+    } else {
+      this.rangeRing.visible = false;
+      this.aimReticle.visible = false;
+    }
+
+    // Всплески от снежков
+    for (let i = this.splashEffects.length - 1; i >= 0; i--) {
+      const sp = this.splashEffects[i]!;
+      sp.age += dt;
+      if (sp.age >= sp.life) {
+        sp.box.destroy({ children: true });
+        this.splashEffects.splice(i, 1);
+        continue;
+      }
+      const alpha = Math.max(0, 1 - sp.age / sp.life);
+      for (const p of sp.particles) {
+        p.vy += 90 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.sprite.position.set(p.x, p.y);
+        p.sprite.alpha = alpha;
+      }
     }
 
     if (this.location && (this.snowflakes.length > 0 || this.smokePuffs.length > 0 || this.garlandLights.length > 0)) {

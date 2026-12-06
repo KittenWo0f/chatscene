@@ -159,6 +159,7 @@ async function main(): Promise<void> {
         .catch(() => undefined);
     },
     move: (user, x, y) => world.moveCharacter({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
+    throwSnowball: (user, x, y) => world.throwSnowball({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
     chatMsgsPer10s: config.limits.user_msgs_per_10s,
     ...(authEnabled
       ? {
@@ -286,7 +287,7 @@ async function main(): Promise<void> {
     onClientMessage: (conn, msg) => {
       void Promise.resolve(handler.handle(conn, msg)).catch((err: unknown) => console.error('[handler]', err));
     },
-    currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), characters: world.snapshot() }),
+    currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), ...world.snapshotFrame(Date.now()) }),
   });
   const port = Number(process.env.PORT) || config.port || 3000;
   server.http.on('error', (err) => {
@@ -331,7 +332,7 @@ async function main(): Promise<void> {
   const timer = setInterval(() => {
     const now = Date.now();
     world.tick(now);
-    server.broadcast({ type: 'snapshot', t: now, characters: world.snapshot() });
+    server.broadcast({ type: 'snapshot', t: now, ...world.snapshotFrame(now) });
   }, tickMs);
 
   const cleanup = setInterval(() => {

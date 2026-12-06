@@ -2,7 +2,7 @@ import { personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTa
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
-import { allSkins, canUseSkin, selectableFor, type SkinCatalog } from '../skins.js';
+import { allSkins, canUseSkin, effectiveCatalog, selectableFor, type SkinCatalog } from '../skins.js';
 import type { Store } from '../store/store.js';
 
 /** Соединение с точки зрения обработчика: отправка и привязанная сессия. */
@@ -23,6 +23,8 @@ export interface ClientHandlerDeps {
   onAuthenticated?: (userId: string) => void;
   /** Перемещение своего персонажа кликом по сцене. */
   move?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
+  /** Бросок снежка на зимней локации. */
+  throwSnowball?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Отправка сообщения в чат Twitch от имени пользователя. */
   sendChat?: (
     user: { userId: string; login: string; name: string },
@@ -47,9 +49,14 @@ export interface ClientHandlerDeps {
 /** Обработка сообщений клиента: проверка токена и выбор скина. Админ определяется только здесь, по admin_ids. */
 export class ClientHandler {
   private readonly moveBuckets = new Map<string, Bucket>();
+  private readonly snowballBuckets = new Map<string, Bucket>();
   private readonly chatBuckets = new Map<string, Bucket>();
 
   constructor(private readonly d: ClientHandlerDeps) {}
+
+  private catalog(): SkinCatalog {
+    return effectiveCatalog(this.d.catalog, this.d.store.hiddenSkins());
+  }
 
   private me(c: Conn): MeMessage {
     const s = c.session!;
@@ -60,17 +67,19 @@ export class ClientHandler {
       login: s.login,
       name: s.name,
       skin: this.d.store.getSkin(s.userId) ?? personalSkinFor(s.login),
-      skins: selectableFor(this.d.catalog, this.d.store.grantedSkins(s.userId), admin),
+      skins: selectableFor(this.catalog(), this.d.store.grantedSkins(s.userId), admin),
       admin,
       canChat: Boolean(this.d.sendChat && this.d.store.getChatToken(s.userId)),
     };
   }
 
   private adminState(): AdminStateMessage {
+    const eff = this.catalog();
     return {
       type: 'adminState',
       skins: allSkins(this.d.catalog),
-      privateSkins: [...this.d.catalog.private],
+      privateSkins: [...eff.private],
+      hiddenSkins: this.d.store.hiddenSkins(),
       locations: [...(this.d.locations?.ids ?? [])],
       location: this.d.locations?.current() ?? '',
       hidden: this.d.store.hiddenUsers(),
@@ -98,6 +107,13 @@ export class ClientHandler {
       if (!L || !L.ids.includes(action.location)) return reply(false, 'Неизвестная локация');
       L.switchTo(action.location);
       return reply(true, `Локация: ${action.location}`);
+    }
+    if (action.kind === 'hideSkin') {
+      if (!allSkins(this.d.catalog).includes(action.skin) || action.skin === this.d.catalog.bot) {
+        return reply(false, 'Этот скин нельзя скрыть');
+      }
+      this.d.store.setSkinHidden(action.skin, action.hidden);
+      return reply(true, action.hidden ? `Скин ${action.skin} скрыт из общего доступа` : `Скин ${action.skin} снова доступен всем`);
     }
     let u: { id: string; login: string; name: string } | null;
     try {
@@ -132,7 +148,7 @@ export class ClientHandler {
         this.d.scene?.kick(u.id);
         return reply(true, `${label} уходит со сцены`);
       case 'grant':
-        if (!this.d.catalog.private.includes(action.skin)) return reply(false, 'Это не закрытый скин');
+        if (!this.catalog().private.includes(action.skin)) return reply(false, 'Это не закрытый скин');
         if (action.grant) st.grantSkin(u.id, action.skin);
         else st.revokeSkin(u.id, action.skin);
         return reply(true, `${label}: доступ к ${action.skin} ${action.grant ? 'выдан' : 'отозван'}`);
@@ -163,7 +179,7 @@ export class ClientHandler {
     }
     if (msg.type === 'setSkin') {
       const uid = c.session.userId;
-      const ok = canUseSkin(this.d.catalog, msg.skin, this.d.store.grantedSkins(uid), this.d.adminIds.has(uid));
+      const ok = canUseSkin(this.catalog(), msg.skin, this.d.store.grantedSkins(uid), this.d.adminIds.has(uid));
       if (!ok) return c.send({ type: 'error', code: 'forbidden', message: 'Скин недоступен' });
       this.d.store.setSkin(uid, msg.skin);
       this.d.applySkin(uid, msg.skin);
@@ -179,6 +195,18 @@ export class ClientHandler {
       }
       if (!tryConsume(b, now)) return;
       this.d.move?.(c.session, msg.x, msg.y);
+      return;
+    }
+    if (msg.type === 'snowball') {
+      if (this.d.locations && this.d.locations.current() !== 'winter') return;
+      const uid = c.session.userId;
+      let b = this.snowballBuckets.get(uid);
+      if (!b) {
+        b = createBucket(4, 1.5, now);
+        this.snowballBuckets.set(uid, b);
+      }
+      if (!tryConsume(b, now)) return;
+      this.d.throwSnowball?.(c.session, msg.x, msg.y);
       return;
     }
     if (msg.type === 'chat') {

@@ -15,6 +15,9 @@ export type Facing = 'l' | 'r';
 /** Состояние анимации персонажа. */
 export type AnimName = 'idle' | 'walk';
 
+/** Максимальная дальность броска снежка в координатах локации. */
+export const SNOWBALL_MAX_RANGE = 180;
+
 /** Роль пользователя в чате Twitch для визуального значка на сцене. */
 export type ChatRole = 'broadcaster' | 'mod' | 'vip';
 
@@ -52,11 +55,30 @@ export interface HelloMessage {
   tickMs: number;
 }
 
+export interface SnowballView {
+  id: string;
+  x: number;
+  y: number;
+  /** Высота полёта снежка над точкой (x, y) для параболической дуги. */
+  h: number;
+}
+
+export interface SnowSplashView {
+  id: string;
+  x: number;
+  y: number;
+  hitId?: string;
+}
+
 export interface SnapshotMessage {
   type: 'snapshot';
   /** Серверное время, мс. */
   t: number;
   characters: CharacterView[];
+  /** Активные летящие снежки (на зимней локации). */
+  snowballs?: SnowballView[];
+  /** Недавние всплески снега от попаданий/приземления. */
+  splashes?: SnowSplashView[];
 }
 
 export interface ErrorMessage {
@@ -93,6 +115,8 @@ export interface AdminStateMessage {
   /** Все скины каталога (включая закрытые и скин ботов). */
   skins: string[];
   privateSkins: string[];
+  /** Скины, динамически скрытые из общего доступа через админку. */
+  hiddenSkins: string[];
   hidden: { id: string; login: string }[];
   /** Доступные локации и текущая. */
   locations: string[];
@@ -113,6 +137,7 @@ export type AdminAction =
   | { kind: 'hide'; hidden: boolean }
   | { kind: 'kick' }
   | { kind: 'grant'; skin: string; grant: boolean }
+  | { kind: 'hideSkin'; skin: string; hidden: boolean }
   | { kind: 'setLocation'; location: string };
 
 /** Сообщения клиент → сервер. */
@@ -121,6 +146,7 @@ export type ClientMessage =
   | { type: 'setSkin'; skin: string }
   | { type: 'chat'; text: string }
   | { type: 'move'; x: number; y: number }
+  | { type: 'snowball'; x: number; y: number }
   | { type: 'logout' }
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
 
@@ -155,7 +181,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     return { type: 'chat', text: m.text };
   }
   if (
-    m.type === 'move' &&
+    (m.type === 'move' || m.type === 'snowball') &&
     typeof m.x === 'number' &&
     typeof m.y === 'number' &&
     Number.isFinite(m.x) &&
@@ -165,7 +191,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     m.y >= -1000 &&
     m.y <= 10_000
   ) {
-    return { type: 'move', x: m.x, y: m.y };
+    return { type: m.type, x: m.x, y: m.y };
   }
   if (m.type === 'logout') return { type: 'logout' };
   if (m.type === 'admin') {
@@ -199,6 +225,8 @@ function parseAction(v: unknown): AdminAction | null {
       return typeof a.hidden === 'boolean' ? { kind: 'hide', hidden: a.hidden } : null;
     case 'grant':
       return isSkinId(a.skin) && typeof a.grant === 'boolean' ? { kind: 'grant', skin: a.skin, grant: a.grant } : null;
+    case 'hideSkin':
+      return isSkinId(a.skin) && typeof a.hidden === 'boolean' ? { kind: 'hideSkin', skin: a.skin, hidden: a.hidden } : null;
     case 'setLocation':
       return isSkinId(a.location) ? { kind: 'setLocation', location: a.location } : null;
     default:

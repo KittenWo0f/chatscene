@@ -123,9 +123,44 @@ describe('админ-действия', () => {
     await h.handle(a.conn, { type: 'admin', target: { userId: '9' }, action: { kind: 'grant', skin: 'p1', grant: true } });
     expect(result(a.out).ok).toBe(false);
   });
+
+  it('hideSkin: скрывает скин из общего доступа и открывает обратно; бот-скин скрыть нельзя', async () => {
+    const { h, mk, store } = setup();
+    const a = mk('1');
+
+    // Обычный пользователь до скрытия может выбрать p2
+    const uBefore = mk('2');
+    expect((uBefore.out[0] as { skins: string[] }).skins).toContain('p2');
+
+    await h.handle(a.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: 'p2', hidden: true } });
+    expect(result(a.out).ok).toBe(true);
+    expect(store.hiddenSkins()).toEqual(['p2']);
+
+    // Обычному пользователю p2 больше недоступен
+    const uHidden = mk('2');
+    expect((uHidden.out[0] as { skins: string[] }).skins).not.toContain('p2');
+    await h.handle(uHidden.conn, { type: 'setSkin', skin: 'p2' });
+    expect(uHidden.out.at(-1)).toMatchObject({ type: 'error', code: 'forbidden' });
+
+    // Через выдачу доступа (grant) пользователь снова получает этот скин
+    await h.handle(a.conn, { type: 'admin', target: { userId: '2' }, action: { kind: 'grant', skin: 'p2', grant: true } });
+    expect(result(a.out).ok).toBe(true);
+    const uGranted = mk('2');
+    expect((uGranted.out[0] as { skins: string[] }).skins).toContain('p2');
+
+    // Открытие обратно для всех
+    await h.handle(a.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: 'p2', hidden: false } });
+    expect(store.hiddenSkins()).toEqual([]);
+    const uRestored = mk('2');
+    expect((uRestored.out[0] as { skins: string[] }).skins).toContain('p2');
+
+    // Скин бота скрыть нельзя
+    await h.handle(a.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: 'robot', hidden: true } });
+    expect(result(a.out).ok).toBe(false);
+  });
 });
 
-describe('разбор админ-сообщений', () => {
+describe('разбор админ-сообщений и снежков', () => {
   const ok = (o: unknown) => parseClientMessage(JSON.stringify(o));
   it('принимает корректные и отклоняет мусор', () => {
     expect(ok({ type: 'admin', target: { login: 'Bob_1' }, action: { kind: 'kick' } })).toEqual({
@@ -134,9 +169,17 @@ describe('разбор админ-сообщений', () => {
       action: { kind: 'kick' },
     });
     expect(ok({ type: 'admin', target: { userId: '123' }, action: { kind: 'setBot', bot: null } })).not.toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: 'knight', hidden: true } })).toEqual({
+      type: 'admin',
+      target: { login: 'x' },
+      action: { kind: 'hideSkin', skin: 'knight', hidden: true },
+    });
+    expect(ok({ type: 'snowball', x: 150, y: 220 })).toEqual({ type: 'snowball', x: 150, y: 220 });
+    expect(ok({ type: 'snowball', x: Number.NaN, y: 10 })).toBeNull();
     expect(ok({ type: 'admin', target: { login: 'a b' }, action: { kind: 'kick' } })).toBeNull();
     expect(ok({ type: 'admin', target: { userId: 'abc' }, action: { kind: 'kick' } })).toBeNull();
     expect(ok({ type: 'admin', target: { login: 'a' }, action: { kind: 'format' } })).toBeNull();
     expect(ok({ type: 'admin', target: { login: 'a' }, action: { kind: 'setSkin', skin: '../x' } })).toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: '../x', hidden: true } })).toBeNull();
   });
 });

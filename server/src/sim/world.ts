@@ -1,4 +1,5 @@
 import {
+  SNOWBALL_MAX_RANGE,
   defaultSkinFor,
   isHexColor,
   isWalkable,
@@ -8,6 +9,8 @@ import {
   type ChatRole,
   type Facing,
   type Location,
+  type SnowSplashView,
+  type SnowballView,
   type Vec2,
 } from '@chatscene/shared';
 import { bubbleDurationMs, buildBubble, type BubbleDurationConfig, type EmoteRange } from './bubbles.js';
@@ -102,7 +105,27 @@ interface Group {
   slots: Map<string, Vec2>;
 }
 
+interface Snowball {
+  id: string;
+  fromId: string;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  startAt: number;
+  durationMs: number;
+}
+
+interface SnowSplash {
+  id: string;
+  x: number;
+  y: number;
+  hitId?: string;
+  endsAt: number;
+}
+
 const MAX_QUEUE = 3;
+const MAX_SNOWBALLS = 40;
 
 /**
  * Состояние сцены. Не знает про сеть и реальное время: время передаётся аргументами,
@@ -115,6 +138,9 @@ export class World {
   private groups = new Map<string, Group>();
   private lastGroupApply = Number.NEGATIVE_INFINITY;
   private groupCounter = 0;
+  private snowballCounter = 0;
+  private snowballs: Snowball[] = [];
+  private splashes: SnowSplash[] = [];
   private lastTick: number | null = null;
   private readonly hidden = new Set<string>();
   private readonly botOverrides = new Map<string, boolean>();
@@ -136,6 +162,8 @@ export class World {
   setLocation(loc: Location): void {
     this.opt.location = loc;
     this.groups = new Map();
+    this.snowballs = [];
+    this.splashes = [];
     this.lastGroupApply = Number.NEGATIVE_INFINITY;
     for (const c of this.chars.values()) {
       c.groupId = null;
@@ -144,7 +172,8 @@ export class World {
       c.pos = { ...loc.entrance };
       c.idleSpot = { x: 0, y: 0 };
     }
-    for (const c of this.chars.values()) if (!c.leaving) c.idleSpot = this.pickIdleSpot();
+    this.assignGuardPosts();
+    for (const c of this.chars.values()) if (!c.leaving && !c.isBot) c.idleSpot = this.pickIdleSpot();
   }
 
   /** Число персонажей, которые не уходят. */
@@ -206,6 +235,14 @@ export class World {
     const chosen = this.opt.skinLookup?.(userId);
     const personal = personalSkinFor(c.login);
     c.skin = chosen ?? (bot === true ? this.opt.botSkin : c.isBot ? (personal ?? this.opt.botSkin) : defaultSkinFor(userId, this.opt.humanSkins, c.login));
+    if (c.isBot) {
+      c.groupId = null;
+      removeLinksOf(this.links, userId);
+      this.assignGuardPosts();
+    } else {
+      c.idleSpot = this.pickIdleSpot();
+      this.assignGuardPosts();
+    }
   }
 
   groupOf(userId: string): string | null {
@@ -238,11 +275,15 @@ export class World {
       while (ch.queue.length > MAX_QUEUE) ch.queue.shift();
     }
 
-    const targets = resolveTagTargets(
-      { authorId: msg.userId, text: msg.text, replyToLogin: msg.replyToLogin ?? null },
-      this.loginIndexActive(),
-    );
-    for (const t of targets) addLink(this.links, msg.userId, t, msg.now, this.opt.tagLinkTtlMs);
+    if (!ch.isBot) {
+      const targets = resolveTagTargets(
+        { authorId: msg.userId, text: msg.text, replyToLogin: msg.replyToLogin ?? null },
+        this.loginIndexActive(),
+      );
+      for (const t of targets) {
+        if (!this.chars.get(t)?.isBot) addLink(this.links, msg.userId, t, msg.now, this.opt.tagLinkTtlMs);
+      }
+    }
   }
 
   /** Перемещение персонажа кликом по сцене (появляется у входа, если его ещё не было на сцене). */
@@ -260,13 +301,55 @@ export class World {
     ch.manualUntil = input.now + (this.opt.manualMoveTtlMs ?? 25_000);
   }
 
+  /** Бросок снежка (работает только на зимней локации, дальность ограничена SNOWBALL_MAX_RANGE). */
+  throwSnowball(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
+    if (this.opt.location.id !== 'winter' || this.hidden.has(input.userId)) return;
+    const login = input.login.toLowerCase();
+    let ch = this.chars.get(input.userId);
+    if (!ch || ch.leaving) {
+      if (ch) this.dropCharacter(ch.id);
+      ch = this.spawn({ userId: input.userId, login, displayName: input.displayName, text: '', now: input.now }, login);
+    }
+    ch.lastSeen = input.now;
+    ch.name = input.displayName;
+
+    let dx = input.x - ch.pos.x;
+    let dy = input.y - ch.pos.y;
+    const rawDist = Math.hypot(dx, dy);
+    if (rawDist < 4) {
+      dx = ch.facing === 'l' ? -18 : 18;
+      dy = 0;
+    } else if (rawDist > SNOWBALL_MAX_RANGE) {
+      const k = SNOWBALL_MAX_RANGE / rawDist;
+      dx *= k;
+      dy *= k;
+    }
+    if (Math.abs(dx) > 1) ch.facing = dx < 0 ? 'l' : 'r';
+
+    const tx = Math.max(4, Math.min(this.opt.location.width - 4, ch.pos.x + dx));
+    const ty = Math.max(4, Math.min(this.opt.location.height - 4, ch.pos.y + dy));
+    const dist = Math.hypot(tx - ch.pos.x, ty - ch.pos.y);
+    const durationMs = Math.max(180, Math.min(680, Math.round((dist / 280) * 1000)));
+    if (this.snowballs.length >= MAX_SNOWBALLS) this.snowballs.shift();
+    this.snowballs.push({
+      id: `sb${++this.snowballCounter}`,
+      fromId: ch.id,
+      sx: ch.pos.x,
+      sy: ch.pos.y,
+      tx,
+      ty,
+      startAt: input.now,
+      durationMs,
+    });
+  }
+
   /** Один шаг симуляции. */
   tick(now: number): void {
     const dt = this.lastTick === null ? 0 : Math.min((now - this.lastTick) / 1000, 1);
     this.lastTick = now;
 
     for (const ch of this.chars.values()) {
-      if (!ch.leaving && now - ch.lastSeen > this.opt.presenceTtlMs) this.startLeaving(ch);
+      if (!ch.isBot && !ch.leaving && now - ch.lastSeen > this.opt.presenceTtlMs) this.startLeaving(ch);
       if (ch.manualTarget !== null && now >= ch.manualUntil) ch.manualTarget = null;
     }
 
@@ -280,9 +363,43 @@ export class World {
         this.dropCharacter(ch.id);
       }
     }
+    this.updateSnowballs(now);
+  }
+
+  private updateSnowballs(now: number): void {
+    this.splashes = this.splashes.filter((s) => s.endsAt > now);
+    if (this.snowballs.length === 0) return;
+    const remaining: Snowball[] = [];
+    for (const b of this.snowballs) {
+      const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
+      const bx = b.sx + (b.tx - b.sx) * u;
+      const by = b.sy + (b.ty - b.sy) * u;
+      let hit: Character | null = null;
+      if (u >= 0.12) {
+        for (const c of this.chars.values()) {
+          if (c.id === b.fromId || c.leaving) continue;
+          if (Math.hypot(bx - c.pos.x, by - c.pos.y) <= 13) {
+            hit = c;
+            break;
+          }
+        }
+      }
+      if (hit) {
+        this.splashes.push({ id: `sp${++this.snowballCounter}`, x: bx, y: by, hitId: hit.id, endsAt: now + 380 });
+      } else if (u >= 1) {
+        this.splashes.push({ id: `sp${++this.snowballCounter}`, x: b.tx, y: b.ty, endsAt: now + 320 });
+      } else {
+        remaining.push(b);
+      }
+    }
+    this.snowballs = remaining;
   }
 
   snapshot(): CharacterView[] {
+    return this.snapshotCharacters();
+  }
+
+  private snapshotCharacters(): CharacterView[] {
     return [...this.chars.values()]
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .map((c) => ({
@@ -299,6 +416,34 @@ export class World {
         ...(c.color ? { c: c.color } : {}),
         ...(c.role ? { role: c.role } : {}),
       }));
+  }
+
+  snapshotFrame(now = this.lastTick ?? 0): { characters: CharacterView[]; snowballs?: SnowballView[]; splashes?: SnowSplashView[] } {
+    const characters = this.snapshotCharacters();
+    const snowballs: SnowballView[] = this.snowballs.map((b) => {
+      const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
+      const dist = Math.hypot(b.tx - b.sx, b.ty - b.sy);
+      const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
+      return {
+        id: b.id,
+        x: Math.round((b.sx + (b.tx - b.sx) * u) * 10) / 10,
+        y: Math.round((b.sy + (b.ty - b.sy) * u) * 10) / 10,
+        h: Math.round(h * 10) / 10,
+      };
+    });
+    const splashes: SnowSplashView[] = this.splashes
+      .filter((s) => s.endsAt > now)
+      .map((s) => ({
+        id: s.id,
+        x: Math.round(s.x * 10) / 10,
+        y: Math.round(s.y * 10) / 10,
+        ...(s.hitId ? { hitId: s.hitId } : {}),
+      }));
+    return {
+      characters,
+      ...(snowballs.length > 0 ? { snowballs } : {}),
+      ...(splashes.length > 0 ? { splashes } : {}),
+    };
   }
 
   // ---------------------------------------------------------------- внутреннее
@@ -345,10 +490,37 @@ export class World {
       bubble: null,
       queue: [],
     };
-    ch.idleSpot = this.pickIdleSpot();
     this.chars.set(ch.id, ch);
     this.loginIndex.set(login, ch.id);
+    if (ch.isBot) {
+      this.assignGuardPosts();
+    } else {
+      ch.idleSpot = this.pickIdleSpot();
+    }
     return ch;
+  }
+
+  private guardPosts(): Vec2[] {
+    const loc = this.opt.location;
+    const ent = loc.entrance;
+    const ext = loc.exit;
+    const candidates: { p: Vec2; anchor: Vec2 }[] = [
+      { p: { x: ent.x + 26, y: ent.y - 16 }, anchor: ent },
+      { p: { x: ext.x - 26, y: ext.y - 16 }, anchor: ext },
+      { p: { x: ent.x + 26, y: ent.y + 18 }, anchor: ent },
+      { p: { x: ext.x - 26, y: ext.y + 18 }, anchor: ext },
+    ];
+    return candidates.map((c) => clampToWalkable(loc, c.p, c.anchor));
+  }
+
+  private assignGuardPosts(): void {
+    const posts = this.guardPosts();
+    const bots = [...this.chars.values()]
+      .filter((c) => c.isBot && !c.leaving)
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+    bots.forEach((b, i) => {
+      b.idleSpot = { ...posts[i % posts.length]! };
+    });
   }
 
   private isBroadcasterLogin(login: string): boolean {
@@ -372,6 +544,7 @@ export class World {
       g.members = g.members.filter((m) => m !== ch.id);
       g.slots.delete(ch.id);
     }
+    if (ch.isBot) this.assignGuardPosts();
   }
 
   private dropCharacter(id: string): void {
@@ -380,6 +553,7 @@ export class World {
     this.chars.delete(id);
     if (this.loginIndex.get(ch.login) === id) this.loginIndex.delete(ch.login);
     removeLinksOf(this.links, id);
+    if (ch.isBot) this.assignGuardPosts();
   }
 
   /** Свободная точка простоя; если все заняты — случайная проходимая точка рядом с одной из них. */
@@ -483,6 +657,25 @@ export class World {
     ch.moving = res.moved && dt > 0;
     if (ch.moving && Math.abs(dx) > 1e-3) {
       ch.facing = dx < 0 ? 'l' : 'r';
+    } else if (!ch.moving && ch.isBot) {
+      // Бот-стражник на входе/выходе поворачивается к проходящим мимо чатерам или смотрит наружу.
+      let nearest: Character | null = null;
+      let bestD = 64;
+      for (const other of this.chars.values()) {
+        if (other.id === ch.id || other.isBot) continue;
+        const d = Math.hypot(other.pos.x - ch.pos.x, other.pos.y - ch.pos.y);
+        if (d < bestD) {
+          bestD = d;
+          nearest = other;
+        }
+      }
+      if (nearest && Math.abs(nearest.pos.x - ch.pos.x) > 1) {
+        ch.facing = nearest.pos.x < ch.pos.x ? 'l' : 'r';
+      } else {
+        const dEnt = Math.hypot(ch.pos.x - this.opt.location.entrance.x, ch.pos.y - this.opt.location.entrance.y);
+        const dExt = Math.hypot(ch.pos.x - this.opt.location.exit.x, ch.pos.y - this.opt.location.exit.y);
+        ch.facing = dEnt <= dExt ? 'l' : 'r';
+      }
     } else if (!ch.moving && ch.groupId && ch.manualTarget === null) {
       // Стоим в круге — смотрим в центр.
       const c = this.groups.get(ch.groupId)?.center;

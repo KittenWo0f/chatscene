@@ -1,9 +1,9 @@
-import type { Location } from '@chatscene/shared';
+import type { CharacterView, Location } from '@chatscene/shared';
 import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
 import { BlacklistStore, normalizeHandle } from './blacklist.js';
 import { connect, type ConnState } from './net.js';
 import { Scene } from './scene.js';
-import { Panel } from './ui.js';
+import { Panel, type SceneUserInfo } from './ui.js';
 
 const locations = Object.fromEntries(
   Object.values(import.meta.glob<Location>('../../shared/locations/*.json', { eager: true, import: 'default' })).map((l) => [l.id, l]),
@@ -25,6 +25,10 @@ function setStatus(state: ConnState): void {
   statusEl.classList.toggle('hidden', state === 'open');
 }
 
+function toUserInfo(c: CharacterView): SceneUserInfo {
+  return { id: c.id, name: c.name, skin: c.skin, color: c.c, role: c.role };
+}
+
 async function main(): Promise<void> {
   const url = serverUrl();
   const authError = consumeAuthHash();
@@ -34,7 +38,8 @@ async function main(): Promise<void> {
   let conn: ReturnType<typeof connect> | null = null;
   let noteTimer: number | null = null;
   let selfUser: { userId: string; login: string; name: string } | null = null;
-  let latestSceneUsers: { id: string; name: string }[] = [];
+  let latestSceneUsers: SceneUserInfo[] = [];
+  const latestById = new Map<string, SceneUserInfo>();
 
   const syncBlacklist = (): void => {
     panel.setBlacklist(blacklist.list());
@@ -50,12 +55,15 @@ async function main(): Promise<void> {
       panel.setMe(null);
       scene.setSelfId(null);
       scene.setMoveHandler(null);
+      scene.setSnowballHandler(null);
+      scene.setSnowballMode(false);
       // Даём кадру logout уйти в сокет перед закрытием вкладки/перезагрузкой.
       window.setTimeout(() => window.location.reload(), 50);
     },
     onPickSkin: (skin) => conn?.send({ type: 'setSkin', skin }),
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
     onSendChat: (text) => conn?.send({ type: 'chat', text }),
+    onToggleSnowballMode: (enabled) => scene.setSnowballMode(enabled),
     onAddBlacklist: (target) => {
       const norm = normalizeHandle(target.name);
       if (
@@ -101,7 +109,9 @@ async function main(): Promise<void> {
   if (authError) showNote('Не удалось войти через Twitch');
 
   syncBlacklist();
-  scene.setPickHandler((id, name) => panel.pickCharacter(id, name));
+  scene.setPickHandler((id, name) => {
+    panel.pickCharacter(latestById.get(id) ?? { id, name });
+  });
 
   let currentLocation = '';
   conn = connect(url, {
@@ -116,25 +126,34 @@ async function main(): Promise<void> {
         panel.setAdminState(null);
         scene.setSelfId(null);
         scene.setMoveHandler(null);
+        scene.setSnowballHandler(null);
+        scene.setSnowballMode(false);
       }
     },
     onMessage: (msg) => {
       if (msg.type === 'hello') {
         const loc = locations[msg.location];
         if (!loc) return console.error('Неизвестная локация', msg.location);
+        panel.setLocation(loc.id);
         if (currentLocation !== loc.id) {
           currentLocation = loc.id;
           void scene.setLocation(loc);
         }
       } else if (msg.type === 'snapshot') {
-        latestSceneUsers = msg.characters.map((c) => ({ id: c.id, name: c.name }));
+        latestById.clear();
+        latestSceneUsers = msg.characters.map((c) => {
+          const info = toUserInfo(c);
+          latestById.set(c.id, info);
+          return info;
+        });
         panel.setSceneUsers(latestSceneUsers);
-        scene.applySnapshot(msg.characters);
+        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes);
       } else if (msg.type === 'me') {
         selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
         panel.setMe(msg);
         scene.setSelfId(msg.userId);
         scene.setMoveHandler((x, y) => conn?.send({ type: 'move', x, y }));
+        scene.setSnowballHandler((x, y) => conn?.send({ type: 'snowball', x, y }));
       } else if (msg.type === 'adminState') {
         panel.setAdminState(msg);
       } else if (msg.type === 'adminResult') {
@@ -146,6 +165,8 @@ async function main(): Promise<void> {
           panel.setMe(null);
           scene.setSelfId(null);
           scene.setMoveHandler(null);
+          scene.setSnowballHandler(null);
+          scene.setSnowballMode(false);
         } else {
           showNote(msg.message, 5000);
         }

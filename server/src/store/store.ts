@@ -30,6 +30,7 @@ export class Store {
   private readonly chatTokens = new Map<string, TwitchChatTokenRecord>();
   private readonly userColors = new Map<string, string>();
   private readonly userRoles = new Map<string, ChatRole>();
+  private readonly hiddenSkinsSet = new Set<string>();
 
   constructor(file: string) {
     if (file !== ':memory:') {
@@ -167,6 +168,15 @@ export class Store {
   setRole(userId: string, role: ChatRole | null): void {
     if (role === null) this.userRoles.delete(userId);
     else this.userRoles.set(userId, role);
+  }
+
+  hiddenSkins(): string[] {
+    return [...this.hiddenSkinsSet].sort();
+  }
+
+  setSkinHidden(skinId: string, hidden: boolean): void {
+    if (hidden) this.hiddenSkinsSet.add(skinId);
+    else this.hiddenSkinsSet.delete(skinId);
   }
 
   close(): void {

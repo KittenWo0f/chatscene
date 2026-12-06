@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isWalkable } from '@chatscene/shared';
-import { makeWorld, run, say, town } from './helpers.js';
+import { SNOWBALL_MAX_RANGE, isWalkable } from '@chatscene/shared';
+import { makeWorld, run, say, town, winter } from './helpers.js';
 
 describe('присутствие', () => {
   it('персонаж появляется на входе по первому сообщению', () => {
@@ -246,5 +246,87 @@ describe('роли чата Twitch (стример, модератор, VIP)', (
     roles.set('5', 'vip');
     w.moveCharacter({ userId: '5', login: 'vip2', displayName: 'Vip2', x: 100, y: 200, now: 30 });
     expect(byId('5')?.role).toBe('vip');
+  });
+});
+
+describe('поиск пути вокруг препятствий (ёлка на зимней локации)', () => {
+  it('обходит ёлку и не застревает при движении с одной стороны на другую', () => {
+    const w = makeWorld({ location: winter, manualMoveTtlMs: 30_000 });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 180, y: 234, now: 0 });
+    let t = run(w, 0, 5000);
+    // Цель строго на другой стороне от препятствия ёлки (x: 284..356, y: 210..258)
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 430, y: 234, now: t });
+    for (let i = 0; i < 40; i++) {
+      t = run(w, t, 200);
+      const c = w.snapshot()[0]!;
+      expect(isWalkable(winter, c)).toBe(true);
+    }
+    const after = w.snapshot()[0]!;
+    expect(Math.hypot(after.x - 430, after.y - 234)).toBeLessThan(8);
+  });
+});
+
+describe('боты-стражники на входе и выходе', () => {
+  it('дежурят у входа и выхода, не вступают в @тег-группы, не исчезают и поворачиваются к проходящим', () => {
+    const w = makeWorld({
+      presenceTtlMs: 5000,
+      botLogins: new Set(['moobot', 'streamelements']),
+    });
+    w.onChat({ userId: 'b1', login: 'moobot', displayName: 'Moobot', text: 'guard1', now: 0 });
+    w.onChat({ userId: 'b2', login: 'streamelements', displayName: 'StreamElements', text: 'guard2', now: 0 });
+    say(w, 'u1', '@moobot @streamelements привет', 0);
+
+    let t = run(w, 0, 15_000);
+    // Боты не должны попадать в группы по @тегу и не должны исчезать по TTL
+    expect(w.groupMembers()).toEqual([]);
+    expect(w.has('b1')).toBe(true);
+    expect(w.has('b2')).toBe(true);
+    expect(w.has('u1')).toBe(false); // человек ушёл по presenceTtlMs
+
+    const snap = Object.fromEntries(w.snapshot().map((c) => [c.id, c]));
+    const b1 = snap['b1']!;
+    const b2 = snap['b2']!;
+    expect(Math.hypot(b1.x - town.entrance.x, b1.y - town.entrance.y)).toBeLessThan(60);
+    expect(Math.hypot(b2.x - town.exit.x, b2.y - town.exit.y)).toBeLessThan(60);
+
+    // Человек подходит справа от первого стражника — стражник оборачивается направо ('r')
+    w.moveCharacter({ userId: 'u2', login: 'u2', displayName: 'U2', x: b1.x + 28, y: b1.y, now: t });
+    t = run(w, t, 4000);
+    const turned = w.snapshot().find((c) => c.id === 'b1')!;
+    expect(turned.f).toBe('r');
+  });
+});
+
+describe('снежки на зимней локации', () => {
+  it('работают только на winter, ограничивают дальность и дают всплеск при попадании', () => {
+    const wTown = makeWorld({ location: town });
+    wTown.throwSnowball({ userId: '1', login: 'u1', displayName: 'U1', x: 100, y: 200, now: 0 });
+    expect(wTown.snapshotFrame(0).snowballs).toBeUndefined();
+
+    const w = makeWorld({ location: winter, manualMoveTtlMs: 20_000 });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 150, y: 280, now: 0 });
+    w.moveCharacter({ userId: '2', login: 'u2', displayName: 'U2', x: 220, y: 280, now: 0 });
+    let t = run(w, 0, 5000);
+
+    // Слишком далёкий бросок режется до SNOWBALL_MAX_RANGE
+    w.throwSnowball({ userId: '1', login: 'u1', displayName: 'U1', x: 600, y: 280, now: t });
+    const startFrame = w.snapshotFrame(t);
+    expect(startFrame.snowballs).toHaveLength(1);
+
+    const thrower = w.snapshot().find((c) => c.id === '1')!;
+    let hitSplash = false;
+    for (let i = 0; i < 15; i++) {
+      t += 50;
+      w.tick(t);
+      const fr = w.snapshotFrame(t);
+      for (const b of fr.snowballs ?? []) {
+        expect(Math.hypot(b.x - thrower.x, b.y - thrower.y)).toBeLessThanOrEqual(SNOWBALL_MAX_RANGE + 1);
+      }
+      if (fr.splashes?.some((sp) => sp.hitId === '2')) {
+        hitSplash = true;
+        break;
+      }
+    }
+    expect(hitSplash).toBe(true);
   });
 });

@@ -1,5 +1,22 @@
-import type { AdminAction, AdminStateMessage, AdminTarget, MeMessage, SkinManifest } from '@chatscene/shared';
+import {
+  isHexColor,
+  type AdminAction,
+  type AdminStateMessage,
+  type AdminTarget,
+  type ChatRole,
+  type MeMessage,
+  type SkinManifest,
+} from '@chatscene/shared';
 import type { BlacklistEntry } from './blacklist.js';
+import { drawRoleOnPreview } from './roleBadges.js';
+
+export interface SceneUserInfo {
+  id: string;
+  name: string;
+  skin?: string;
+  color?: string;
+  role?: ChatRole;
+}
 
 export interface UiHandlers {
   onLogin: (withChat: boolean) => void;
@@ -7,6 +24,7 @@ export interface UiHandlers {
   onPickSkin: (skin: string) => void;
   onAdmin: (target: AdminTarget, action: AdminAction) => void;
   onSendChat: (text: string) => void;
+  onToggleSnowballMode: (enabled: boolean) => void;
   onAddBlacklist: (target: { id?: string; name: string }) => void;
   onRemoveBlacklist: (key: string) => void;
   onClearBlacklist: () => void;
@@ -16,6 +34,10 @@ type ModalKind = 'login' | 'skins' | 'blacklist' | 'admin' | 'character' | null;
 
 interface SkinThumb {
   name: string;
+  frameWidth: number;
+  frameHeight: number;
+  anchorX: number;
+  anchorY: number;
   width: number;
   height: number;
   src: HTMLCanvasElement;
@@ -44,7 +66,16 @@ function loadSkinThumb(id: string): Promise<SkinThumb | null> {
         if (!ctx) return null;
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(img, 0, m.anims.idle.row * m.frameHeight, m.frameWidth, m.frameHeight, 0, 0, m.frameWidth, m.frameHeight);
-        return { name: m.name || id, width: m.frameWidth * 2, height: m.frameHeight * 2, src: c };
+        return {
+          name: m.name || id,
+          frameWidth: m.frameWidth,
+          frameHeight: m.frameHeight,
+          anchorX: m.anchor.x,
+          anchorY: m.anchor.y,
+          width: m.frameWidth * 2,
+          height: m.frameHeight * 2,
+          src: c,
+        };
       } catch {
         return null;
       }
@@ -67,8 +98,105 @@ function makePreviewCanvas(thumb: SkinThumb): HTMLCanvasElement {
   return c;
 }
 
+function readablePreviewColor(raw?: string): string {
+  if (!isHexColor(raw)) return '#f3f4f6';
+  const r = parseInt(raw.slice(1, 3), 16);
+  const g = parseInt(raw.slice(3, 5), 16);
+  const b = parseInt(raw.slice(5, 7), 16);
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  if (lum >= 0.34) return raw;
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (d !== 0) {
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h /= 6;
+  }
+  const hslToRgb = (hh: number, ss: number, ll: number): [number, number, number] => {
+    if (ss === 0) {
+      const v = Math.round(ll * 255);
+      return [v, v, v];
+    }
+    const hue2rgb = (p: number, q: number, t: number): number => {
+      let tt = t;
+      if (tt < 0) tt += 1;
+      if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    const q = ll < 0.5 ? ll * (1 + ss) : ll + ss - ll * ss;
+    const p = 2 * ll - q;
+    return [
+      Math.round(hue2rgb(p, q, hh + 1 / 3) * 255),
+      Math.round(hue2rgb(p, q, hh) * 255),
+      Math.round(hue2rgb(p, q, hh - 1 / 3) * 255),
+    ];
+  };
+  let lo = l;
+  let hi = 0.96;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2;
+    const [mr, mg, mb] = hslToRgb(h, s, mid);
+    if (0.2126 * lin(mr) + 0.7152 * lin(mg) + 0.0722 * lin(mb) >= 0.34) hi = mid;
+    else lo = mid;
+  }
+  const [fr, fg, fb] = hslToRgb(h, s, hi);
+  return `#${[fr, fg, fb].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function makeCharacterStageCanvas(thumb: SkinThumb, role?: ChatRole): HTMLCanvasElement {
+  const scale = 2;
+  const logicalW = 38;
+  const logicalH = 48;
+  const anchorX = 17;
+  const anchorY = 44;
+
+  const c = document.createElement('canvas');
+  c.width = logicalW * scale;
+  c.height = logicalH * scale;
+  c.style.cssText = `width:${logicalW * scale}px;height:${logicalH * scale}px;image-rendering:pixelated`;
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(anchorX * scale, anchorY * scale + 1, 9 * scale, 2.5 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const sx = Math.round((anchorX - thumb.anchorX) * scale);
+  const sy = Math.round((anchorY - thumb.anchorY) * scale);
+  ctx.drawImage(thumb.src, sx, sy, thumb.frameWidth * scale, thumb.frameHeight * scale);
+
+  if (role) {
+    drawRoleOnPreview(ctx, role, scale, anchorX, anchorY);
+  }
+  return c;
+}
+
+const ROLE_LABELS: Record<ChatRole, string> = {
+  broadcaster: 'Стример',
+  mod: 'Модератор',
+  vip: 'VIP',
+};
+
 /** Единый HUD и модальные окна управления. Весь пользовательский текст выводится через textContent. */
 export class Panel {
+  private readonly snowWrap = document.createElement('div');
   private readonly hud = document.createElement('div');
   private readonly toast = document.createElement('div');
   private readonly drawerHost = document.createElement('div');
@@ -81,16 +209,22 @@ export class Panel {
   private wantChat = false;
   private me: MeMessage | null = null;
   private note = '';
+  private locationId = '';
+  private snowballMode = false;
   private adminState: AdminStateMessage | null = null;
   private targetText = '';
   private targetId: string | null = null;
   private adminSkin = '';
-  private pickedChar: { id: string; name: string } | null = null;
+  private pickedChar: SceneUserInfo | null = null;
   private blacklist: readonly BlacklistEntry[] = [];
-  private sceneUsers: readonly { id: string; name: string }[] = [];
+  private sceneUsers: readonly SceneUserInfo[] = [];
   private blacklistInputValue = '';
 
   constructor(private readonly h: UiHandlers) {
+    this.snowWrap.className = 'cs-snow-wrap';
+    this.stopSceneEvents(this.snowWrap);
+    document.body.appendChild(this.snowWrap);
+
     this.hud.className = 'cs-hud';
     this.stopSceneEvents(this.hud);
     document.body.appendChild(this.hud);
@@ -127,6 +261,17 @@ export class Panel {
     };
     document.body.appendChild(this.chatRoot);
 
+    // Сдвиг строки чата над экранной клавиатурой на мобильных браузерах.
+    const vv = window.visualViewport;
+    if (vv) {
+      const syncKeyboardOffset = (): void => {
+        const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        this.chatRoot.style.bottom = kb > 24 ? `${Math.round(kb + 8)}px` : '';
+      };
+      vv.addEventListener('resize', syncKeyboardOffset);
+      vv.addEventListener('scroll', syncKeyboardOffset);
+    }
+
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (this.activeModal !== null) {
@@ -147,10 +292,23 @@ export class Panel {
     el.addEventListener('click', (e) => e.stopPropagation());
   }
 
+  setLocation(locId: string): void {
+    this.locationId = locId;
+    if (locId !== 'winter' && this.snowballMode) {
+      this.snowballMode = false;
+      this.h.onToggleSnowballMode(false);
+    }
+    this.renderSnowToggle();
+  }
+
   setMe(me: MeMessage | null): void {
     this.me = me;
     if (!me) {
       this.chatInput.value = '';
+      if (this.snowballMode) {
+        this.snowballMode = false;
+        this.h.onToggleSnowballMode(false);
+      }
       if (this.activeModal === 'skins' || this.activeModal === 'admin') {
         this.activeModal = null;
       }
@@ -171,17 +329,21 @@ export class Panel {
     this.render();
   }
 
-  setSceneUsers(users: readonly { id: string; name: string }[]): void {
+  setSceneUsers(users: readonly SceneUserInfo[]): void {
     this.sceneUsers = users;
-    // Перерисовываем только если открыт список ЧС, чтобы не сбивать фокус в других окнах.
+    if (this.pickedChar) {
+      const fresh = users.find((u) => u.id === this.pickedChar!.id);
+      if (fresh) this.pickedChar = fresh;
+    }
+    // Перерисовываем только список подсказок ЧС, чтобы не сбивать фокус ввода.
     if (this.activeModal === 'blacklist') {
       this.syncSceneUsersDatalist();
     }
   }
 
-  /** Открывает окно действий при клике по персонажу на сцене. */
-  pickCharacter(id: string, name: string): void {
-    this.pickedChar = { id, name };
+  /** Открывает окно действий и превью при клике по персонажу на сцене. */
+  pickCharacter(char: SceneUserInfo): void {
+    this.pickedChar = char;
     this.drawerOpen = false;
     this.activeModal = 'character';
     this.render();
@@ -196,11 +358,22 @@ export class Panel {
     this.render();
   }
 
+  private noteTimer: number | null = null;
+
   setNote(text: string): void {
+    if (this.noteTimer !== null) {
+      window.clearTimeout(this.noteTimer);
+      this.noteTimer = null;
+    }
     this.note = text;
     if (text) {
       this.toast.textContent = text;
       this.toast.style.display = 'block';
+      this.noteTimer = window.setTimeout(() => {
+        this.toast.style.display = 'none';
+        this.note = '';
+        this.noteTimer = null;
+      }, 4500);
     } else {
       this.toast.style.display = 'none';
     }
@@ -272,7 +445,47 @@ export class Panel {
     this.chatRoot.style.display = this.me?.canChat ? 'flex' : 'none';
   }
 
+  private renderSnowToggle(): void {
+    this.snowWrap.replaceChildren();
+    if (this.locationId !== 'winter') {
+      this.snowWrap.style.display = 'none';
+      return;
+    }
+
+    const box = document.createElement('div');
+    box.className = 'cs-snow-box';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = this.snowballMode ? 'cs-btn cs-snow-btn is-active' : 'cs-btn cs-snow-btn';
+    btn.setAttribute('aria-pressed', String(this.snowballMode));
+    btn.textContent = this.snowballMode ? 'Выйти из снежков' : 'Бросить снежок';
+    btn.onclick = () => {
+      if (!this.me) {
+        this.setNote('Войдите через Twitch, чтобы бросать снежки');
+        this.openModal('login');
+        return;
+      }
+      this.snowballMode = !this.snowballMode;
+      this.h.onToggleSnowballMode(this.snowballMode);
+      this.renderSnowToggle();
+    };
+    box.appendChild(btn);
+    this.snowWrap.appendChild(box);
+
+    if (this.snowballMode && this.me) {
+      const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      const hint = document.createElement('div');
+      hint.className = 'cs-snow-hint';
+      hint.textContent = isCoarse ? 'Тап — снежок · Удержание — идти' : 'ЛКМ — снежок · ПКМ — идти';
+      this.snowWrap.appendChild(hint);
+    }
+
+    this.snowWrap.style.display = 'flex';
+  }
+
   private render(): void {
+    this.renderSnowToggle();
     this.renderHud();
     this.renderDrawer();
     this.renderModal();
@@ -366,7 +579,6 @@ export class Panel {
     const body = document.createElement('div');
     body.className = 'cs-drawer-body';
 
-    // Секция аккаунта
     const accountSec = document.createElement('div');
     accountSec.className = 'cs-section';
     const accLabel = document.createElement('div');
@@ -396,7 +608,6 @@ export class Panel {
     }
     body.appendChild(accountSec);
 
-    // Секция разделов
     const navSec = document.createElement('div');
     navSec.className = 'cs-section';
     const navLabel = document.createElement('div');
@@ -715,10 +926,44 @@ export class Panel {
       (e) => e.id === char.id || e.name.trim().toLowerCase() === char.name.trim().toLowerCase(),
     );
 
-    modal.appendChild(this.buildHeader(char.name, blockedEntry ? 'в чёрном списке' : 'на сцене'));
+    modal.appendChild(this.buildHeader('О пользователе', blockedEntry ? 'в чёрном списке' : 'на сцене'));
 
     const body = document.createElement('div');
     body.className = 'cs-modal-body';
+
+    // Превью персонажа точно как на сцене: скин, цвет ника и атрибуты роли
+    const preview = document.createElement('div');
+    preview.className = 'cs-char-preview';
+
+    const stage = document.createElement('div');
+    stage.className = 'cs-char-stage';
+
+    const info = document.createElement('div');
+    info.className = 'cs-char-info';
+
+    const nameEl = document.createElement('div');
+    nameEl.className = 'cs-char-name';
+    nameEl.textContent = char.name;
+    nameEl.style.color = readablePreviewColor(char.color);
+
+    const roleEl = document.createElement('span');
+    roleEl.className = char.role ? `cs-role-tag is-${char.role}` : 'cs-role-tag';
+    roleEl.textContent = char.role ? ROLE_LABELS[char.role] : 'Чатер';
+
+    const skinMeta = document.createElement('div');
+    skinMeta.className = 'cs-char-meta';
+    const skinId = char.skin || 'knight';
+    skinMeta.textContent = `Скин: ${skinId}`;
+
+    info.append(nameEl, roleEl, skinMeta);
+    preview.append(stage, info);
+    body.appendChild(preview);
+
+    void loadSkinThumb(skinId).then((thumb) => {
+      if (!thumb || !stage.isConnected) return;
+      stage.replaceChildren(makeCharacterStageCanvas(thumb, char.role));
+      skinMeta.textContent = `Скин: ${thumb.name}`;
+    });
 
     const blSection = document.createElement('div');
     blSection.className = 'cs-section';
@@ -861,25 +1106,102 @@ export class Panel {
       body.appendChild(locSec);
     }
 
-    // Секция: управление скином
+    // Секция: визуальный выбор скина и управление общим доступом
     const skinSec = document.createElement('div');
     skinSec.className = 'cs-section';
+
+    if (!this.adminSkin || !st.skins.includes(this.adminSkin)) {
+      this.adminSkin = st.skins[0] ?? '';
+    }
+
     const skinLbl = document.createElement('div');
     skinLbl.className = 'cs-label';
-    skinLbl.textContent = 'Скин и доступ к закрытым скинам';
+    skinLbl.textContent = `Скины и доступ (${st.skins.length})`;
 
-    const sel = document.createElement('select');
-    sel.className = 'cs-select';
-    for (const id of st.skins) {
-      const o = document.createElement('option');
-      o.value = id;
-      o.textContent = st.privateSkins.includes(id) ? `${id} (закрытый)` : id;
-      sel.appendChild(o);
-    }
-    if (this.adminSkin && st.skins.includes(this.adminSkin)) sel.value = this.adminSkin;
-    sel.onchange = () => {
-      this.adminSkin = sel.value;
+    const hiddenSet = new Set(st.hiddenSkins);
+    const privateSet = new Set(st.privateSkins);
+    const cards = new Map<string, HTMLButtonElement>();
+
+    const scroll = document.createElement('div');
+    scroll.className = 'cs-skin-grid-scroll';
+    const grid = document.createElement('div');
+    grid.className = 'cs-skin-grid';
+
+    const toggleHideBtn = this.button(
+      '',
+      () => {
+        if (!this.adminSkin) return;
+        const nextHidden = !hiddenSet.has(this.adminSkin);
+        this.h.onAdmin({ login: 'x' }, { kind: 'hideSkin', skin: this.adminSkin, hidden: nextHidden });
+      },
+      'default',
+      true,
+    );
+
+    const grantBtn = this.button('Выдать доступ', () => runAction(() => ({ kind: 'grant', skin: this.adminSkin, grant: true })), 'default', true);
+    const revokeBtn = this.button('Отозвать доступ', () => runAction(() => ({ kind: 'grant', skin: this.adminSkin, grant: false })), 'ghost', true);
+
+    const syncSelectedSkinUi = (): void => {
+      for (const [id, card] of cards) {
+        card.classList.toggle('is-active', id === this.adminSkin);
+      }
+      const isHidden = hiddenSet.has(this.adminSkin);
+      const isPrivate = privateSet.has(this.adminSkin);
+      const isBot = this.adminSkin === 'bot';
+      toggleHideBtn.textContent = isHidden ? 'Открыть для всех' : 'Скрыть от всех';
+      toggleHideBtn.className = isHidden ? 'cs-btn cs-btn-success cs-btn-sm' : 'cs-btn cs-btn-danger cs-btn-sm';
+      toggleHideBtn.disabled = !this.adminSkin || isBot;
+      grantBtn.disabled = !isPrivate;
+      revokeBtn.disabled = !isPrivate;
     };
+
+    for (const id of st.skins) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      const isHidden = hiddenSet.has(id);
+      const isPrivate = privateSet.has(id);
+      card.className = [
+        'cs-skin-card',
+        id === this.adminSkin ? 'is-active' : '',
+        isHidden ? 'is-hidden-public' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      card.title = id;
+
+      const label = document.createElement('span');
+      label.className = 'cs-skin-name';
+      label.textContent = id;
+      card.appendChild(label);
+
+      if (isHidden) {
+        const b = document.createElement('span');
+        b.className = 'cs-skin-badge is-hidden';
+        b.textContent = 'скрыт';
+        card.appendChild(b);
+      } else if (isPrivate) {
+        const b = document.createElement('span');
+        b.className = 'cs-skin-badge is-private';
+        b.textContent = 'закрытый';
+        card.appendChild(b);
+      }
+
+      card.onclick = () => {
+        this.adminSkin = id;
+        syncSelectedSkinUi();
+      };
+
+      void loadSkinThumb(id).then((thumb) => {
+        if (thumb && card.isConnected) {
+          card.title = `${thumb.name} (${id})`;
+          card.prepend(makePreviewCanvas(thumb));
+        }
+      });
+
+      cards.set(id, card);
+      grid.appendChild(card);
+    }
+    scroll.appendChild(grid);
 
     const runAction = (make: () => AdminAction): void => {
       const t = this.currentTarget();
@@ -887,19 +1209,21 @@ export class Panel {
         this.setNote('Укажите логин или выберите персонажа на сцене');
         return;
       }
-      this.adminSkin = sel.value;
       this.h.onAdmin(t, make());
     };
+
+    syncSelectedSkinUi();
 
     const skinRow = document.createElement('div');
     skinRow.className = 'cs-row';
     skinRow.append(
-      this.button('Назначить скин', () => runAction(() => ({ kind: 'setSkin', skin: sel.value })), 'primary', true),
+      this.button('Назначить скин', () => runAction(() => ({ kind: 'setSkin', skin: this.adminSkin })), 'primary', true),
       this.button('Сбросить скин', () => runAction(() => ({ kind: 'resetSkin' })), 'default', true),
-      this.button('Выдать доступ', () => runAction(() => ({ kind: 'grant', skin: sel.value, grant: true })), 'default', true),
-      this.button('Отозвать доступ', () => runAction(() => ({ kind: 'grant', skin: sel.value, grant: false })), 'ghost', true),
+      grantBtn,
+      revokeBtn,
+      toggleHideBtn,
     );
-    skinSec.append(skinLbl, sel, skinRow);
+    skinSec.append(skinLbl, scroll, skinRow);
     body.appendChild(skinSec);
 
     // Секция: статус и видимость

@@ -22,3 +22,15 @@ export function canUseSkin(cat: SkinCatalog, skin: string, granted: readonly str
 export function allSkins(cat: SkinCatalog): string[] {
   return [...new Set([...cat.defaults, ...cat.selectable, ...cat.private, cat.bot])];
 }
+
+/** Применяет список динамически скрытых из общего доступа скинов к каталогу. */
+export function effectiveCatalog(cat: SkinCatalog, hiddenSkins: readonly string[]): SkinCatalog {
+  if (hiddenSkins.length === 0) return cat;
+  const hidden = new Set(hiddenSkins);
+  return {
+    defaults: cat.defaults,
+    selectable: cat.selectable.filter((s) => !hidden.has(s)),
+    private: [...new Set([...cat.private, ...hiddenSkins.filter((s) => s !== cat.bot)])],
+    bot: cat.bot,
+  };
+}

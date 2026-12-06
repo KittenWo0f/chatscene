@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">
+  <rect width="32" height="32" rx="7" fill="#181b24" />
+  <rect x="2" y="2" width="28" height="28" rx="5" fill="#242938" stroke="#9146ff" stroke-width="2" />
+  <!-- Пиксельное облачко чата -->
+  <rect x="7" y="8" width="18" height="12" fill="#f8fafc" />
+  <rect x="6" y="10" width="20" height="8" fill="#f8fafc" />
+  <rect x="9" y="20" width="4" height="3" fill="#f8fafc" />
+  <rect x="9" y="23" width="2" height="2" fill="#f8fafc" />
+  <!-- Три пиксельных точки-глазка / эмоута внутри -->
+  <rect x="10" y="13" width="2" height="2" fill="#9146ff" />
+  <rect x="15" y="13" width="2" height="2" fill="#9146ff" />
+  <rect x="20" y="13" width="2" height="2" fill="#9146ff" />
+</svg>
