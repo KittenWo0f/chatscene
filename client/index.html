@@ -31,6 +31,7 @@
         --cs-font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
         --cs-chat-w: min(336px, max(240px, 30vw));
         --cs-chat-h: calc(min(38dvh, 300px) + env(safe-area-inset-bottom));
+        --cs-preview-max: 300px;
       }
 
       *, *::before, *::after {
@@ -479,6 +480,103 @@
         color: var(--cs-text-muted);
       }
 
+      .cs-chat-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .cs-chat-settings-btn {
+        width: 32px;
+        height: 32px;
+      }
+
+      .cs-chat-settings-btn.is-active {
+        border-color: var(--cs-accent);
+        background: rgba(145, 70, 255, 0.18);
+        color: var(--cs-text);
+      }
+
+      .cs-chat-settings {
+        position: absolute;
+        top: 6px;
+        right: 8px;
+        width: min(276px, calc(100% - 16px));
+        z-index: 8;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px;
+        border-radius: 10px;
+        background: var(--cs-window);
+        border: 1px solid var(--cs-border-strong);
+        box-shadow: var(--cs-shadow);
+      }
+
+      .cs-chat-settings-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .cs-chat-settings-title {
+        font: 600 12.5px/1.25 var(--cs-font);
+        color: var(--cs-text);
+      }
+
+      .cs-chat-settings-val {
+        font: 600 12px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: #c4b5fd;
+      }
+
+      .cs-range {
+        width: 100%;
+        height: 6px;
+        margin: 2px 0;
+        accent-color: var(--cs-accent);
+        cursor: pointer;
+      }
+
+      .cs-preview-presets {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+      }
+
+      .cs-preview-preset {
+        padding: 5px 4px;
+        border: 1px solid var(--cs-border);
+        border-radius: 6px;
+        background: var(--cs-surface);
+        color: var(--cs-text-muted);
+        font: 500 11.5px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+        text-align: center;
+        transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+      }
+
+      .cs-preview-preset:hover {
+        background: var(--cs-surface-hover);
+        border-color: var(--cs-border-strong);
+        color: var(--cs-text);
+      }
+
+      .cs-preview-preset.is-active {
+        border-color: var(--cs-accent);
+        background: rgba(145, 70, 255, 0.2);
+        color: var(--cs-text);
+      }
+
+      .cs-chat-settings-note {
+        margin: 0;
+        font: 400 11.5px/1.35 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
       .cs-chat-body {
         position: relative;
         flex: 1;
@@ -644,6 +742,7 @@
       .cs-chat-previews {
         display: flex;
         flex-direction: column;
+        align-items: flex-start;
         gap: 6px;
         margin-top: 6px;
       }
@@ -651,7 +750,7 @@
       .cs-img-preview {
         display: block;
         width: fit-content;
-        max-width: 100%;
+        max-width: min(var(--cs-preview-max), 100%);
         padding: 0;
         border: 1px solid var(--cs-border);
         border-radius: 8px;
@@ -668,7 +767,7 @@
       .cs-img-preview img {
         display: block;
         max-width: 100%;
-        max-height: 180px;
+        max-height: min(calc(var(--cs-preview-max) * 0.65), 420px);
         width: auto;
         height: auto;
         object-fit: contain;
@@ -677,6 +776,8 @@
       .cs-yt-card {
         display: flex;
         flex-direction: column;
+        width: 100%;
+        max-width: min(var(--cs-preview-max), 100%);
         border: 1px solid var(--cs-border);
         border-left: 3px solid #ef4444;
         border-radius: 8px;
@@ -1611,6 +1712,11 @@
         .cs-icon-btn {
           width: 42px;
           height: 42px;
+        }
+
+        .cs-chat-settings-btn {
+          width: 36px;
+          height: 36px;
         }
 
         .cs-input,

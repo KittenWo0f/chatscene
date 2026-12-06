@@ -212,6 +212,11 @@ const ROLE_SHORT: Record<ChatRole, string> = {
 const CHAT_OPEN_STORAGE_KEY = 'chatscene:chatOpen';
 const CHAT_WIDTH_STORAGE_KEY = 'chatscene:chatWidth';
 const CHAT_HEIGHT_STORAGE_KEY = 'chatscene:chatHeight';
+const PREVIEW_MAX_STORAGE_KEY = 'chatscene:previewMaxPx';
+const DEFAULT_PREVIEW_MAX_PX = 300;
+const MIN_PREVIEW_MAX_PX = 140;
+const MAX_PREVIEW_MAX_PX = 640;
+const PREVIEW_PRESETS = [200, 300, 420, 560] as const;
 const MAX_CLIENT_CHAT = 150;
 
 function readInitialChatOpen(): boolean {
@@ -265,6 +270,10 @@ function clampChatWidth(w: number): number {
 function clampChatHeight(h: number): number {
   const maxH = Math.max(180, window.innerHeight - 150);
   return Math.round(Math.max(180, Math.min(maxH, h)));
+}
+
+function clampPreviewMaxPx(px: number): number {
+  return Math.round(Math.max(MIN_PREVIEW_MAX_PX, Math.min(MAX_PREVIEW_MAX_PX, px)));
 }
 
 function formatChatTime(ts: number): string {
@@ -352,6 +361,11 @@ export class Panel {
   private readonly chatRoot = document.createElement('form');
   private readonly chatInput = document.createElement('input');
   private readonly emoteToggleBtn = document.createElement('button');
+  private readonly chatSettingsBtn = document.createElement('button');
+  private readonly chatSettingsEl = document.createElement('div');
+  private readonly chatSettingsValEl = document.createElement('span');
+  private readonly chatSettingsRange = document.createElement('input');
+  private readonly previewPresetBtns = new Map<number, HTMLButtonElement>();
   private readonly chatSplitter = document.createElement('div');
   private readonly chatToggleBtn = document.createElement('button');
   private readonly chatUnreadEl = document.createElement('span');
@@ -361,6 +375,8 @@ export class Panel {
 
   private drawerOpen = false;
   private chatOpen = readInitialChatOpen();
+  private chatSettingsOpen = false;
+  private previewMaxPx = clampPreviewMaxPx(readStoredNumber(PREVIEW_MAX_STORAGE_KEY) ?? DEFAULT_PREVIEW_MAX_PX);
   private emotePickerOpen = false;
   private emoteSearchQuery = '';
   private activeModal: ModalKind = null;
@@ -425,9 +441,21 @@ export class Panel {
     this.chatCountEl.className = 'cs-chat-count';
     chatTitleWrap.append(chatTitle, this.chatCountEl);
 
+    const headerActions = document.createElement('div');
+    headerActions.className = 'cs-chat-header-actions';
+
+    this.chatSettingsBtn.type = 'button';
+    this.chatSettingsBtn.className = 'cs-icon-btn cs-chat-settings-btn';
+    this.chatSettingsBtn.title = 'Размер превью в чате';
+    this.chatSettingsBtn.setAttribute('aria-label', 'Настройки превью в чате');
+    this.chatSettingsBtn.setAttribute('aria-expanded', 'false');
+    this.chatSettingsBtn.appendChild(this.slidersIcon());
+    this.chatSettingsBtn.onclick = () => this.setChatSettingsOpen(!this.chatSettingsOpen);
+
     const hideChatBtn = this.button('Скрыть', () => this.setChatOpen(false), 'ghost', true);
     hideChatBtn.setAttribute('aria-label', 'Скрыть чат');
-    chatHeader.append(chatTitleWrap, hideChatBtn);
+    headerActions.append(this.chatSettingsBtn, hideChatBtn);
+    chatHeader.append(chatTitleWrap, headerActions);
 
     const chatBody = document.createElement('div');
     chatBody.className = 'cs-chat-body';
@@ -435,6 +463,9 @@ export class Panel {
     this.chatMessagesEl.className = 'cs-chat-messages is-empty';
     this.chatMessagesEl.setAttribute('role', 'log');
     this.chatMessagesEl.setAttribute('aria-live', 'polite');
+    this.chatMessagesEl.addEventListener('pointerdown', () => {
+      if (this.chatSettingsOpen) this.setChatSettingsOpen(false);
+    });
     this.chatMessagesEl.addEventListener('scroll', () => {
       const dist = this.chatMessagesEl.scrollHeight - this.chatMessagesEl.scrollTop - this.chatMessagesEl.clientHeight;
       this.stickToBottom = dist <= 40;
@@ -450,6 +481,45 @@ export class Panel {
       this.chatJumpBtn.style.display = 'none';
       this.scrollChatToBottom();
     };
+
+    // Настройка максимального размера превью картинок и YouTube в чате
+    this.chatSettingsEl.className = 'cs-chat-settings';
+    this.chatSettingsEl.style.display = 'none';
+    const settingsHead = document.createElement('div');
+    settingsHead.className = 'cs-chat-settings-head';
+    const settingsTitle = document.createElement('span');
+    settingsTitle.className = 'cs-chat-settings-title';
+    settingsTitle.textContent = 'Макс. ширина превью';
+    this.chatSettingsValEl.className = 'cs-chat-settings-val';
+    settingsHead.append(settingsTitle, this.chatSettingsValEl);
+
+    this.chatSettingsRange.type = 'range';
+    this.chatSettingsRange.className = 'cs-range';
+    this.chatSettingsRange.min = String(MIN_PREVIEW_MAX_PX);
+    this.chatSettingsRange.max = String(MAX_PREVIEW_MAX_PX);
+    this.chatSettingsRange.step = '10';
+    this.chatSettingsRange.setAttribute('aria-label', 'Максимальная ширина превью в пикселях');
+    this.chatSettingsRange.oninput = () => {
+      this.setPreviewMaxPx(Number(this.chatSettingsRange.value));
+    };
+
+    const presetsRow = document.createElement('div');
+    presetsRow.className = 'cs-preview-presets';
+    for (const px of PREVIEW_PRESETS) {
+      const pBtn = document.createElement('button');
+      pBtn.type = 'button';
+      pBtn.className = 'cs-preview-preset';
+      pBtn.textContent = `${px} px`;
+      pBtn.onclick = () => this.setPreviewMaxPx(px);
+      this.previewPresetBtns.set(px, pBtn);
+      presetsRow.appendChild(pBtn);
+    }
+
+    const settingsNote = document.createElement('p');
+    settingsNote.className = 'cs-chat-settings-note';
+    settingsNote.textContent = 'Ограничивает ширину и высоту картинок и карточек YouTube в чате.';
+
+    this.chatSettingsEl.append(settingsHead, this.chatSettingsRange, presetsRow, settingsNote);
 
     // Всплывающая панель выбора смайликов и эмоутов
     this.emotePickerEl.className = 'cs-emote-picker';
@@ -479,7 +549,7 @@ export class Panel {
     this.suggestEl.style.display = 'none';
     this.suggestEl.setAttribute('role', 'listbox');
 
-    chatBody.append(this.chatMessagesEl, this.chatJumpBtn, this.emotePickerEl, this.suggestEl);
+    chatBody.append(this.chatMessagesEl, this.chatJumpBtn, this.chatSettingsEl, this.emotePickerEl, this.suggestEl);
 
     this.chatFooter.className = 'cs-chat-footer';
 
@@ -533,6 +603,7 @@ export class Panel {
     this.chatPanel.append(chatHeader, chatBody, this.chatFooter, this.chatSplitter);
     document.body.appendChild(this.chatPanel);
     this.applySavedChatSize();
+    this.applyPreviewMaxPx();
 
     // Кнопка открытия скрытого чата
     this.chatToggleBtn.type = 'button';
@@ -573,6 +644,9 @@ export class Panel {
       if (this.activeSuggest) {
         e.preventDefault();
         this.closeAutocomplete();
+      } else if (this.chatSettingsOpen) {
+        e.preventDefault();
+        this.setChatSettingsOpen(false);
       } else if (this.emotePickerOpen) {
         e.preventDefault();
         this.setEmotePickerOpen(false);
@@ -588,6 +662,33 @@ export class Panel {
     this.syncChatVisibility();
     this.renderChatMessages();
     this.render();
+  }
+
+  private setPreviewMaxPx(px: number): void {
+    this.previewMaxPx = clampPreviewMaxPx(px);
+    writeStoredNumber(PREVIEW_MAX_STORAGE_KEY, this.previewMaxPx);
+    this.applyPreviewMaxPx();
+    if (this.stickToBottom) this.scrollChatToBottom();
+  }
+
+  private applyPreviewMaxPx(): void {
+    document.documentElement.style.setProperty('--cs-preview-max', `${this.previewMaxPx}px`);
+    this.chatSettingsValEl.textContent = `${this.previewMaxPx} px`;
+    this.chatSettingsRange.value = String(this.previewMaxPx);
+    for (const [px, btn] of this.previewPresetBtns) {
+      btn.classList.toggle('is-active', px === this.previewMaxPx);
+    }
+  }
+
+  private setChatSettingsOpen(open: boolean): void {
+    this.chatSettingsOpen = open && this.chatOpen;
+    this.chatSettingsBtn.classList.toggle('is-active', this.chatSettingsOpen);
+    this.chatSettingsBtn.setAttribute('aria-expanded', String(this.chatSettingsOpen));
+    this.chatSettingsEl.style.display = this.chatSettingsOpen ? 'flex' : 'none';
+    if (this.chatSettingsOpen) {
+      this.closeAutocomplete();
+      this.setEmotePickerOpen(false);
+    }
   }
 
   private applySavedChatSize(): void {
@@ -964,6 +1065,38 @@ export class Panel {
     return svg;
   }
 
+  private slidersIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [y, cx] of [
+      [4.2, 5.2],
+      [8, 10.8],
+      [11.8, 6.4],
+    ] as const) {
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', '2');
+      line.setAttribute('y1', String(y));
+      line.setAttribute('x2', '14');
+      line.setAttribute('y2', String(y));
+      line.setAttribute('stroke', 'currentColor');
+      line.setAttribute('stroke-width', '1.4');
+      line.setAttribute('stroke-linecap', 'round');
+      const knob = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      knob.setAttribute('cx', String(cx));
+      knob.setAttribute('cy', String(y));
+      knob.setAttribute('r', '1.7');
+      knob.setAttribute('fill', 'var(--cs-surface)');
+      knob.setAttribute('stroke', 'currentColor');
+      knob.setAttribute('stroke-width', '1.35');
+      svg.append(line, knob);
+    }
+    return svg;
+  }
+
   private setChatOpen(open: boolean): void {
     this.chatOpen = open;
     saveChatOpen(open);
@@ -976,6 +1109,7 @@ export class Panel {
     } else {
       this.closeAutocomplete();
       this.setEmotePickerOpen(false);
+      this.setChatSettingsOpen(false);
       this.chatPanel.style.bottom = '';
       this.chatPanel.style.maxHeight = '';
     }
@@ -1318,6 +1452,7 @@ export class Panel {
     this.emotePickerEl.style.display = this.emotePickerOpen ? 'flex' : 'none';
     if (this.emotePickerOpen) {
       this.closeAutocomplete();
+      this.setChatSettingsOpen(false);
       this.renderEmotePickerBody();
     } else {
       this.emoteSearchQuery = '';
