@@ -99,7 +99,7 @@ async function main(): Promise<void> {
         showNote('Чёрный список очищен', 3000);
       }
     },
-  });
+  }, { httpBase: httpBase(url) });
 
   const showNote = (text: string, ms = 5000): void => {
     if (noteTimer !== null) window.clearTimeout(noteTimer);

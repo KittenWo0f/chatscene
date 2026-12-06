@@ -286,6 +286,7 @@ export class World {
         ...(built.emotes.length > 0 ? { emotes: built.emotes } : {}),
         ...(ch.color ? { color: ch.color } : {}),
         ...(ch.role ? { role: ch.role } : {}),
+        ...(msg.replyToLogin ? { replyTo: msg.replyToLogin.toLowerCase() } : {}),
         ts: msg.now,
       });
     }

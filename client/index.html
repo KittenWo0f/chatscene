@@ -61,6 +61,18 @@
         left: var(--cs-chat-w);
       }
 
+      body.cs-chat-resizing {
+        user-select: none;
+      }
+
+      body.cs-chat-resizing #app,
+      body.cs-chat-resizing .cs-chat-panel,
+      body.cs-chat-resizing .cs-snow-wrap,
+      body.cs-chat-resizing .cs-toast,
+      body.cs-chat-resizing #status {
+        transition: none !important;
+      }
+
       /* Единые элементы интерфейса */
       .cs-btn {
         display: inline-flex;
@@ -403,6 +415,41 @@
         left: calc(var(--cs-chat-w) + 12px);
       }
 
+      .cs-chat-splitter {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 10px;
+        z-index: 12;
+        cursor: col-resize;
+        touch-action: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+        transition: background-color 140ms ease;
+      }
+
+      .cs-chat-splitter::before {
+        content: '';
+        width: 3px;
+        height: 36px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.16);
+        transition: background-color 140ms ease, transform 140ms ease;
+      }
+
+      .cs-chat-splitter:hover,
+      .cs-chat-splitter.is-dragging {
+        background: rgba(145, 70, 255, 0.14);
+      }
+
+      .cs-chat-splitter:hover::before,
+      .cs-chat-splitter.is-dragging::before {
+        background: rgba(169, 112, 255, 0.85);
+      }
+
       .cs-chat-header {
         display: flex;
         align-items: center;
@@ -493,6 +540,25 @@
         background: rgba(255, 255, 255, 0.04);
       }
 
+      .cs-chat-msg.is-mentioned {
+        padding: 4px 8px 4px 7px;
+        border-left: 3px solid #ef4444;
+        background: rgba(239, 68, 68, 0.16);
+        box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.3);
+      }
+
+      .cs-chat-msg.is-mentioned:hover {
+        background: rgba(239, 68, 68, 0.23);
+      }
+
+      .cs-chat-mention-self {
+        padding: 0 3px;
+        border-radius: 4px;
+        background: rgba(239, 68, 68, 0.28);
+        color: #fecaca;
+        font-weight: 600;
+      }
+
       .cs-chat-time {
         display: inline-block;
         margin-right: 5px;
@@ -561,6 +627,181 @@
         vertical-align: middle;
         object-fit: contain;
         margin: -3px 2px 0;
+      }
+
+      .cs-chat-link {
+        color: #c4b5fd;
+        text-decoration: underline;
+        text-decoration-color: rgba(196, 181, 253, 0.45);
+        text-underline-offset: 2px;
+      }
+
+      .cs-chat-link:hover {
+        color: #ddd6fe;
+        text-decoration-color: currentColor;
+      }
+
+      .cs-chat-previews {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 6px;
+      }
+
+      .cs-img-preview {
+        display: block;
+        width: fit-content;
+        max-width: 100%;
+        padding: 0;
+        border: 1px solid var(--cs-border);
+        border-radius: 8px;
+        background: rgba(10, 12, 18, 0.55);
+        overflow: hidden;
+        cursor: zoom-in;
+        transition: border-color 140ms ease;
+      }
+
+      .cs-img-preview:hover {
+        border-color: var(--cs-border-strong);
+      }
+
+      .cs-img-preview img {
+        display: block;
+        max-width: 100%;
+        max-height: 180px;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+      }
+
+      .cs-yt-card {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--cs-border);
+        border-left: 3px solid #ef4444;
+        border-radius: 8px;
+        background: rgba(15, 18, 26, 0.8);
+        overflow: hidden;
+      }
+
+      .cs-yt-thumb-wrap {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: #0b0d13;
+        overflow: hidden;
+        cursor: pointer;
+      }
+
+      .cs-yt-thumb {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .cs-yt-play {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 34px;
+        border: 0;
+        border-radius: 8px;
+        background: rgba(220, 38, 38, 0.9);
+        color: #fff;
+        cursor: pointer;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        transition: transform 120ms ease, background-color 140ms ease;
+      }
+
+      .cs-yt-thumb-wrap:hover .cs-yt-play {
+        background: #ef4444;
+        transform: translate(-50%, -50%) scale(1.06);
+      }
+
+      .cs-yt-badge {
+        position: absolute;
+        top: 6px;
+        left: 6px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgba(10, 12, 18, 0.78);
+        color: #f3f4f6;
+        font: 600 10px/1.2 var(--cs-font);
+        letter-spacing: 0.02em;
+      }
+
+      .cs-yt-player {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: #000;
+      }
+
+      .cs-yt-frame {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+
+      .cs-yt-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 7px 9px;
+      }
+
+      .cs-yt-title {
+        font: 600 12.5px/1.3 var(--cs-font);
+        color: var(--cs-text);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .cs-yt-author {
+        font: 500 11px/1.25 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-yt-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 2px;
+      }
+
+      .cs-yt-ext {
+        font: 500 11.5px/1.2 var(--cs-font);
+        color: #c4b5fd;
+        text-decoration: none;
+      }
+
+      .cs-yt-ext:hover {
+        text-decoration: underline;
+      }
+
+      .cs-yt-collapse {
+        padding: 2px 7px;
+        border: 1px solid var(--cs-border);
+        border-radius: 5px;
+        background: var(--cs-surface);
+        color: var(--cs-text-muted);
+        font: 500 11px/1.2 var(--cs-font);
+        cursor: pointer;
+      }
+
+      .cs-yt-collapse:hover {
+        background: var(--cs-surface-hover);
+        color: var(--cs-text);
       }
 
       .cs-chat-jump {
@@ -826,6 +1067,10 @@
         font-variant-numeric: tabular-nums;
       }
 
+      .cs-chat-unread.is-mentioned {
+        background: var(--cs-danger);
+      }
+
       /* Уведомление (toast) */
       .cs-toast {
         position: fixed;
@@ -953,6 +1198,26 @@
         gap: 8px;
         padding: 14px 18px;
         border-top: 1px solid var(--cs-border);
+      }
+
+      .cs-lightbox-wrap {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 160px;
+        border-radius: 8px;
+        background: rgba(10, 12, 18, 0.72);
+        border: 1px solid var(--cs-border);
+        overflow: hidden;
+      }
+
+      .cs-lightbox-img {
+        display: block;
+        max-width: 100%;
+        max-height: 70dvh;
+        width: auto;
+        height: auto;
+        object-fit: contain;
       }
 
       .cs-section {
@@ -1267,8 +1532,12 @@
         }
       }
 
-      /* Вертикальные устройства (смартфоны, портретная ориентация): чат снизу */
+      /* Вертикальные устройства (смартфоны, портретная ориентация): чат снизу на всю доступную высоту под 16:9 сценой */
       @media (orientation: portrait), (max-width: 640px) {
+        :root {
+          --cs-chat-h: calc(100dvh - clamp(190px, calc(56.25vw + env(safe-area-inset-top)), 52dvh));
+        }
+
         body.cs-chat-open #app {
           left: 0;
           bottom: var(--cs-chat-h);
@@ -1292,6 +1561,25 @@
 
         .cs-chat-panel.is-collapsed {
           transform: translateY(100%);
+        }
+
+        .cs-chat-splitter {
+          top: 0;
+          left: 0;
+          right: 0;
+          bottom: auto;
+          width: 100%;
+          height: 12px;
+          cursor: row-resize;
+        }
+
+        .cs-chat-splitter::before {
+          width: 40px;
+          height: 3px;
+        }
+
+        .cs-chat-header {
+          padding-top: 14px;
         }
 
         body.cs-chat-open .cs-snow-wrap {

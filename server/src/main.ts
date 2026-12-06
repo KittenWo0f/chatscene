@@ -12,6 +12,7 @@ import { SceneServer } from './net/wsServer.js';
 import { startChatReader } from './net/twitch.js';
 import { createEmoteProxyHandler } from './emotes/http.js';
 import { ThirdPartyEmotes } from './emotes/providers.js';
+import { createYouTubeMetaHandler } from './preview/youtube.js';
 import { createBucket, tryConsume, type Bucket } from './sim/ratelimit.js';
 import { World } from './sim/world.js';
 
@@ -324,10 +325,12 @@ async function main(): Promise<void> {
       })
     : undefined;
   const emoteProxyHandler = createEmoteProxyHandler();
+  const youtubeMetaHandler = createYouTubeMetaHandler();
   const staticHandler = createStaticHandler(process.env.CLIENT_DIST_DIR ?? 'client/dist');
   const httpHandler = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (authHandler?.(req, res)) return true;
     if (emoteProxyHandler(req, res)) return true;
+    if (youtubeMetaHandler(req, res)) return true;
     return staticHandler(req, res);
   };
 

@@ -11,6 +11,8 @@ import {
   type SkinManifest,
 } from '@chatscene/shared';
 import type { BlacklistEntry } from './blacklist.js';
+import { collectMessagePreviews, extractLinksFromText, type YouTubeLinkInfo } from './linkPreview.js';
+import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
 import { drawRoleOnPreview } from './roleBadges.js';
 
 export interface SceneUserInfo {
@@ -33,7 +35,11 @@ export interface UiHandlers {
   onClearBlacklist: () => void;
 }
 
-type ModalKind = 'login' | 'skins' | 'blacklist' | 'admin' | 'character' | null;
+export interface UiOptions {
+  httpBase?: string;
+}
+
+type ModalKind = 'login' | 'skins' | 'blacklist' | 'admin' | 'character' | 'image' | null;
 
 interface SkinThumb {
   name: string;
@@ -204,6 +210,8 @@ const ROLE_SHORT: Record<ChatRole, string> = {
 };
 
 const CHAT_OPEN_STORAGE_KEY = 'chatscene:chatOpen';
+const CHAT_WIDTH_STORAGE_KEY = 'chatscene:chatWidth';
+const CHAT_HEIGHT_STORAGE_KEY = 'chatscene:chatHeight';
 const MAX_CLIENT_CHAT = 150;
 
 function readInitialChatOpen(): boolean {
@@ -223,6 +231,40 @@ function saveChatOpen(open: boolean): void {
   } catch {
     /* ignore storage restrictions */
   }
+}
+
+function readStoredNumber(key: string): number | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredNumber(key: string, value: number | null): void {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, String(Math.round(value)));
+  } catch {
+    /* ignore storage restrictions */
+  }
+}
+
+function isPortraitChatLayout(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(orientation: portrait), (max-width: 640px)').matches;
+}
+
+function clampChatWidth(w: number): number {
+  const maxW = Math.max(240, Math.min(640, window.innerWidth - 280));
+  return Math.round(Math.max(240, Math.min(maxW, w)));
+}
+
+function clampChatHeight(h: number): number {
+  const maxH = Math.max(180, window.innerHeight - 150);
+  return Math.round(Math.max(180, Math.min(maxH, h)));
 }
 
 function formatChatTime(ts: number): string {
@@ -310,14 +352,19 @@ export class Panel {
   private readonly chatRoot = document.createElement('form');
   private readonly chatInput = document.createElement('input');
   private readonly emoteToggleBtn = document.createElement('button');
+  private readonly chatSplitter = document.createElement('div');
   private readonly chatToggleBtn = document.createElement('button');
   private readonly chatUnreadEl = document.createElement('span');
+
+  private readonly httpBase: string;
+  private readonly ytMetaCache = new Map<string, Promise<{ title: string; author: string } | null>>();
 
   private drawerOpen = false;
   private chatOpen = readInitialChatOpen();
   private emotePickerOpen = false;
   private emoteSearchQuery = '';
   private activeModal: ModalKind = null;
+  private lightboxUrl: string | null = null;
   private wantChat = false;
   private me: MeMessage | null = null;
   private note = '';
@@ -339,8 +386,10 @@ export class Panel {
   private suggestIndex = 0;
   private stickToBottom = true;
   private unreadCount = 0;
+  private unreadMention = false;
 
-  constructor(private readonly h: UiHandlers) {
+  constructor(private readonly h: UiHandlers, opts: UiOptions = {}) {
+    this.httpBase = (opts.httpBase ?? '').replace(/\/$/, '');
     this.snowWrap.className = 'cs-snow-wrap';
     this.stopSceneEvents(this.snowWrap);
     document.body.appendChild(this.snowWrap);
@@ -475,8 +524,15 @@ export class Panel {
       this.chatInput.value = '';
     };
 
-    this.chatPanel.append(chatHeader, chatBody, this.chatFooter);
+    this.chatSplitter.className = 'cs-chat-splitter';
+    this.chatSplitter.setAttribute('role', 'separator');
+    this.chatSplitter.setAttribute('aria-label', 'Изменить размер чата');
+    this.chatSplitter.title = 'Потяните для изменения размера · Двойной клик — сброс';
+    this.setupChatSplitter();
+
+    this.chatPanel.append(chatHeader, chatBody, this.chatFooter, this.chatSplitter);
     document.body.appendChild(this.chatPanel);
+    this.applySavedChatSize();
 
     // Кнопка открытия скрытого чата
     this.chatToggleBtn.type = 'button';
@@ -495,12 +551,11 @@ export class Panel {
     const vv = window.visualViewport;
     if (vv) {
       const syncKeyboardOffset = (): void => {
-        const portraitOrMobile =
-          typeof window.matchMedia === 'function' && window.matchMedia('(orientation: portrait), (max-width: 640px)').matches;
+        const portraitOrMobile = isPortraitChatLayout();
         const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
         if (portraitOrMobile && kb > 24 && this.chatOpen) {
           this.chatPanel.style.bottom = `${Math.round(kb)}px`;
-          this.chatPanel.style.maxHeight = `${Math.max(170, Math.round(vv.height - 64))}px`;
+          this.chatPanel.style.maxHeight = `${Math.max(160, Math.round(vv.height - 64))}px`;
           if (this.stickToBottom) this.scrollChatToBottom();
         } else {
           this.chatPanel.style.bottom = '';
@@ -510,6 +565,8 @@ export class Panel {
       vv.addEventListener('resize', syncKeyboardOffset);
       vv.addEventListener('scroll', syncKeyboardOffset);
     }
+
+    window.addEventListener('resize', () => this.applySavedChatSize());
 
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
@@ -533,6 +590,85 @@ export class Panel {
     this.render();
   }
 
+  private applySavedChatSize(): void {
+    const portrait = isPortraitChatLayout();
+    this.chatSplitter.setAttribute('aria-orientation', portrait ? 'horizontal' : 'vertical');
+
+    const savedW = readStoredNumber(CHAT_WIDTH_STORAGE_KEY);
+    if (savedW !== null) {
+      document.documentElement.style.setProperty('--cs-chat-w', `${clampChatWidth(savedW)}px`);
+    } else {
+      document.documentElement.style.removeProperty('--cs-chat-w');
+    }
+
+    const savedH = readStoredNumber(CHAT_HEIGHT_STORAGE_KEY);
+    if (savedH !== null) {
+      document.documentElement.style.setProperty('--cs-chat-h', `${clampChatHeight(savedH)}px`);
+    } else {
+      document.documentElement.style.removeProperty('--cs-chat-h');
+    }
+  }
+
+  private setupChatSplitter(): void {
+    let dragging = false;
+    let portrait = false;
+    let latestValue = 0;
+
+    const finishDrag = (): void => {
+      if (!dragging) return;
+      dragging = false;
+      this.chatSplitter.classList.remove('is-dragging');
+      document.body.classList.remove('cs-chat-resizing');
+      document.body.style.cursor = '';
+      if (latestValue > 0) {
+        writeStoredNumber(portrait ? CHAT_HEIGHT_STORAGE_KEY : CHAT_WIDTH_STORAGE_KEY, latestValue);
+      }
+      if (this.stickToBottom) this.scrollChatToBottom();
+    };
+
+    this.chatSplitter.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      portrait = isPortraitChatLayout();
+      latestValue = 0;
+      this.chatSplitter.classList.add('is-dragging');
+      document.body.classList.add('cs-chat-resizing');
+      document.body.style.cursor = portrait ? 'row-resize' : 'col-resize';
+      try {
+        this.chatSplitter.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore pointer capture errors */
+      }
+    });
+
+    this.chatSplitter.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      if (portrait) {
+        latestValue = clampChatHeight(window.innerHeight - e.clientY);
+        document.documentElement.style.setProperty('--cs-chat-h', `${latestValue}px`);
+      } else {
+        latestValue = clampChatWidth(e.clientX);
+        document.documentElement.style.setProperty('--cs-chat-w', `${latestValue}px`);
+      }
+      if (this.stickToBottom) this.scrollChatToBottom();
+    });
+
+    this.chatSplitter.addEventListener('pointerup', finishDrag);
+    this.chatSplitter.addEventListener('pointercancel', finishDrag);
+
+    this.chatSplitter.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const isPort = isPortraitChatLayout();
+      writeStoredNumber(isPort ? CHAT_HEIGHT_STORAGE_KEY : CHAT_WIDTH_STORAGE_KEY, null);
+      document.documentElement.style.removeProperty(isPort ? '--cs-chat-h' : '--cs-chat-w');
+      if (this.stickToBottom) this.scrollChatToBottom();
+    });
+  }
+
   private stopSceneEvents(el: HTMLElement): void {
     el.addEventListener('pointerdown', (e) => e.stopPropagation());
     el.addEventListener('pointerup', (e) => e.stopPropagation());
@@ -552,9 +688,13 @@ export class Panel {
   }
 
   setMe(me: MeMessage | null): void {
+    const prevKey = this.me ? `${this.me.userId}:${this.me.login}:${this.me.name}` : '';
+    const nextKey = me ? `${me.userId}:${me.login}:${me.name}` : '';
     this.me = me;
     if (!me) {
       this.chatInput.value = '';
+      this.unreadMention = false;
+      this.syncUnreadBadge();
       if (this.snowballMode) {
         this.snowballMode = false;
         this.h.onToggleSnowballMode(false);
@@ -564,6 +704,9 @@ export class Panel {
       }
     } else if (this.activeModal === 'login') {
       this.activeModal = null;
+    }
+    if (prevKey !== nextKey) {
+      this.renderChatMessages();
     }
     this.render();
   }
@@ -612,6 +755,7 @@ export class Panel {
     this.chatMessages = items.slice(-MAX_CLIENT_CHAT);
     for (const item of this.chatMessages) this.learnEmotesFromMessage(item);
     this.unreadCount = 0;
+    this.unreadMention = false;
     this.stickToBottom = true;
     this.chatJumpBtn.style.display = 'none';
     this.syncUnreadBadge();
@@ -627,6 +771,7 @@ export class Panel {
 
     if (!this.chatOpen) {
       this.unreadCount = Math.min(99, this.unreadCount + 1);
+      if (isUserMentionedInMessage(item, this.me)) this.unreadMention = true;
       this.syncUnreadBadge();
     }
 
@@ -713,11 +858,21 @@ export class Panel {
 
   private closeModal(): void {
     this.activeModal = null;
+    this.lightboxUrl = null;
     this.renderModal();
   }
 
-  private openModal(kind: Exclude<ModalKind, null>): void {
+  private openImageModal(url: string): void {
     this.drawerOpen = false;
+    this.lightboxUrl = url;
+    this.activeModal = 'image';
+    this.renderDrawer();
+    this.renderModal();
+  }
+
+  private openModal(kind: Exclude<ModalKind, null | 'image'>): void {
+    this.drawerOpen = false;
+    this.lightboxUrl = null;
     this.activeModal = this.activeModal === kind ? null : kind;
     this.renderDrawer();
     this.renderModal();
@@ -814,6 +969,7 @@ export class Panel {
     saveChatOpen(open);
     if (open) {
       this.unreadCount = 0;
+      this.unreadMention = false;
       this.stickToBottom = true;
       this.chatJumpBtn.style.display = 'none';
       this.syncUnreadBadge();
@@ -838,8 +994,10 @@ export class Panel {
   private syncUnreadBadge(): void {
     if (this.unreadCount > 0 && !this.chatOpen) {
       this.chatUnreadEl.textContent = this.unreadCount >= 99 ? '99+' : String(this.unreadCount);
+      this.chatUnreadEl.classList.toggle('is-mentioned', this.unreadMention);
       this.chatUnreadEl.style.display = 'inline-block';
     } else {
+      this.chatUnreadEl.classList.remove('is-mentioned');
       this.chatUnreadEl.style.display = 'none';
     }
   }
@@ -860,9 +1018,197 @@ export class Panel {
     });
   }
 
+  private appendTextWithLinks(target: HTMLElement, text: string): void {
+    for (const seg of extractLinksFromText(text)) {
+      if (seg.kind === 'text') {
+        for (const m of splitMentionsInText(seg.text, this.me)) {
+          if (m.kind === 'mention' && m.isSelf) {
+            const span = document.createElement('span');
+            span.className = 'cs-chat-mention-self';
+            span.textContent = m.text;
+            target.appendChild(span);
+          } else {
+            target.appendChild(document.createTextNode(m.text));
+          }
+        }
+      } else {
+        const a = document.createElement('a');
+        a.className = 'cs-chat-link';
+        a.href = seg.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = seg.display;
+        target.appendChild(a);
+      }
+    }
+  }
+
+  private fetchYouTubeMeta(id: string): Promise<{ title: string; author: string } | null> {
+    let p = this.ytMetaCache.get(id);
+    if (!p) {
+      p = (async () => {
+        try {
+          const res = await fetch(`${this.httpBase}/yt-meta?v=${encodeURIComponent(id)}`);
+          if (!res.ok) return null;
+          const data = (await res.json()) as { title?: unknown; author?: unknown };
+          const title = typeof data.title === 'string' ? data.title.trim() : '';
+          const author = typeof data.author === 'string' ? data.author.trim() : '';
+          return title ? { title, author } : null;
+        } catch {
+          return null;
+        }
+      })();
+      this.ytMetaCache.set(id, p);
+    }
+    return p;
+  }
+
+  private playSvgIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('viewBox', '0 0 18 18');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const tri = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    tri.setAttribute('d', 'M5 3.6l9.5 5.4L5 14.4V3.6z');
+    tri.setAttribute('fill', 'currentColor');
+    svg.appendChild(tri);
+    return svg;
+  }
+
+  private buildImagePreview(url: string, container: HTMLElement): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cs-img-preview';
+    btn.title = 'Увеличить изображение';
+    btn.setAttribute('aria-label', 'Открыть изображение');
+
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = 'Изображение из чата';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      if (this.stickToBottom) this.scrollChatToBottom();
+    };
+    img.onerror = () => {
+      btn.remove();
+      if (container.childElementCount === 0) container.remove();
+    };
+
+    btn.appendChild(img);
+    btn.onclick = () => this.openImageModal(url);
+    return btn;
+  }
+
+  private buildYouTubePreview(video: YouTubeLinkInfo): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'cs-yt-card';
+
+    const mediaSlot = document.createElement('div');
+
+    const meta = document.createElement('div');
+    meta.className = 'cs-yt-meta';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'cs-yt-title';
+    titleEl.textContent = 'YouTube видео';
+
+    const authorEl = document.createElement('div');
+    authorEl.className = 'cs-yt-author';
+    authorEl.style.display = 'none';
+
+    const actions = document.createElement('div');
+    actions.className = 'cs-yt-actions';
+
+    const extLink = document.createElement('a');
+    extLink.className = 'cs-yt-ext';
+    extLink.href = video.watchUrl;
+    extLink.target = '_blank';
+    extLink.rel = 'noopener noreferrer';
+    extLink.textContent = 'Открыть на YouTube';
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'cs-yt-collapse';
+    collapseBtn.textContent = 'Свернуть';
+    collapseBtn.style.display = 'none';
+
+    actions.append(extLink, collapseBtn);
+    meta.append(titleEl, authorEl, actions);
+
+    const showThumbnail = (): void => {
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'cs-yt-thumb-wrap';
+      thumbWrap.onclick = () => showPlayer();
+
+      const thumb = document.createElement('img');
+      thumb.className = 'cs-yt-thumb';
+      thumb.src = `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+      thumb.alt = titleEl.textContent || 'YouTube превью';
+      thumb.loading = 'lazy';
+      thumb.decoding = 'async';
+      thumb.referrerPolicy = 'no-referrer';
+      thumb.onload = () => {
+        if (this.stickToBottom) this.scrollChatToBottom();
+      };
+
+      const badge = document.createElement('span');
+      badge.className = 'cs-yt-badge';
+      badge.textContent = 'YouTube';
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'cs-yt-play';
+      playBtn.setAttribute('aria-label', 'Воспроизвести видео');
+      playBtn.appendChild(this.playSvgIcon());
+
+      thumbWrap.append(thumb, badge, playBtn);
+      collapseBtn.style.display = 'none';
+      mediaSlot.replaceChildren(thumbWrap);
+    };
+
+    const showPlayer = (): void => {
+      const wrap = document.createElement('div');
+      wrap.className = 'cs-yt-player';
+      const frame = document.createElement('iframe');
+      frame.className = 'cs-yt-frame';
+      const startParam = video.startSec ? `&start=${video.startSec}` : '';
+      frame.src = `https://www.youtube-nocookie.com/embed/${video.id}?autoplay=1&rel=0${startParam}`;
+      frame.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+      frame.allowFullscreen = true;
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      frame.title = titleEl.textContent || 'YouTube видео';
+      wrap.appendChild(frame);
+      collapseBtn.style.display = 'inline-block';
+      mediaSlot.replaceChildren(wrap);
+      if (this.stickToBottom) this.scrollChatToBottom();
+    };
+
+    collapseBtn.onclick = () => showThumbnail();
+    showThumbnail();
+
+    void this.fetchYouTubeMeta(video.id).then((info) => {
+      if (!info || !card.isConnected) return;
+      titleEl.textContent = info.title;
+      const thumbImg = card.querySelector('.cs-yt-thumb') as HTMLImageElement | null;
+      if (thumbImg) thumbImg.alt = info.title;
+      if (info.author) {
+        authorEl.textContent = info.author;
+        authorEl.style.display = 'block';
+      }
+    });
+
+    card.append(mediaSlot, meta);
+    return card;
+  }
+
   private buildChatRow(item: ChatHistoryItem): HTMLElement {
     const row = document.createElement('div');
-    row.className = 'cs-chat-msg';
+    const mentioned = isUserMentionedInMessage(item, this.me);
+    row.className = mentioned ? 'cs-chat-msg is-mentioned' : 'cs-chat-msg';
 
     const time = formatChatTime(item.ts);
     if (time) {
@@ -908,7 +1254,7 @@ export class Panel {
     for (const e of emotes) {
       if (e.s < cursor) continue;
       if (e.s > cursor) {
-        textWrap.appendChild(document.createTextNode(cps.slice(cursor, e.s).join('')));
+        this.appendTextWithLinks(textWrap, cps.slice(cursor, e.s).join(''));
       }
       const code = cps.slice(e.s, e.s + e.l).join('');
       const img = document.createElement('img');
@@ -923,10 +1269,27 @@ export class Panel {
       cursor = e.s + e.l;
     }
     if (cursor < cps.length) {
-      textWrap.appendChild(document.createTextNode(cps.slice(cursor).join('')));
+      this.appendTextWithLinks(textWrap, cps.slice(cursor).join(''));
     }
 
     row.appendChild(textWrap);
+
+    const previews = collectMessagePreviews(item.text, item.emotes, 2);
+    if (previews.length > 0) {
+      const previewsEl = document.createElement('div');
+      previewsEl.className = 'cs-chat-previews';
+      for (const p of previews) {
+        if (p.kind === 'image') {
+          previewsEl.appendChild(this.buildImagePreview(p.url, previewsEl));
+        } else {
+          previewsEl.appendChild(this.buildYouTubePreview(p.video));
+        }
+      }
+      if (previewsEl.childElementCount > 0) {
+        row.appendChild(previewsEl);
+      }
+    }
+
     return row;
   }
 
@@ -1511,7 +1874,10 @@ export class Panel {
     });
 
     const modal = document.createElement('div');
-    modal.className = this.activeModal === 'admin' || this.activeModal === 'skins' ? 'cs-modal cs-modal-wide' : 'cs-modal';
+    modal.className =
+      this.activeModal === 'admin' || this.activeModal === 'skins' || this.activeModal === 'image'
+        ? 'cs-modal cs-modal-wide'
+        : 'cs-modal';
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
 
@@ -1520,10 +1886,43 @@ export class Panel {
     else if (this.activeModal === 'blacklist') this.buildBlacklistModal(modal);
     else if (this.activeModal === 'character') this.buildCharacterModal(modal);
     else if (this.activeModal === 'admin') this.buildAdminModal(modal);
+    else if (this.activeModal === 'image') this.buildImageModal(modal);
 
     backdrop.appendChild(modal);
     this.modalHost.appendChild(backdrop);
     this.modalHost.style.display = 'block';
+  }
+
+  private buildImageModal(modal: HTMLElement): void {
+    const url = this.lightboxUrl;
+    if (!url) {
+      this.closeModal();
+      return;
+    }
+    modal.appendChild(this.buildHeader('Изображение'));
+
+    const body = document.createElement('div');
+    body.className = 'cs-modal-body';
+    const wrap = document.createElement('div');
+    wrap.className = 'cs-lightbox-wrap';
+    const img = document.createElement('img');
+    img.className = 'cs-lightbox-img';
+    img.src = url;
+    img.alt = 'Просмотр изображения';
+    img.referrerPolicy = 'no-referrer';
+    wrap.appendChild(img);
+    body.appendChild(wrap);
+
+    const footer = document.createElement('div');
+    footer.className = 'cs-modal-footer';
+    const openLink = document.createElement('a');
+    openLink.className = 'cs-btn cs-btn-ghost';
+    openLink.href = url;
+    openLink.target = '_blank';
+    openLink.rel = 'noopener noreferrer';
+    openLink.textContent = 'Открыть оригинал';
+    footer.append(openLink, this.button('Закрыть', () => this.closeModal(), 'primary'));
+    modal.append(body, footer);
   }
 
   private buildHeader(title: string, meta?: string): HTMLElement {

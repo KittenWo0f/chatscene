@@ -141,6 +141,7 @@ export interface ChatHistoryItem {
   emotes?: BubbleEmote[];
   color?: string;
   role?: ChatRole;
+  replyTo?: string;
   ts: number;
 }
 
@@ -341,6 +342,10 @@ function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
   if (m.role !== undefined) {
     if (!isChatRole(m.role)) return null;
     out.role = m.role;
+  }
+  if (m.replyTo !== undefined) {
+    if (typeof m.replyTo !== 'string' || m.replyTo.length === 0 || m.replyTo.length > 64) return null;
+    out.replyTo = m.replyTo.toLowerCase();
   }
   if (m.emotes !== undefined) {
     if (!Array.isArray(m.emotes) || m.emotes.length > 200) return null;
