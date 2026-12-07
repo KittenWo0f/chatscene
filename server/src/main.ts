@@ -230,6 +230,9 @@ async function main(): Promise<void> {
         .catch(() => undefined);
     },
     move: (user, x, y) => world.moveCharacter({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
+    moveDirection: (user, x, y) => world.moveCharacterInDirection({
+      userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now(),
+    }),
     throwSnowball: (user, x, y) => world.throwSnowball({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
     chatMsgsPer10s: config.limits.user_msgs_per_10s,
     ...(authEnabled

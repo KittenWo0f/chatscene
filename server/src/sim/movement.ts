@@ -233,6 +233,29 @@ export function stepToward(loc: Location, pos: Vec2, target: Vec2, dist: number)
   return stepDirect(loc, pos, target, dist);
 }
 
+/** Движение по направлению ввода. У препятствия скользит вдоль него, если нажата диагональ. */
+export function stepInDirection(loc: Location, pos: Vec2, direction: Vec2, dist: number): StepResult {
+  const count = Math.ceil(dist / CLEARANCE);
+  if (count < 1) return { pos, moved: false };
+  const dx = (direction.x * dist) / count;
+  const dy = (direction.y * dist) / count;
+  let next = pos;
+  for (let i = 0; i < count; i++) {
+    const direct = { x: next.x + dx, y: next.y + dy };
+    if (hasLineOfSight(loc, next, direct)) {
+      next = direct;
+      continue;
+    }
+    if (dx === 0 || dy === 0) break;
+    const slideX = { x: direct.x, y: next.y };
+    const slideY = { x: next.x, y: direct.y };
+    if (hasLineOfSight(loc, next, slideX)) next = slideX;
+    else if (hasLineOfSight(loc, next, slideY)) next = slideY;
+    else break;
+  }
+  return { pos: next, moved: next.x !== pos.x || next.y !== pos.y };
+}
+
 /** Ближайшая к точке проходимая позиция: сдвиг к `toward`, пока не станет проходимой. */
 export function clampToWalkable(loc: Location, p: Vec2, toward: Vec2): Vec2 {
   if (isWalkable(loc, p)) return p;

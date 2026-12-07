@@ -23,6 +23,7 @@ export interface ClientHandlerDeps {
   onAuthenticated?: (userId: string) => void;
   /** Перемещение своего персонажа кликом по сцене. */
   move?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
+  moveDirection?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Бросок снежка на зимней локации. */
   throwSnowball?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Отправка сообщения в чат Twitch от имени пользователя. */
@@ -196,6 +197,10 @@ export class ClientHandler {
       }
       if (!tryConsume(b, now)) return;
       this.d.move?.(c.session, msg.x, msg.y);
+      return;
+    }
+    if (msg.type === 'moveDirection') {
+      this.d.moveDirection?.(c.session, msg.x, msg.y);
       return;
     }
     if (msg.type === 'snowball') {

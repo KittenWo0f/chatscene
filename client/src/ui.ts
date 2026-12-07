@@ -2542,7 +2542,7 @@ export class Panel {
       const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
       const hint = document.createElement('div');
       hint.className = 'cs-snow-hint';
-      hint.textContent = isCoarse ? 'Тап — снежок · Удержание — идти' : 'ЛКМ — снежок · ПКМ — идти';
+      hint.textContent = isCoarse ? 'Тап — снежок · Удержание — идти' : 'ЛКМ — снежок · ПКМ или WASD — идти';
       this.snowWrap.appendChild(hint);
     }
 
