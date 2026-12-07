@@ -10,13 +10,31 @@ export interface YouTubeLinkInfo {
   watchUrl: string;
 }
 
+export interface TweetLinkInfo {
+  id: string;
+  user: string;
+  url: string;
+}
+
+export interface TelegramPostInfo {
+  channel: string;
+  postId: string;
+  url: string;
+}
+
 export type ChatPreview =
   | { kind: 'youtube'; video: YouTubeLinkInfo }
+  | { kind: 'tweet'; tweet: TweetLinkInfo }
+  | { kind: 'telegram'; post: TelegramPostInfo }
   | { kind: 'image'; url: string }
   | { kind: 'probe'; url: string };
 
 const URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const TWEET_USER_RE = /^[A-Za-z0-9_]{1,32}$/;
+const TWEET_ID_RE = /^\d{1,25}$/;
+const TG_CHANNEL_RE = /^[A-Za-z][A-Za-z0-9_]{3,63}$/;
+const TG_POST_ID_RE = /^\d{1,12}$/;
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
 
 const YOUTUBE_HOSTS = new Set([
@@ -28,6 +46,33 @@ const YOUTUBE_HOSTS = new Set([
   'www.youtu.be',
   'youtube-nocookie.com',
   'www.youtube-nocookie.com',
+]);
+
+const TWEET_HOSTS = new Set([
+  'x.com',
+  'www.x.com',
+  'mobile.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'mobile.twitter.com',
+  'fxtwitter.com',
+  'www.fxtwitter.com',
+  'vxtwitter.com',
+  'www.vxtwitter.com',
+  'fixupx.com',
+  'www.fixupx.com',
+  'fixvx.com',
+  'www.fixvx.com',
+  'twittpr.com',
+]);
+
+const TELEGRAM_HOSTS = new Set([
+  't.me',
+  'www.t.me',
+  'telegram.me',
+  'www.telegram.me',
+  'telegram.dog',
+  'www.telegram.dog',
 ]);
 
 const DIRECT_IMAGE_HOSTS = new Set([
@@ -148,6 +193,76 @@ export function parseYouTubeLink(rawUrl: string): YouTubeLinkInfo | null {
   return startSec ? { id, startSec, watchUrl } : { id, watchUrl };
 }
 
+/** Извлекает данные твита X/Twitter из ссылки вида x.com/<user>/status/<id>. */
+export function parseTweetLink(rawUrl: string): TweetLinkInfo | null {
+  const u = normalizeHttpUrl(rawUrl);
+  if (!u) return null;
+  const host = u.hostname.toLowerCase();
+  if (!TWEET_HOSTS.has(host)) return null;
+
+  const parts = u.pathname.split('/').filter(Boolean);
+  let user: string | null = null;
+  let id: string | null = null;
+
+  if (
+    parts.length >= 4 &&
+    parts[0]!.toLowerCase() === 'i' &&
+    parts[1]!.toLowerCase() === 'web' &&
+    (parts[2]!.toLowerCase() === 'status' || parts[2]!.toLowerCase() === 'statuses')
+  ) {
+    user = 'i';
+    id = parts[3] ?? null;
+  } else if (parts.length >= 3 && (parts[1]!.toLowerCase() === 'status' || parts[1]!.toLowerCase() === 'statuses')) {
+    user = parts[0] ?? null;
+    id = parts[2] ?? null;
+  }
+
+  if (!user || !id || !TWEET_USER_RE.test(user) || !TWEET_ID_RE.test(id)) return null;
+  const url = user === 'i' ? `https://x.com/i/web/status/${id}` : `https://x.com/${user}/status/${id}`;
+  return { id, user, url };
+}
+
+const TELEGRAM_RESERVED_PATHS = new Set([
+  'c',
+  's',
+  'share',
+  'iv',
+  'addstickers',
+  'addemoji',
+  'addtheme',
+  'joinchat',
+  'proxy',
+  'socks',
+  'setlanguage',
+  'bg',
+]);
+
+/** Извлекает данные публичного поста Telegram из ссылки вида t.me/<channel>/<postId> или t.me/s/<channel>/<postId>. */
+export function parseTelegramPostLink(rawUrl: string): TelegramPostInfo | null {
+  const u = normalizeHttpUrl(rawUrl);
+  if (!u) return null;
+  const host = u.hostname.toLowerCase();
+  if (!TELEGRAM_HOSTS.has(host)) return null;
+
+  const parts = u.pathname.split('/').filter(Boolean);
+  let channel: string | null = null;
+  let postId: string | null = null;
+
+  if (parts.length >= 3 && parts[0]!.toLowerCase() === 's') {
+    channel = parts[1] ?? null;
+    postId = parts[2] ?? null;
+  } else if (parts.length >= 2) {
+    const first = parts[0]!.toLowerCase();
+    if (!TELEGRAM_RESERVED_PATHS.has(first)) {
+      channel = parts[0] ?? null;
+      postId = parts[1] ?? null;
+    }
+  }
+
+  if (!channel || !postId || !TG_CHANNEL_RE.test(channel) || !TG_POST_ID_RE.test(postId)) return null;
+  return { channel, postId, url: `https://t.me/${channel}/${postId}` };
+}
+
 /** Проверяет, ведёт ли HTTPS-ссылка на изображение (не дублируя CDN эмоутов). */
 export function parseImageLink(rawUrl: string): string | null {
   const u = normalizeHttpUrl(rawUrl);
@@ -176,7 +291,7 @@ export function parseImageLink(rawUrl: string): string | null {
   return null;
 }
 
-/** Собирает уникальные превью картинок и YouTube-роликов из текстовых фрагментов сообщения. */
+/** Собирает уникальные превью картинок, YouTube-роликов, твитов и постов Telegram из сообщения. */
 export function collectMessagePreviews(
   text: string,
   emotes?: readonly BubbleEmote[],
@@ -198,6 +313,8 @@ export function collectMessagePreviews(
 
   const out: ChatPreview[] = [];
   const seenYt = new Set<string>();
+  const seenTweet = new Set<string>();
+  const seenTg = new Set<string>();
   const seenImg = new Set<string>();
 
   for (const chunk of plainChunks) {
@@ -208,6 +325,25 @@ export function collectMessagePreviews(
         if (!seenYt.has(yt.id)) {
           seenYt.add(yt.id);
           out.push({ kind: 'youtube', video: yt });
+          if (out.length >= maxPreviews) return out;
+        }
+        continue;
+      }
+      const tweet = parseTweetLink(seg.url);
+      if (tweet) {
+        if (!seenTweet.has(tweet.id)) {
+          seenTweet.add(tweet.id);
+          out.push({ kind: 'tweet', tweet });
+          if (out.length >= maxPreviews) return out;
+        }
+        continue;
+      }
+      const tg = parseTelegramPostLink(seg.url);
+      if (tg) {
+        const key = `${tg.channel.toLowerCase()}/${tg.postId}`;
+        if (!seenTg.has(key)) {
+          seenTg.add(key);
+          out.push({ kind: 'telegram', post: tg });
           if (out.length >= maxPreviews) return out;
         }
         continue;
@@ -231,7 +367,10 @@ export function collectMessagePreviews(
         isAllowedEmoteUrl(seg.url) ||
         hostname === 'static-cdn.jtvnw.net' ||
         hostname === 'cdn.7tv.app' ||
-        hostname === 'cdn.betterttv.net'
+        hostname === 'cdn.betterttv.net' ||
+        YOUTUBE_HOSTS.has(hostname) ||
+        TWEET_HOSTS.has(hostname) ||
+        TELEGRAM_HOSTS.has(hostname)
       ) {
         continue;
       }

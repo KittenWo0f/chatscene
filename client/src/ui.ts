@@ -16,7 +16,13 @@ import {
 } from '@chatscene/shared';
 import type { BlacklistEntry } from './blacklist.js';
 import { createBadgeElement, resolveBadgeMeta, resolveDisplayBadges } from './chatBadges.js';
-import { collectMessagePreviews, extractLinksFromText, type YouTubeLinkInfo } from './linkPreview.js';
+import {
+  collectMessagePreviews,
+  extractLinksFromText,
+  type TelegramPostInfo,
+  type TweetLinkInfo,
+  type YouTubeLinkInfo,
+} from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
 import { drawRoleOnPreview } from './roleBadges.js';
 
@@ -284,6 +290,60 @@ function formatChatTime(ts: number): string {
   }
 }
 
+interface TweetPreviewMeta {
+  id: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar?: string;
+  text: string;
+  createdAt?: string;
+  images: string[];
+  hasVideo?: boolean;
+  replies?: number;
+  retweets?: number;
+  likes?: number;
+  quote?: {
+    authorName: string;
+    authorHandle: string;
+    text: string;
+  };
+}
+
+interface TelegramPreviewMeta {
+  channel: string;
+  postId: string;
+  authorName: string;
+  authorAvatar?: string;
+  text: string;
+  createdAt?: string;
+  views?: string;
+  images: string[];
+  hasVideo?: boolean;
+}
+
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(n);
+}
+
+function formatPostDate(raw?: string): string {
+  if (!raw) return '';
+  const ts = Date.parse(raw);
+  if (!Number.isFinite(ts)) return raw;
+  try {
+    const d = new Date(ts);
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'short',
+      ...(sameYear ? {} : { year: 'numeric' }),
+    });
+  } catch {
+    return '';
+  }
+}
+
 interface EmojiChoice {
   char: string;
   label: string;
@@ -375,6 +435,8 @@ export class Panel {
 
   private readonly httpBase: string;
   private readonly ytMetaCache = new Map<string, Promise<{ title: string; author: string } | null>>();
+  private readonly tweetMetaCache = new Map<string, Promise<TweetPreviewMeta | null>>();
+  private readonly tgMetaCache = new Map<string, Promise<TelegramPreviewMeta | null>>();
   private readonly imgProbeCache = new Map<string, Promise<{ isImage: boolean; url?: string }>>();
 
   private drawerOpen = false;
@@ -1280,6 +1342,92 @@ export class Panel {
     return p;
   }
 
+  private fetchTweetMeta(tweet: TweetLinkInfo): Promise<TweetPreviewMeta | null> {
+    let p = this.tweetMetaCache.get(tweet.id);
+    if (!p) {
+      p = (async () => {
+        try {
+          const res = await fetch(
+            `${this.httpBase}/tweet-meta?u=${encodeURIComponent(tweet.user)}&id=${encodeURIComponent(tweet.id)}`,
+          );
+          if (!res.ok) return null;
+          const data = (await res.json()) as Partial<TweetPreviewMeta>;
+          const text = typeof data.text === 'string' ? data.text.trim() : '';
+          const images = Array.isArray(data.images)
+            ? data.images.filter((u): u is string => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 4)
+            : [];
+          if (!text && images.length === 0) return null;
+          return {
+            id: tweet.id,
+            authorName: typeof data.authorName === 'string' && data.authorName.trim() ? data.authorName.trim() : `@${tweet.user}`,
+            authorHandle: typeof data.authorHandle === 'string' ? data.authorHandle.trim() : tweet.user !== 'i' ? tweet.user : '',
+            ...(typeof data.authorAvatar === 'string' && /^https:\/\//i.test(data.authorAvatar)
+              ? { authorAvatar: data.authorAvatar }
+              : {}),
+            text,
+            ...(typeof data.createdAt === 'string' ? { createdAt: data.createdAt } : {}),
+            images,
+            ...(data.hasVideo ? { hasVideo: true } : {}),
+            ...(typeof data.replies === 'number' ? { replies: data.replies } : {}),
+            ...(typeof data.retweets === 'number' ? { retweets: data.retweets } : {}),
+            ...(typeof data.likes === 'number' ? { likes: data.likes } : {}),
+            ...(data.quote && typeof data.quote.text === 'string' && data.quote.text.trim()
+              ? {
+                  quote: {
+                    authorName: typeof data.quote.authorName === 'string' ? data.quote.authorName : '',
+                    authorHandle: typeof data.quote.authorHandle === 'string' ? data.quote.authorHandle : '',
+                    text: data.quote.text.trim(),
+                  },
+                }
+              : {}),
+          };
+        } catch {
+          return null;
+        }
+      })();
+      this.tweetMetaCache.set(tweet.id, p);
+    }
+    return p;
+  }
+
+  private fetchTelegramMeta(post: TelegramPostInfo): Promise<TelegramPreviewMeta | null> {
+    const key = `${post.channel.toLowerCase()}/${post.postId}`;
+    let p = this.tgMetaCache.get(key);
+    if (!p) {
+      p = (async () => {
+        try {
+          const res = await fetch(
+            `${this.httpBase}/tg-meta?c=${encodeURIComponent(post.channel)}&p=${encodeURIComponent(post.postId)}`,
+          );
+          if (!res.ok) return null;
+          const data = (await res.json()) as Partial<TelegramPreviewMeta>;
+          const text = typeof data.text === 'string' ? data.text.trim() : '';
+          const images = Array.isArray(data.images)
+            ? data.images.filter((u): u is string => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 4)
+            : [];
+          if (!text && images.length === 0 && !data.hasVideo) return null;
+          return {
+            channel: post.channel,
+            postId: post.postId,
+            authorName: typeof data.authorName === 'string' && data.authorName.trim() ? data.authorName.trim() : post.channel,
+            ...(typeof data.authorAvatar === 'string' && /^https:\/\//i.test(data.authorAvatar)
+              ? { authorAvatar: data.authorAvatar }
+              : {}),
+            text,
+            ...(typeof data.createdAt === 'string' ? { createdAt: data.createdAt } : {}),
+            ...(typeof data.views === 'string' && data.views.trim() ? { views: data.views.trim() } : {}),
+            images,
+            ...(data.hasVideo ? { hasVideo: true } : {}),
+          };
+        } catch {
+          return null;
+        }
+      })();
+      this.tgMetaCache.set(key, p);
+    }
+    return p;
+  }
+
   private startReply(item: ChatHistoryItem): void {
     if (!this.me?.canChat) return;
     this.replyingTo = {
@@ -1470,6 +1618,318 @@ export class Panel {
     return card;
   }
 
+  private xSvgIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute(
+      'd',
+      'M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z',
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
+  private telegramSvgIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute(
+      'd',
+      'M21.9 4.6c.3-1.2-.8-2.2-2-1.7L2.8 9.6c-1.2.5-1.1 2.2.1 2.6l4.4 1.4 1.7 5.4c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9L21.9 4.6zm-5.2 3.1-7.4 6.6-.3 3.2-1.1-3.6 8.8-6.2z',
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
+  private buildSocialCard(opts: {
+    platform: 'x' | 'tg';
+    url: string;
+    initialTitle: string;
+    initialSub: string;
+    linkLabel: string;
+  }): {
+    card: HTMLElement;
+    apply: (data: {
+      authorName: string;
+      authorSub: string;
+      authorAvatar?: string;
+      text: string;
+      images: string[];
+      hasVideo?: boolean;
+      dateText?: string;
+      statsText?: string;
+      quote?: { authorName: string; authorHandle: string; text: string };
+    }) => void;
+    markUnavailable: () => void;
+  } {
+    const card = document.createElement('div');
+    card.className = `cs-social-card ${opts.platform === 'x' ? 'is-x' : 'is-tg'}`;
+
+    const head = document.createElement('div');
+    head.className = 'cs-social-head';
+
+    const avatarSlot = document.createElement('div');
+    avatarSlot.className = 'cs-social-avatar-fallback';
+    avatarSlot.appendChild(opts.platform === 'x' ? this.xSvgIcon() : this.telegramSvgIcon());
+
+    const authorCol = document.createElement('div');
+    authorCol.className = 'cs-social-author-col';
+
+    const authorNameEl = document.createElement('div');
+    authorNameEl.className = 'cs-social-author-name';
+    authorNameEl.textContent = opts.initialTitle;
+
+    const authorSubEl = document.createElement('div');
+    authorSubEl.className = 'cs-social-author-sub';
+    authorSubEl.textContent = opts.initialSub;
+    authorSubEl.style.display = opts.initialSub ? 'block' : 'none';
+
+    authorCol.append(authorNameEl, authorSubEl);
+
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'cs-social-platform';
+    badgeEl.appendChild(opts.platform === 'x' ? this.xSvgIcon() : this.telegramSvgIcon());
+
+    head.append(avatarSlot, authorCol, badgeEl);
+
+    const textEl = document.createElement('div');
+    textEl.className = 'cs-social-text is-loading';
+    textEl.textContent = 'Загрузка предпросмотра...';
+
+    const extraSlot = document.createElement('div');
+    extraSlot.className = 'cs-social-extra';
+    extraSlot.style.display = 'none';
+
+    const foot = document.createElement('div');
+    foot.className = 'cs-social-foot';
+
+    const metaEl = document.createElement('span');
+    metaEl.className = 'cs-social-meta';
+    metaEl.style.display = 'none';
+
+    const extLink = document.createElement('a');
+    extLink.className = 'cs-social-ext';
+    extLink.href = opts.url;
+    extLink.target = '_blank';
+    extLink.rel = 'noopener noreferrer';
+    extLink.textContent = opts.linkLabel;
+
+    foot.append(metaEl, extLink);
+    card.append(head, textEl, extraSlot, foot);
+
+    const apply: ReturnType<Panel['buildSocialCard']>['apply'] = (data) => {
+      if (!card.isConnected) return;
+
+      authorNameEl.textContent = data.authorName || opts.initialTitle;
+      if (data.authorSub) {
+        authorSubEl.textContent = data.authorSub;
+        authorSubEl.style.display = 'block';
+      } else {
+        authorSubEl.style.display = 'none';
+      }
+
+      if (data.authorAvatar) {
+        const av = document.createElement('img');
+        av.className = 'cs-social-avatar';
+        av.src = data.authorAvatar;
+        av.alt = data.authorName || opts.initialTitle;
+        av.loading = 'lazy';
+        av.decoding = 'async';
+        av.referrerPolicy = 'no-referrer';
+        av.onerror = () => {
+          const fallback = document.createElement('div');
+          fallback.className = 'cs-social-avatar-fallback';
+          fallback.appendChild(opts.platform === 'x' ? this.xSvgIcon() : this.telegramSvgIcon());
+          av.replaceWith(fallback);
+        };
+        avatarSlot.replaceWith(av);
+      }
+
+      textEl.classList.remove('is-loading', 'is-muted');
+      const extraNodes: HTMLElement[] = [];
+
+      if (data.text) {
+        textEl.textContent = data.text;
+        textEl.style.display = 'block';
+        if (data.text.length > 260 || data.text.split('\n').length > 6) {
+          textEl.classList.add('is-clamped');
+          const expandBtn = document.createElement('button');
+          expandBtn.type = 'button';
+          expandBtn.className = 'cs-social-more';
+          expandBtn.textContent = 'Показать полностью';
+          expandBtn.onclick = () => {
+            const clamped = textEl.classList.toggle('is-clamped');
+            expandBtn.textContent = clamped ? 'Показать полностью' : 'Свернуть';
+            if (this.stickToBottom) this.scrollChatToBottom();
+          };
+          extraNodes.push(expandBtn);
+        }
+      } else {
+        textEl.style.display = 'none';
+      }
+
+      if (data.quote) {
+        const qBox = document.createElement('div');
+        qBox.className = 'cs-social-quote';
+        const qHead = document.createElement('div');
+        qHead.className = 'cs-social-quote-author';
+        const qAuthor = data.quote.authorHandle
+          ? `${data.quote.authorName || ''} @${data.quote.authorHandle}`.trim()
+          : data.quote.authorName;
+        qHead.textContent = qAuthor || 'Цитата';
+        const qText = document.createElement('div');
+        qText.className = 'cs-social-quote-text';
+        qText.textContent = data.quote.text;
+        qBox.append(qHead, qText);
+        extraNodes.push(qBox);
+      }
+
+      if (data.images.length > 0) {
+        const grid = document.createElement('div');
+        grid.className = 'cs-social-media';
+        grid.dataset.count = String(Math.min(data.images.length, 4));
+        for (let i = 0; i < data.images.length; i++) {
+          const imgUrl = data.images[i]!;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cs-social-media-btn';
+          btn.title = 'Увеличить изображение';
+          btn.setAttribute('aria-label', 'Открыть изображение');
+          btn.onclick = () => this.openImageModal(imgUrl);
+
+          const img = document.createElement('img');
+          img.src = imgUrl;
+          img.alt = 'Медиа из поста';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.referrerPolicy = 'no-referrer';
+          img.onload = () => {
+            if (this.stickToBottom) this.scrollChatToBottom();
+          };
+          img.onerror = () => {
+            btn.remove();
+            if (grid.childElementCount === 0) grid.remove();
+            else grid.dataset.count = String(grid.childElementCount);
+          };
+
+          btn.appendChild(img);
+          if (data.hasVideo && i === 0) {
+            const vBadge = document.createElement('span');
+            vBadge.className = 'cs-social-video-pill';
+            vBadge.textContent = '▶ Видео';
+            btn.appendChild(vBadge);
+          }
+          grid.appendChild(btn);
+        }
+        extraNodes.push(grid);
+      } else if (data.hasVideo) {
+        const vNote = document.createElement('div');
+        vNote.className = 'cs-social-video-note';
+        vNote.textContent = '▶ Видео в посте';
+        extraNodes.push(vNote);
+      }
+
+      if (extraNodes.length > 0) {
+        extraSlot.replaceChildren(...extraNodes);
+        extraSlot.style.display = 'flex';
+      } else {
+        extraSlot.style.display = 'none';
+      }
+
+      const metaParts = [data.dateText, data.statsText].filter((s): s is string => Boolean(s));
+      if (metaParts.length > 0) {
+        metaEl.textContent = metaParts.join(' · ');
+        metaEl.style.display = 'inline';
+      } else {
+        metaEl.style.display = 'none';
+      }
+
+      if (this.stickToBottom) this.scrollChatToBottom();
+    };
+
+    const markUnavailable = (): void => {
+      if (!card.isConnected) return;
+      textEl.classList.remove('is-loading');
+      textEl.classList.add('is-muted');
+      textEl.textContent = 'Не удалось загрузить содержимое поста';
+      extraSlot.style.display = 'none';
+    };
+
+    return { card, apply, markUnavailable };
+  }
+
+  private buildTweetPreview(tweet: TweetLinkInfo): HTMLElement {
+    const handle = tweet.user !== 'i' ? `@${tweet.user}` : '';
+    const view = this.buildSocialCard({
+      platform: 'x',
+      url: tweet.url,
+      initialTitle: handle || 'Пост на X',
+      initialSub: handle ? 'X / Twitter' : '',
+      linkLabel: 'Открыть на X',
+    });
+
+    void this.fetchTweetMeta(tweet).then((meta) => {
+      if (!meta) {
+        view.markUnavailable();
+        return;
+      }
+      const statParts: string[] = [];
+      if (typeof meta.likes === 'number' && meta.likes > 0) statParts.push(`♥ ${formatCompactCount(meta.likes)}`);
+      if (typeof meta.retweets === 'number' && meta.retweets > 0) statParts.push(`↻ ${formatCompactCount(meta.retweets)}`);
+      view.apply({
+        authorName: meta.authorName,
+        authorSub: meta.authorHandle ? `@${meta.authorHandle}` : '',
+        authorAvatar: meta.authorAvatar,
+        text: meta.text,
+        images: meta.images,
+        hasVideo: meta.hasVideo,
+        dateText: formatPostDate(meta.createdAt),
+        statsText: statParts.join('  '),
+        quote: meta.quote,
+      });
+    });
+
+    return view.card;
+  }
+
+  private buildTelegramPreview(post: TelegramPostInfo): HTMLElement {
+    const view = this.buildSocialCard({
+      platform: 'tg',
+      url: post.url,
+      initialTitle: post.channel,
+      initialSub: `t.me/${post.channel}/${post.postId}`,
+      linkLabel: 'Открыть в Telegram',
+    });
+
+    void this.fetchTelegramMeta(post).then((meta) => {
+      if (!meta) {
+        view.markUnavailable();
+        return;
+      }
+      view.apply({
+        authorName: meta.authorName,
+        authorSub: `@${meta.channel}`,
+        authorAvatar: meta.authorAvatar,
+        text: meta.text,
+        images: meta.images,
+        hasVideo: meta.hasVideo,
+        dateText: formatPostDate(meta.createdAt),
+        statsText: meta.views ? `👁 ${meta.views}` : '',
+      });
+    });
+
+    return view.card;
+  }
+
   private buildChatRow(item: ChatHistoryItem): HTMLElement {
     const row = document.createElement('div');
     const mentioned = isUserMentionedInMessage(item, this.me);
@@ -1590,6 +2050,10 @@ export class Panel {
           previewsEl.appendChild(this.buildImagePreview(p.url, previewsEl));
         } else if (p.kind === 'youtube') {
           previewsEl.appendChild(this.buildYouTubePreview(p.video));
+        } else if (p.kind === 'tweet') {
+          previewsEl.appendChild(this.buildTweetPreview(p.tweet));
+        } else if (p.kind === 'telegram') {
+          previewsEl.appendChild(this.buildTelegramPreview(p.post));
         } else {
           pendingProbes++;
           const slot = document.createElement('span');

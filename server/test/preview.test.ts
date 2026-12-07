@@ -2,11 +2,14 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { createImageCheckHandler, isBlockedIp } from '../src/preview/imageCheck.js';
+import { createTelegramMetaHandler, createTweetMetaHandler } from '../src/preview/social.js';
 import { createYouTubeMetaHandler } from '../src/preview/youtube.js';
 import {
   collectMessagePreviews,
   extractLinksFromText,
   parseImageLink,
+  parseTelegramPostLink,
+  parseTweetLink,
   parseYouTubeLink,
 } from '../../client/src/linkPreview.js';
 
@@ -213,5 +216,204 @@ describe('createImageCheckHandler', () => {
     const html = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('https://example.com/page'));
     expect(html.status).toBe(200);
     expect(JSON.parse(html.body.toString('utf8'))).toEqual({ isImage: false });
+  });
+});
+
+describe('social link previews (X.com & Telegram)', () => {
+  it('распознаёт ссылки X/Twitter и зеркала (fxtwitter, vxtwitter, /i/web/status)', () => {
+    expect(parseTweetLink('https://x.com/durov/status/1830123456789?s=20')).toEqual({
+      id: '1830123456789',
+      user: 'durov',
+      url: 'https://x.com/durov/status/1830123456789',
+    });
+    expect(parseTweetLink('https://twitter.com/OpenAI/status/1700000000000/photo/1')).toEqual({
+      id: '1700000000000',
+      user: 'OpenAI',
+      url: 'https://x.com/OpenAI/status/1700000000000',
+    });
+    expect(parseTweetLink('https://fxtwitter.com/jack/status/20')).toEqual({
+      id: '20',
+      user: 'jack',
+      url: 'https://x.com/jack/status/20',
+    });
+    expect(parseTweetLink('https://x.com/i/web/status/9988776655')).toEqual({
+      id: '9988776655',
+      user: 'i',
+      url: 'https://x.com/i/web/status/9988776655',
+    });
+    expect(parseTweetLink('https://x.com/durov')).toBeNull();
+  });
+
+  it('распознаёт публичные посты Telegram и игнорирует приватные/служебные ссылки', () => {
+    expect(parseTelegramPostLink('https://t.me/durov/345?single')).toEqual({
+      channel: 'durov',
+      postId: '345',
+      url: 'https://t.me/durov/345',
+    });
+    expect(parseTelegramPostLink('https://t.me/s/durov/345')).toEqual({
+      channel: 'durov',
+      postId: '345',
+      url: 'https://t.me/durov/345',
+    });
+    expect(parseTelegramPostLink('https://telegram.me/news_channel/1234')).toEqual({
+      channel: 'news_channel',
+      postId: '1234',
+      url: 'https://t.me/news_channel/1234',
+    });
+    expect(parseTelegramPostLink('https://t.me/c/1234567890/42')).toBeNull();
+    expect(parseTelegramPostLink('https://t.me/share/123')).toBeNull();
+  });
+
+  it('собирает превью твитов и Telegram без дублей и не отправляет их на probe', () => {
+    const previews = collectMessagePreviews(
+      'пост https://twitter.com/durov/status/123 https://x.com/durov/status/123 и https://t.me/s/durov/55',
+      undefined,
+      4,
+    );
+    expect(previews).toEqual([
+      { kind: 'tweet', tweet: { id: '123', user: 'durov', url: 'https://x.com/durov/status/123' } },
+      { kind: 'telegram', post: { channel: 'durov', postId: '55', url: 'https://t.me/durov/55' } },
+    ]);
+  });
+
+  it('createTweetMetaHandler парсит FxTwitter, кэширует и умеет fallback в oEmbed', async () => {
+    let calls = 0;
+    const fake = (async (url: string) => {
+      calls++;
+      if (url.startsWith('https://api.fxtwitter.com/durov/status/100')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            tweet: {
+              text: 'Привет из X!',
+              created_timestamp: 1730000000,
+              likes: 4200,
+              retweets: 310,
+              author: {
+                name: 'Pavel Durov',
+                screen_name: 'durov',
+                avatar_url: 'https://pbs.twimg.com/profile_images/1/ava.jpg',
+              },
+              media: {
+                photos: [{ url: 'https://pbs.twimg.com/media/abc.jpg' }],
+                videos: [{ thumbnail_url: 'https://pbs.twimg.com/ext_tw_video_thumb/1/img/v.jpg' }],
+              },
+              quote: {
+                text: 'Quoted post',
+                author: { name: 'Alice', screen_name: 'alice' },
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('https://api.fxtwitter.com/fallback/status/200')) {
+        return new Response('', { status: 500 });
+      }
+      if (url.startsWith('https://publish.twitter.com/oembed') && url.includes('fallback')) {
+        return new Response(
+          JSON.stringify({
+            author_name: 'Bob',
+            author_url: 'https://twitter.com/fallback',
+            html: '<blockquote><p>Line 1 &amp; &quot;2&quot;<br>Line 3</p></blockquote>',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const h = createTweetMetaHandler({ fetchFn: fake });
+
+    const bad = await runReq(h, 'GET', '/tweet-meta?u=bad-user!&id=100');
+    expect(bad.status).toBe(400);
+
+    const ok1 = await runReq(h, 'GET', '/tweet-meta?u=durov&id=100');
+    expect(ok1.status).toBe(200);
+    expect(JSON.parse(ok1.body.toString('utf8'))).toMatchObject({
+      id: '100',
+      authorName: 'Pavel Durov',
+      authorHandle: 'durov',
+      authorAvatar: 'https://pbs.twimg.com/profile_images/1/ava.jpg',
+      text: 'Привет из X!',
+      hasVideo: true,
+      likes: 4200,
+      retweets: 310,
+      images: [
+        'https://pbs.twimg.com/media/abc.jpg',
+        'https://pbs.twimg.com/ext_tw_video_thumb/1/img/v.jpg',
+      ],
+      quote: { authorName: 'Alice', authorHandle: 'alice', text: 'Quoted post' },
+    });
+
+    const okCached = await runReq(h, 'GET', '/tweet-meta?u=durov&id=100');
+    expect(okCached.status).toBe(200);
+    expect(calls).toBe(1);
+
+    const oembedRes = await runReq(h, 'GET', '/tweet-meta?u=fallback&id=200');
+    expect(oembedRes.status).toBe(200);
+    expect(JSON.parse(oembedRes.body.toString('utf8'))).toMatchObject({
+      authorName: 'Bob',
+      authorHandle: 'fallback',
+      text: 'Line 1 & "2"\nLine 3',
+      images: [],
+    });
+
+    const missing = await runReq(h, 'GET', '/tweet-meta?u=nobody&id=404');
+    expect(missing.status).toBe(404);
+  });
+
+  it('createTelegramMetaHandler парсит embed HTML Telegram, декодирует сущности и обрабатывает ошибки', async () => {
+    let calls = 0;
+    const sampleHtml = `
+      <div class="tgme_widget_message" data-post="durov/77">
+        <div class="tgme_widget_message_user"><i class="tgme_widget_message_user_photo"><img src="https://cdn4.cdn-telegram.org/file/ava.jpg"></i></div>
+        <a class="tgme_widget_message_owner_name"><span dir="auto">Durov&#39;s Channel</span></a>
+        <div class="tgme_widget_message_text js-message_text" dir="auto">Привет &amp; добро пожаловать!<br/><div>Вторая строка</div></div>
+        <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.cdn-telegram.org/file/photo1.jpg')"></a>
+        <div class="tgme_widget_message_video_player"><i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn4.cdn-telegram.org/file/vid.jpg')"></i></div>
+        <span class="tgme_widget_message_views">12.4K</span>
+        <time datetime="2026-01-02T12:00:00+00:00"></time>
+      </div>`;
+
+    const fake = (async (url: string) => {
+      calls++;
+      if (url.includes('/durov/77')) {
+        return new Response(sampleHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      if (url.includes('/missing/1')) {
+        return new Response('<div class="tgme_widget_message_error">Post not found</div>', { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const h = createTelegramMetaHandler({ fetchFn: fake });
+
+    const bad = await runReq(h, 'GET', '/tg-meta?c=ab&p=1');
+    expect(bad.status).toBe(400);
+
+    const ok1 = await runReq(h, 'GET', '/tg-meta?c=durov&p=77');
+    expect(ok1.status).toBe(200);
+    expect(JSON.parse(ok1.body.toString('utf8'))).toEqual({
+      channel: 'durov',
+      postId: '77',
+      authorName: "Durov's Channel",
+      authorAvatar: 'https://cdn4.cdn-telegram.org/file/ava.jpg',
+      text: 'Привет & добро пожаловать!\nВторая строка',
+      createdAt: '2026-01-02T12:00:00.000Z',
+      views: '12.4K',
+      images: [
+        'https://cdn4.cdn-telegram.org/file/photo1.jpg',
+        'https://cdn4.cdn-telegram.org/file/vid.jpg',
+      ],
+      hasVideo: true,
+    });
+
+    const okCached = await runReq(h, 'GET', '/tg-meta?c=durov&p=77');
+    expect(okCached.status).toBe(200);
+    expect(calls).toBe(1);
+
+    const notFound = await runReq(h, 'GET', '/tg-meta?c=missing&p=1');
+    expect(notFound.status).toBe(404);
   });
 });

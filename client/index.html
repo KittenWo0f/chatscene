@@ -1044,6 +1044,263 @@
         color: var(--cs-text);
       }
 
+      .cs-social-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        width: 100%;
+        max-width: min(var(--cs-preview-max), 100%);
+        padding: 8px 10px;
+        border: 1px solid var(--cs-border);
+        border-left: 3px solid #94a3b8;
+        border-radius: 8px;
+        background: rgba(15, 18, 26, 0.84);
+        overflow: hidden;
+      }
+
+      .cs-social-card.is-x {
+        border-left-color: #e2e8f0;
+      }
+
+      .cs-social-card.is-tg {
+        border-left-color: #38bdf8;
+      }
+
+      .cs-social-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .cs-social-avatar,
+      .cs-social-avatar-fallback {
+        width: 26px;
+        height: 26px;
+        border-radius: 999px;
+        flex-shrink: 0;
+      }
+
+      .cs-social-avatar {
+        object-fit: cover;
+        background: rgba(255, 255, 255, 0.08);
+      }
+
+      .cs-social-avatar-fallback {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--cs-text);
+      }
+
+      .cs-social-card.is-tg .cs-social-avatar-fallback {
+        background: rgba(56, 189, 248, 0.16);
+        color: #7dd3fc;
+      }
+
+      .cs-social-author-col {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .cs-social-author-name {
+        font: 600 12.5px/1.25 var(--cs-font);
+        color: var(--cs-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .cs-social-author-sub {
+        font: 500 11px/1.2 var(--cs-font);
+        color: var(--cs-text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .cs-social-platform {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        color: var(--cs-text-muted);
+        opacity: 0.85;
+      }
+
+      .cs-social-card.is-x .cs-social-platform {
+        color: #e2e8f0;
+      }
+
+      .cs-social-card.is-tg .cs-social-platform {
+        color: #38bdf8;
+      }
+
+      .cs-social-text {
+        font: 400 12.5px/1.4 var(--cs-font);
+        color: var(--cs-text);
+        white-space: pre-wrap;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+
+      .cs-social-text.is-loading,
+      .cs-social-text.is-muted {
+        font-size: 11.5px;
+        color: var(--cs-text-muted);
+      }
+
+      .cs-social-text.is-clamped {
+        display: -webkit-box;
+        -webkit-line-clamp: 6;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .cs-social-extra {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .cs-social-more {
+        align-self: flex-start;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: #c4b5fd;
+        font: 500 11.5px/1.2 var(--cs-font);
+        cursor: pointer;
+      }
+
+      .cs-social-more:hover {
+        text-decoration: underline;
+      }
+
+      .cs-social-quote {
+        padding: 6px 8px;
+        border: 1px solid var(--cs-border);
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.035);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .cs-social-quote-author {
+        font: 600 11px/1.25 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-social-quote-text {
+        font: 400 11.5px/1.35 var(--cs-font);
+        color: var(--cs-text);
+        white-space: pre-wrap;
+        word-break: break-word;
+        display: -webkit-box;
+        -webkit-line-clamp: 4;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .cs-social-media {
+        display: grid;
+        gap: 4px;
+        width: 100%;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+
+      .cs-social-media[data-count='1'] {
+        grid-template-columns: 1fr;
+      }
+
+      .cs-social-media[data-count='2'],
+      .cs-social-media[data-count='3'],
+      .cs-social-media[data-count='4'] {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .cs-social-media-btn {
+        position: relative;
+        display: block;
+        width: 100%;
+        padding: 0;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 5px;
+        background: rgba(10, 12, 18, 0.65);
+        overflow: hidden;
+        cursor: zoom-in;
+      }
+
+      .cs-social-media[data-count='1'] .cs-social-media-btn img {
+        display: block;
+        width: 100%;
+        max-height: min(calc(var(--cs-preview-max) * 0.72), 360px);
+        object-fit: cover;
+      }
+
+      .cs-social-media:not([data-count='1']) .cs-social-media-btn {
+        aspect-ratio: 16 / 10;
+      }
+
+      .cs-social-media:not([data-count='1']) .cs-social-media-btn img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .cs-social-video-pill {
+        position: absolute;
+        left: 6px;
+        bottom: 6px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgba(10, 12, 18, 0.82);
+        color: #f8fafc;
+        font: 600 10.5px/1.2 var(--cs-font);
+        pointer-events: none;
+      }
+
+      .cs-social-video-note {
+        font: 500 11.5px/1.25 var(--cs-font);
+        color: #cbd5e1;
+      }
+
+      .cs-social-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .cs-social-meta {
+        font: 500 11px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text-muted);
+      }
+
+      .cs-social-ext {
+        margin-left: auto;
+        font: 500 11.5px/1.2 var(--cs-font);
+        color: #c4b5fd;
+        text-decoration: none;
+      }
+
+      .cs-social-card.is-tg .cs-social-ext {
+        color: #7dd3fc;
+      }
+
+      .cs-social-ext:hover {
+        text-decoration: underline;
+      }
+
       .cs-chat-jump {
         position: absolute;
         left: 50%;
