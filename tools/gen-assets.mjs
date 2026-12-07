@@ -117,9 +117,74 @@ class Canvas {
   }
 }
 
-// ------------------------------------------------------------------ скины (Stardew-стиль 24x32)
-const FW = 24;
-const FH = 32;
+// ------------------------------------------------------------------ 2x HD пиксель-арт скелетные ассеты персонажей (rigScale = 0.5)
+const RIG_SCALE = 0.5;
+const OUTLINE = '#241614';
+
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+class PixelCanvas extends Canvas {
+  pxRoundRect(x, y, w, h, r, c) {
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const bx = w / 2 - rad;
+    const by = h / 2 - rad;
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.w - 1, Math.ceil(x + w));
+    const y1 = Math.min(this.h - 1, Math.ceil(y + h));
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) {
+        const dx = Math.abs(px + 0.5 - cx) - bx;
+        const dy = Math.abs(py + 0.5 - cy) - by;
+        const dist = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - rad;
+        if (dist <= 0.05) this.px(px, py, c);
+      }
+    }
+  }
+
+  pxEllipse(cx, cy, rx, ry, c) {
+    if (rx <= 0 || ry <= 0) return;
+    const x0 = Math.max(0, Math.floor(cx - rx - 1));
+    const y0 = Math.max(0, Math.floor(cy - ry - 1));
+    const x1 = Math.min(this.w - 1, Math.ceil(cx + rx + 1));
+    const y1 = Math.min(this.h - 1, Math.ceil(cy + ry + 1));
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) {
+        const nx = (px + 0.5 - cx) / rx;
+        const ny = (py + 0.5 - cy) / ry;
+        if (nx * nx + ny * ny <= 1.02) this.px(px, py, c);
+      }
+    }
+  }
+
+  pxCapsule(x1, y1, x2, y2, r, c) {
+    const minX = Math.max(0, Math.floor(Math.min(x1, x2) - r - 1));
+    const minY = Math.max(0, Math.floor(Math.min(y1, y2) - r - 1));
+    const maxX = Math.min(this.w - 1, Math.ceil(Math.max(x1, x2) + r + 1));
+    const maxY = Math.min(this.h - 1, Math.ceil(Math.max(y1, y2) + r + 1));
+    const abx = x2 - x1;
+    const aby = y2 - y1;
+    const len2 = abx * abx + aby * aby;
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const apx = px + 0.5 - x1;
+        const apy = py + 0.5 - y1;
+        const t = len2 > 1e-6 ? clamp01((apx * abx + apy * aby) / len2) : 0;
+        const dist = Math.hypot(apx - abx * t, apy - aby * t);
+        if (dist <= r + 0.05) this.px(px, py, c);
+      }
+    }
+  }
+
+  pxOutline(outlineCol) {
+    this.outline(0, 0, this.w, this.h, outlineCol);
+  }
+}
+
 const SKINS = [
   {
     id: 'person1',
@@ -576,376 +641,361 @@ const SKINS = [
   },
 ];
 
-const OUTLINE = '#241614';
-
-function drawPersonFrame(c, ox, oy, s, { bob, step, blink }) {
-  // Мягкая овальная тень на земле
-  c.ellipse(ox + 12, oy + 29, 6, 2, [28, 18, 12, 85]);
-
-  // Временный буфер кадра, чтобы сделать чёткий контур без обводки тени
-  const f = new Canvas(FW, FH);
-  const y0 = bob;
-
-  // Фазы шага: 0 нейтраль, 1 левая нога поднята, 2 нейтраль, 3 правая нога поднята
-  const lLift = step === 1 ? 2 : 0;
-  const rLift = step === 3 ? 2 : 0;
-  const armL = step === 1 ? 1 : step === 3 ? -1 : 0;
-  const armR = step === 3 ? 1 : step === 1 ? -1 : 0;
-
-  // Аксессуары за спиной (крылья альбатроса / хвостик котопса)
-  if (s.accessory === 'wings') {
-    f.rect(3, 15 + y0, 3, 5, '#eef4fa');
-    f.rect(2, 16 + y0, 2, 3, '#cbd5e1');
-    f.rect(18, 15 + y0, 3, 5, '#eef4fa');
-    f.rect(20, 16 + y0, 2, 3, '#cbd5e1');
-  } else if (s.accessory === 'tail') {
-    const wag = step % 2 === 1 ? -1 : 0;
-    f.rect(3, 19 + y0 + wag, 3, 2, s.shirt);
-    f.px(2, 18 + y0 + wag, s.accent);
-    f.px(3, 18 + y0 + wag, s.shirtHi);
-  }
-
-  // Ноги и ботинки
-  f.rect(8, 22 - lLift + Math.floor(y0 / 2), 4, 5, s.pants);
-  f.rect(8, 25 - lLift + Math.floor(y0 / 2), 4, 2, s.pantsLo);
-  f.rect(8, 27 - lLift, 4, 2, s.shoes);
-  f.px(8, 27 - lLift, shade(s.shoes, 28));
-
-  f.rect(12, 22 - rLift + Math.floor(y0 / 2), 4, 5, s.pants);
-  f.rect(12, 25 - rLift + Math.floor(y0 / 2), 4, 2, s.pantsLo);
-  f.rect(12, 27 - rLift, 4, 2, s.shoes);
-  f.px(12, 27 - rLift, shade(s.shoes, 28));
-
-  // Корпус
-  f.rect(7, 14 + y0, 10, 9, s.shirt);
-  f.rect(8, 14 + y0, 8, 2, s.shirtHi);
-  f.rect(7, 21 + y0, 10, 2, s.shirtLo);
-  f.rect(8, 22 + y0, 8, 1, s.pantsLo);
-
-  if (s.style === 'flannel') {
-    f.rect(10, 14 + y0, 4, 2, s.accent);
-    f.rect(11, 16 + y0, 2, 5, s.shirtLo);
-    f.px(11, 17 + y0, s.accent);
-    f.px(11, 19 + y0, s.accent);
-  } else if (s.style === 'jacket') {
-    f.rect(9, 14 + y0, 6, 2, s.accent);
-    f.rect(11, 16 + y0, 2, 6, s.shirtLo);
-    f.rect(8, 18 + y0, 2, 2, s.shirtHi);
-    f.rect(14, 18 + y0, 2, 2, s.shirtHi);
-  } else if (s.style === 'sweater') {
-    f.rect(10, 14 + y0, 4, 1, s.accent);
-    f.rect(7, 17 + y0, 10, 2, s.accent);
-    f.rect(7, 18 + y0, 10, 1, mix(s.accent, s.shirtLo, 0.25));
-  } else if (s.style === 'hoodie') {
-    f.rect(9, 14 + y0, 6, 2, s.shirtHi);
-    f.px(10, 16 + y0, s.accent);
-    f.px(13, 16 + y0, s.accent);
-    f.rect(9, 19 + y0, 6, 3, s.shirtLo);
-  } else if (s.style === 'winter') {
-    f.rect(7, 21 + y0, 10, 2, s.accent);
-    f.rect(11, 16 + y0, 2, 5, s.shirtLo);
-    f.rect(8, 13 + y0, 8, 3, s.scarf);
-    f.rect(12, 15 + y0, 3, 4, shade(s.scarf, -20));
-    f.rect(12, 15 + y0, 2, 3, s.scarf);
-  } else if (s.style === 'suit') {
-    // Белая рубашка V-вырез, галстук/бутоньерка, золотые пуговицы
-    f.rect(10, 14 + y0, 4, 3, '#f5f7fa');
-    f.rect(11, 15 + y0, 2, 5, s.accent);
-    f.px(9, 16 + y0, s.accent);
-    f.px(13, 19 + y0, '#f4c95d');
-  } else if (s.style === 'flame') {
-    // Огненные языки по низу куртки и воротнику
-    f.rect(9, 14 + y0, 6, 2, '#ff6d00');
-    f.rect(7, 20 + y0, 10, 2, '#ff5400');
-    f.px(8, 19 + y0, '#ffbd00');
-    f.px(11, 18 + y0, '#ffbd00');
-    f.px(14, 19 + y0, '#ffbd00');
-    f.px(10, 21 + y0, '#ffd000');
-    f.px(13, 21 + y0, '#ffd000');
-  } else if (s.style === 'cloak') {
-    // Плащ с золотой застёжкой и кожаным поясом
-    f.rect(6, 14 + y0, 12, 9, s.shirt);
-    f.rect(8, 14 + y0, 8, 2, s.shirtHi);
-    f.rect(11, 15 + y0, 2, 1, s.accent);
-    f.rect(7, 20 + y0, 10, 1, '#3b2419');
-    f.px(11, 20 + y0, s.accent);
-  } else if (s.style === 'dress') {
-    // Платьице с белым воротничком и оборкой
-    f.rect(10, 14 + y0, 4, 2, '#ffffff');
-    f.rect(6, 20 + y0, 12, 4, s.shirt);
-    f.rect(6, 23 + y0, 12, 1, '#ffffff');
-    f.px(11, 16 + y0, s.accent);
-  } else if (s.style === 'track') {
-    // Спортивная ветровка с белыми лампасами
-    f.rect(11, 14 + y0, 2, 8, s.shirtLo);
-    f.rect(9, 14 + y0, 6, 2, s.accent);
-    f.rect(7, 21 + y0, 10, 1, s.accent);
-  } else if (s.style === 'ghost') {
-    // Рваный дымчатый край плаща
-    f.rect(6, 14 + y0, 12, 9, s.shirt);
-    f.rect(9, 14 + y0, 6, 2, s.accent);
-    f.px(7, 23 + y0, s.shirtLo);
-    f.px(10, 23 + y0, s.accent);
-    f.px(14, 23 + y0, s.shirtLo);
-  } else if (s.style === 'armor') {
-    // Нагрудник и алый знак
-    f.rect(7, 14 + y0, 10, 7, '#5c6d8a');
-    f.rect(8, 15 + y0, 8, 2, '#8fa1bf');
-    f.rect(11, 17 + y0, 2, 2, s.accent);
-    f.rect(7, 21 + y0, 10, 2, '#283042');
-  } else if (s.style === 'sailor') {
-    // Морской китель поверх тельняшки
-    f.rect(9, 14 + y0, 6, 7, '#f8fafc');
-    f.rect(9, 16 + y0, 6, 1, '#234b7a');
-    f.rect(9, 18 + y0, 6, 1, '#234b7a');
-    f.px(8, 17 + y0, '#f4c95d');
-    f.px(15, 17 + y0, '#f4c95d');
-  } else if (s.style === 'euglena') {
-    // Костюм эвглены с красным глазком-стигмой и светлой полосой
-    f.rect(8, 15 + y0, 8, 6, '#70e000');
-    f.rect(9, 16 + y0, 6, 4, '#38b000');
-    f.rect(9, 16 + y0, 2, 2, s.accent); // красный глазок-стигма!
-    f.px(9, 16 + y0, '#ffccd5');
-  } else if (s.style === 'gufovickySuit') {
-    // Чёрный фрак/камзол с серебристым жилетом и золотыми эполетами (как на референсе)
-    f.rect(10, 14 + y0, 4, 5, '#cbd5e1');
-    f.rect(11, 14 + y0, 2, 3, '#f8fafc');
-    f.rect(7, 14 + y0, 2, 1, '#e6b84c');
-    f.rect(15, 14 + y0, 2, 1, '#e6b84c');
-    f.px(9, 16 + y0, '#e6b84c');
-    f.px(14, 16 + y0, '#e6b84c');
-  }
-
-  // Руки и кисти (в варежках для зимних скинов)
-  const handCol = s.style === 'winter' ? s.scarf : s.skin;
-  const handShade = s.style === 'winter' ? shade(s.scarf, -25) : s.skinShade;
-  f.rect(5, 14 + y0 + armL, 2, 6, s.shirt);
-  f.px(5, 14 + y0 + armL, s.style === 'track' ? s.accent : s.shirtHi);
-  f.rect(5, 20 + y0 + armL, 2, 2, handCol);
-
-  f.rect(17, 14 + y0 + armR, 2, 6, s.shirtLo);
-  f.px(17, 14 + y0 + armR, s.style === 'track' ? s.accent : s.shirt);
-  f.rect(17, 20 + y0 + armR, 2, 2, handShade);
-
-  // Голова и лицо
-  if (s.headStyle === 'monocle') {
-    // Круглая медно-оранжевая голова-монокль с большим глазом и пышными рыжими усами
-    f.rect(7, 4 + y0, 10, 10, s.skin);
-    f.rect(6, 6 + y0, 12, 6, s.skin);
-    f.rect(8, 5 + y0, 3, 1, '#f6b873'); // блик на ободке монокля
-    f.px(7, 7 + y0, '#f6b873');
-    f.rect(7, 13 + y0, 10, 1, s.skinShade);
-
-    // Большая белая склера внутри круглого медного ободка и плоское верхнее веко
-    if (blink) {
-      f.rect(8, 7 + y0, 8, 4, s.skin);
-      f.rect(8, 10 + y0, 8, 1, s.skinShade);
-    } else {
-      f.rect(8, 7 + y0, 8, 4, '#ffffff');
-      f.rect(8, 6 + y0, 8, 1, s.skinShade);
-      f.px(15, 7 + y0, '#d9e2ec');
-      // Большой круглый чёрный зрачок с бликом внутри
-      f.rect(12, 7 + y0, 3, 4, '#111216');
-      f.px(12, 10 + y0, '#ffffff');
-      f.px(12, 8 + y0, '#ffffff');
-    }
-
-    // Пышные рыжие закрученные усы
-    f.rect(7, 11 + y0, 4, 2, s.hair);
-    f.rect(13, 11 + y0, 4, 2, s.hair);
-    f.rect(10, 10 + y0, 4, 2, s.hairHi);
-    f.rect(6, 12 + y0, 3, 1, s.hairLo);
-    f.rect(15, 12 + y0, 3, 1, s.hairLo);
-    f.px(5, 11 + y0, s.hairHi);
-    f.px(18, 11 + y0, s.hairHi);
-  } else {
-    f.rect(7, 5 + y0, 10, 9, s.skin);
-    f.rect(7, 12 + y0, 10, 2, s.skinShade);
-    f.rect(16, 6 + y0, 1, 7, s.skinShade);
-
-    // Румянец и глаза
-    f.px(8, 11 + y0, s.cheek);
-    f.px(15, 11 + y0, s.cheek);
-    if (s.style === 'ghost') {
-      // Светящиеся мистические глаза призрака
-      f.rect(9, 9 + y0, 2, 2, '#c79bff');
-      f.rect(13, 9 + y0, 2, 2, '#c79bff');
-      if (!blink) {
-        f.px(9, 9 + y0, '#ffffff');
-        f.px(13, 9 + y0, '#ffffff');
-      }
-    } else if (blink) {
-      f.rect(9, 10 + y0, 2, 1, '#2b1b17');
-      f.rect(13, 10 + y0, 2, 1, '#2b1b17');
-    } else {
-      f.rect(9, 9 + y0, 2, 2, '#1f1618');
-      f.rect(13, 9 + y0, 2, 2, '#1f1618');
-      f.px(9, 9 + y0, '#ffffff');
-      f.px(13, 9 + y0, '#ffffff');
-    }
-
-    // Лицевые аксессуары (монокль, очки, визор, усы/бородка)
-    if (s.accessory === 'monocle') {
-      f.rect(12, 8 + y0, 4, 4, '#f4c95d');
-      f.rect(13, 9 + y0, 2, 2, '#9ce0fa');
-      f.px(13, 9 + y0, '#ffffff');
-      f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
-    } else if (s.accessory === 'shades') {
-      f.rect(8, 9 + y0, 4, 2, '#111217');
-      f.rect(12, 9 + y0, 4, 2, '#111217');
-      f.px(11, 9 + y0, '#323642');
-      f.px(9, 9 + y0, '#6c758a');
-      f.px(13, 9 + y0, '#6c758a');
-      f.rect(10, 12 + y0, 4, 1, s.hairLo); // усы
-    } else if (s.accessory === 'visor') {
-      f.rect(8, 9 + y0, 8, 2, '#e63946');
-      f.px(9, 9 + y0, '#ffb3ba');
-      f.px(13, 9 + y0, '#ffb3ba');
-      f.rect(9, 12 + y0, 6, 2, s.hairLo); // бородка
-    }
-
-    // Волосы (базовая шапка, длинные локоны, чёлка)
-    f.rect(7, 3 + y0, 10, 4, s.hair);
-    f.rect(8, 2 + y0, 8, 2, s.hairHi);
-    f.rect(6, 5 + y0, 2, s.longHair ? 10 : 5, s.hair);
-    f.rect(16, 5 + y0, 2, s.longHair ? 10 : 5, s.hairLo);
-    f.rect(8, 6 + y0, 3, 2, s.hair);
-    f.px(11, 6 + y0, s.hairLo);
-    f.rect(13, 6 + y0, 3, 1, s.hair);
-    f.px(9, 3 + y0, s.hairHi);
-    f.px(10, 3 + y0, s.hairHi);
-
-    if (s.hairStyle === 'emo') {
-      // Косая чёлка 2008 года, частично прикрывающая глаз
-      f.rect(8, 5 + y0, 5, 3, s.hair);
-      f.rect(8, 8 + y0, 3, 2, s.hairLo);
-      f.px(12, 6 + y0, s.accent); // красная прядь
-    } else if (s.hairStyle === 'spiky') {
-      // Огненные торчащие вверх языки-вихоры
-      f.rect(8, 1 + y0, 2, 2, s.hairHi);
-      f.rect(11, 0 + y0, 2, 3, '#ffd000');
-      f.rect(14, 1 + y0, 2, 2, s.hair);
-    }
-
-    if (s.style === 'hoodie' && !s.hat) {
-      f.rect(7, 4 + y0, 10, 1, s.accent);
-    } else if (s.style === 'flannel') {
-      f.rect(11, 1 + y0, 3, 1, s.hairHi);
-    }
-  }
-
-  // Головные уборы
-  const hat = s.hat ?? s.winterHat;
-  if (hat === 'santa') {
-    f.rect(7, 3 + y0, 10, 2, '#d63b3b');
-    f.rect(8, 1 + y0, 7, 2, '#ec5252');
-    f.rect(10, 0 + y0, 4, 2, '#c02b2b');
-    f.rect(14, 1 + y0, 2, 2, '#ffffff');
-    f.rect(6, 4 + y0, 12, 2, '#f5f7fa');
-  } else if (hat === 'beanie') {
-    f.rect(7, 2 + y0, 10, 3, s.scarf);
-    f.rect(8, 3 + y0, 8, 1, s.accent);
-    f.rect(6, 4 + y0, 12, 2, shade(s.scarf, -20));
-    f.rect(10, 0 + y0, 4, 2, s.accent);
-  } else if (hat === 'earmuffs') {
-    f.rect(7, 2 + y0, 10, 1, s.scarf);
-    f.rect(5, 6 + y0, 2, 4, s.accent);
-    f.rect(17, 6 + y0, 2, 4, s.accent);
-  } else if (hat === 'hood') {
-    f.rect(6, 2 + y0, 12, 3, s.shirt);
-    f.rect(5, 4 + y0, 2, 7, s.shirt);
-    f.rect(17, 4 + y0, 2, 7, s.shirtLo);
-    f.rect(7, 3 + y0, 10, 2, s.accent);
-  } else if (hat === 'headphones') {
-    f.rect(7, 2 + y0, 10, 1, '#323642');
-    f.rect(5, 6 + y0, 2, 4, s.accent);
-    f.rect(17, 6 + y0, 2, 4, s.accent);
-  } else if (hat === 'tophat') {
-    f.rect(8, 1 + y0, 8, 4, '#1b1f29');
-    f.rect(8, 4 + y0, 8, 1, s.accent);
-    f.rect(6, 5 + y0, 12, 1, '#12151c');
-  } else if (hat === 'fedora') {
-    f.rect(8, 2 + y0, 8, 3, '#171920');
-    f.rect(8, 4 + y0, 8, 1, '#f1f5f9');
-    f.rect(6, 5 + y0, 12, 1, '#101217');
-  } else if (hat === 'catdog') {
-    // Левое острое рыжее кошачье ушко, правое висячее тёмное собачье!
-    f.rect(7, 1 + y0, 2, 2, s.shirt);
-    f.px(8, 2 + y0, '#ffb5c2');
-    f.rect(15, 2 + y0, 3, 2, '#574236');
-    f.rect(17, 4 + y0, 2, 3, '#3d2d24');
-  } else if (hat === 'beret') {
-    f.rect(7, 2 + y0, 10, 3, s.shirt);
-    f.rect(9, 1 + y0, 7, 2, s.shirtHi);
-    f.px(11, 1 + y0, s.accent);
-  } else if (hat === 'bell') {
-    // Бантик и золотой колокольчик на макушке
-    f.rect(8, 2 + y0, 3, 2, '#ffffff');
-    f.rect(13, 2 + y0, 3, 2, '#ffffff');
-    f.rect(11, 1 + y0, 2, 3, '#ffd84d');
-    f.px(11, 4 + y0, '#e6a817');
-  } else if (hat === 'icecrown') {
-    // Ледяная коронка
-    f.rect(7, 3 + y0, 10, 2, '#62ccf5');
-    f.px(8, 1 + y0, '#c4f3ff');
-    f.rect(11, 1 + y0, 2, 2, '#ffffff');
-    f.px(15, 1 + y0, '#c4f3ff');
-  } else if (hat === 'capback') {
-    // Бейсболка козырьком назад
-    f.rect(7, 2 + y0, 10, 3, '#1b6330');
-    f.rect(8, 2 + y0, 8, 1, '#2b9348');
-    f.rect(16, 4 + y0, 3, 1, '#f0f7f4');
-  } else if (hat === 'cake') {
-    // Тортик с кремом и красной вишенкой на голове
-    f.rect(8, 2 + y0, 8, 3, '#f2c794');
-    f.rect(8, 2 + y0, 8, 2, '#fff5e4');
-    f.px(10, 3 + y0, '#ff6b8b');
-    f.rect(11, 1 + y0, 2, 1, '#e63946');
-  } else if (hat === 'captain') {
-    // Капитанская фуражка с золотым козырьком
-    f.rect(7, 2 + y0, 10, 3, '#f8fafc');
-    f.rect(11, 2 + y0, 2, 1, '#f4c95d');
-    f.rect(7, 4 + y0, 10, 1, '#163152');
-    f.rect(8, 5 + y0, 8, 1, '#f4c95d');
-  } else if (hat === 'flagellum') {
-    // Зелёный жгутик эвглены на макушке
-    f.rect(11, 1 + y0, 1, 2, '#70e000');
-    f.rect(12, 1 + y0, 3, 1, '#b5ff4d');
-  } else if (hat === 'jauntyTophat') {
-    // Небольшой чёрный цилиндр набекрень с красной лентой
-    f.rect(5, 1 + y0, 6, 4, '#1b1d24');
-    f.rect(6, 1 + y0, 2, 2, '#343947');
-    f.rect(6, 4 + y0, 5, 1, s.accent);
-    f.rect(4, 5 + y0, 9, 1, '#121318');
-  }
-
-  // Магический огонёк для призрака
-  if (s.accessory === 'wisp') {
-    const floatY = bob ? -1 : 0;
-    f.rect(3, 8 + floatY, 2, 2, '#c79bff');
-    f.px(3, 8 + floatY, '#ffffff');
-  }
-
-  // Тёмный тёплый контур по периметру
-  f.outline(0, 0, FW, FH, OUTLINE);
-
-  // Переносим на основной лист
-  for (let y = 0; y < FH; y++) {
-    for (let x = 0; x < FW; x++) {
-      const col = f.get(x, y);
-      if (col[3] > 0) c.px(ox + x, oy + y, col);
-    }
-  }
+function makePart(w, h, ax, ay, drawFn, withOutline = true) {
+  const cv = new PixelCanvas(w, h);
+  drawFn(cv);
+  if (withOutline) cv.pxOutline(OUTLINE);
+  return { cv, ax, ay };
 }
 
-function drawRobotFrame(c, ox, oy, s, { bob, step, blink }) {
-  c.ellipse(ox + 12, oy + 29, 6, 2, [28, 18, 12, 85]);
-  const f = new Canvas(FW, FH);
-  const y0 = bob;
-  const lLift = step === 1 ? 2 : 0;
-  const rLift = step === 3 ? 2 : 0;
-  const isMoo = s.botTheme === 'moobot';
+function buildPersonParts(s) {
+  const parts = {};
 
+  parts.shadow = makePart(
+    32,
+    12,
+    16,
+    6,
+    (f) => {
+      f.pxEllipse(16, 6, 11, 3.2, [28, 18, 12, 85]);
+      f.pxEllipse(16, 6, 8, 2, [28, 18, 12, 55]);
+    },
+    false,
+  );
+
+  if (s.accessory === 'wings') {
+    parts.backAcc = makePart(48, 28, 24, 14, (f) => {
+      for (const dir of [-1, 1]) {
+        f.pxEllipse(24 + dir * 13, 12, 7, 4, '#eef4fa');
+        f.pxEllipse(24 + dir * 16, 15, 5, 3, '#dbe6f2');
+        f.pxEllipse(24 + dir * 12, 16, 4, 2.5, '#cbd5e1');
+      }
+    });
+  } else if (s.accessory === 'tail') {
+    parts.backAcc = makePart(28, 22, 21, 12, (f) => {
+      f.pxCapsule(20, 12, 11, 9, 3, s.shirt);
+      f.pxCapsule(12, 9, 6, 6, 3, s.shirtHi);
+      f.pxEllipse(6, 5, 2.5, 2, s.accent);
+    });
+  } else if (s.accessory === 'wisp') {
+    parts.backAcc = makePart(44, 30, 22, 19, (f) => {
+      f.pxEllipse(7, 9, 4, 4, [199, 155, 255, 130]);
+      f.pxEllipse(7, 9, 2.5, 2.5, '#c79bff');
+      f.px(6, 8, '#ffffff');
+    });
+  }
+
+  const drawLeg = () =>
+    makePart(14, 22, 7, 4, (f) => {
+      f.pxRoundRect(3, 1, 7, 13, 3, s.pants);
+      f.rect(3, 9, 7, 5, s.pantsLo);
+      f.pxRoundRect(3, 13, 8, 6, 2, s.shoes);
+      f.rect(4, 13, 5, 2, shade(s.shoes, 28));
+    });
+  parts.legL = drawLeg();
+  parts.legR = drawLeg();
+
+  const handCol = s.style === 'winter' ? s.scarf : s.skin;
+  const handShade = s.style === 'winter' ? shade(s.scarf, -25) : s.skinShade;
+  const drawArm = (isRight) =>
+    makePart(13, 24, 6, 5, (f) => {
+      const sleeve = isRight ? s.shirtLo : s.shirt;
+      const sleeveHi = s.style === 'track' ? s.accent : isRight ? s.shirt : s.shirtHi;
+      f.pxRoundRect(3, 2, 6, 14, 2.5, sleeve);
+      f.rect(4, 2, 3, 8, sleeveHi);
+      f.pxRoundRect(3, 14, 6, 6, 2.5, isRight ? handShade : handCol);
+      if (s.style === 'winter') {
+        f.rect(3, 13, 6, 2, s.accent);
+      }
+    });
+  parts.armL = drawArm(false);
+  parts.armR = drawArm(true);
+
+  parts.torso = makePart(32, 26, 16, 21, (f) => {
+    const cx = 16;
+    const top = 3;
+    if (s.style === 'cloak' || s.style === 'ghost') {
+      f.pxRoundRect(cx - 12, top, 24, 19, 4, s.shirt);
+    } else {
+      f.pxRoundRect(cx - 10, top, 20, 19, 4, s.shirt);
+    }
+    f.rect(cx - 8, top, 16, 4, s.shirtHi);
+    f.rect(cx - 9, top + 14, 18, 4, s.shirtLo);
+    f.rect(cx - 8, top + 17, 16, 2, s.pantsLo);
+
+    if (s.style === 'flannel') {
+      f.rect(cx - 4, top, 8, 4, s.accent);
+      f.rect(cx - 1, top + 4, 2, 12, s.shirtLo);
+      f.rect(cx - 1, top + 7, 2, 2, s.accent);
+      f.rect(cx - 1, top + 11, 2, 2, s.accent);
+    } else if (s.style === 'jacket') {
+      f.rect(cx - 6, top, 12, 4, s.accent);
+      f.rect(cx - 1, top + 4, 2, 13, s.shirtLo);
+      f.rect(cx - 7, top + 9, 4, 4, s.shirtHi);
+      f.rect(cx + 3, top + 9, 4, 4, s.shirtHi);
+    } else if (s.style === 'sweater') {
+      f.rect(cx - 4, top, 8, 3, s.accent);
+      f.rect(cx - 10, top + 7, 20, 4, s.accent);
+      f.rect(cx - 10, top + 10, 20, 1, mix(s.accent, s.shirtLo, 0.3));
+    } else if (s.style === 'hoodie') {
+      f.rect(cx - 6, top, 12, 4, s.shirtHi);
+      f.rect(cx - 3, top + 4, 1, 4, s.accent);
+      f.rect(cx + 2, top + 4, 1, 4, s.accent);
+      f.pxRoundRect(cx - 6, top + 11, 12, 5, 2, s.shirtLo);
+    } else if (s.style === 'winter') {
+      f.rect(cx - 10, top + 14, 20, 3, s.accent);
+      f.rect(cx - 1, top + 5, 2, 10, s.shirtLo);
+      f.pxRoundRect(cx - 8, top - 1, 16, 5, 2, s.scarf);
+      f.pxRoundRect(cx + 1, top + 3, 5, 8, 1.5, shade(s.scarf, -20));
+      f.rect(cx + 1, top + 3, 4, 6, s.scarf);
+    } else if (s.style === 'suit') {
+      f.rect(cx - 4, top, 8, 6, '#f5f7fa');
+      f.rect(cx - 1, top + 2, 2, 11, s.accent);
+      f.rect(cx - 5, top + 5, 2, 2, s.accent);
+      f.rect(cx + 2, top + 11, 2, 2, '#f4c95d');
+    } else if (s.style === 'flame') {
+      f.rect(cx - 6, top, 12, 4, '#ff6d00');
+      f.rect(cx - 10, top + 12, 20, 4, '#ff5400');
+      f.pxEllipse(cx - 6, top + 11, 2, 3, '#ffbd00');
+      f.pxEllipse(cx, top + 10, 2.5, 3.5, '#ffbd00');
+      f.pxEllipse(cx + 6, top + 11, 2, 3, '#ffbd00');
+      f.rect(cx - 3, top + 14, 2, 2, '#ffd000');
+      f.rect(cx + 2, top + 14, 2, 2, '#ffd000');
+    } else if (s.style === 'cloak') {
+      f.rect(cx - 2, top + 3, 4, 2, s.accent);
+      f.rect(cx - 10, top + 12, 20, 2, '#3b2419');
+      f.rect(cx - 2, top + 11, 4, 3, s.accent);
+    } else if (s.style === 'dress') {
+      f.rect(cx - 4, top, 8, 3, '#ffffff');
+      f.rect(cx - 12, top + 12, 24, 8, s.shirt);
+      f.rect(cx - 12, top + 18, 24, 2, '#ffffff');
+      f.rect(cx - 1, top + 4, 3, 3, s.accent);
+    } else if (s.style === 'track') {
+      f.rect(cx - 1, top + 1, 2, 16, s.shirtLo);
+      f.rect(cx - 6, top, 12, 3, s.accent);
+      f.rect(cx - 10, top + 14, 20, 2, s.accent);
+    } else if (s.style === 'ghost') {
+      f.rect(cx - 6, top, 12, 4, s.accent);
+      for (const tx of [-8, -3, 3, 8]) {
+        f.pxEllipse(cx + tx, top + 19, 2.5, 2, s.shirtLo);
+      }
+      f.rect(cx - 1, top + 18, 3, 2, s.accent);
+    } else if (s.style === 'armor') {
+      f.pxRoundRect(cx - 10, top, 20, 14, 3, '#5c6d8a');
+      f.rect(cx - 8, top + 2, 16, 4, '#8fa1bf');
+      f.rect(cx - 2, top + 6, 4, 4, s.accent);
+      f.rect(cx - 10, top + 14, 20, 4, '#283042');
+    } else if (s.style === 'sailor') {
+      f.rect(cx - 6, top, 12, 14, '#f8fafc');
+      f.rect(cx - 6, top + 4, 12, 2, '#234b7a');
+      f.rect(cx - 6, top + 8, 12, 2, '#234b7a');
+      f.px(cx - 7, top + 6, '#f4c95d');
+      f.px(cx + 6, top + 6, '#f4c95d');
+    } else if (s.style === 'euglena') {
+      f.pxRoundRect(cx - 8, top + 2, 16, 13, 4, '#70e000');
+      f.pxRoundRect(cx - 6, top + 4, 12, 9, 3, '#38b000');
+      f.rect(cx - 4, top + 6, 3, 3, s.accent);
+      f.px(cx - 4, top + 6, '#ffccd5');
+    } else if (s.style === 'gufovickySuit') {
+      f.rect(cx - 4, top, 8, 11, '#cbd5e1');
+      f.rect(cx - 2, top, 4, 6, '#f8fafc');
+      f.rect(cx - 10, top, 4, 3, '#e6b84c');
+      f.rect(cx + 6, top, 4, 3, '#e6b84c');
+      f.px(cx - 5, top + 6, '#e6b84c');
+      f.px(cx + 4, top + 6, '#e6b84c');
+    }
+  });
+
+  const drawHead = (blink) =>
+    makePart(32, 34, 16, 29, (f) => {
+      const cx = 16;
+      const cy = 19;
+      if (s.headStyle === 'monocle') {
+        f.pxEllipse(cx, cy, 10.5, 10, s.skinShade);
+        f.pxEllipse(cx, cy - 0.5, 9.5, 9, s.skin);
+        f.rect(cx - 6, cy - 8, 4, 2, '#f6b873');
+        if (blink) {
+          f.pxEllipse(cx, cy, 7.5, 5.5, s.skin);
+          f.rect(cx - 6, cy, 12, 2, s.skinShade);
+        } else {
+          f.pxEllipse(cx, cy - 0.5, 7.5, 5.5, '#d9e2ec');
+          f.pxEllipse(cx, cy, 7, 5, '#ffffff');
+          f.rect(cx - 7, cy - 6, 14, 2, s.skinShade);
+          f.rect(cx + 1, cy - 3, 4, 6, '#111216');
+          f.rect(cx + 1, cy - 2, 2, 2, '#ffffff');
+          f.px(cx + 1, cy + 2, '#ffffff');
+        }
+        // Пышные пиксельные усы
+        f.pxCapsule(cx, cy + 4, cx - 7, cy + 7, 2, s.hair);
+        f.pxCapsule(cx, cy + 4, cx + 7, cy + 7, 2, s.hair);
+        f.rect(cx - 10, cy + 5, 3, 2, s.hairHi);
+        f.rect(cx + 7, cy + 5, 3, 2, s.hairHi);
+        f.rect(cx - 4, cy + 3, 8, 3, s.hairHi);
+        return;
+      }
+
+      if (s.longHair) {
+        f.pxRoundRect(cx - 12, cy - 5, 5, 17, 2, s.hair);
+        f.pxRoundRect(cx + 7, cy - 5, 5, 17, 2, s.hairLo);
+      }
+      f.pxRoundRect(cx - 10, cy - 9, 20, 18, 6, s.skin);
+      f.rect(cx - 9, cy + 5, 18, 3, s.skinShade);
+      f.rect(cx - 7, cy + 3, 2, 2, s.cheek);
+      f.rect(cx + 5, cy + 3, 2, 2, s.cheek);
+
+      if (s.style === 'ghost') {
+        f.rect(cx - 5, cy - 1, 3, 3, '#c79bff');
+        f.rect(cx + 2, cy - 1, 3, 3, '#c79bff');
+        if (!blink) {
+          f.px(cx - 5, cy - 1, '#ffffff');
+          f.px(cx + 2, cy - 1, '#ffffff');
+        }
+      } else if (blink) {
+        f.rect(cx - 6, cy + 1, 4, 1, '#2b1b17');
+        f.rect(cx + 2, cy + 1, 4, 1, '#2b1b17');
+      } else {
+        f.rect(cx - 5, cy - 1, 3, 4, '#1f1618');
+        f.rect(cx + 2, cy - 1, 3, 4, '#1f1618');
+        f.px(cx - 5, cy - 1, '#ffffff');
+        f.px(cx + 2, cy - 1, '#ffffff');
+      }
+
+      // Волосы сверху и сбоку
+      f.pxRoundRect(cx - 10, cy - 12, 21, 8, 4, s.hair);
+      f.rect(cx - 8, cy - 13, 17, 4, s.hairHi);
+      f.pxRoundRect(cx - 12, cy - 8, 4, s.longHair ? 13 : 8, 1.5, s.hair);
+      f.pxRoundRect(cx + 8, cy - 8, 4, s.longHair ? 13 : 8, 1.5, s.hairLo);
+      f.rect(cx - 8, cy - 6, 6, 3, s.hair);
+      f.rect(cx + 2, cy - 6, 6, 2, s.hair);
+
+      if (s.hairStyle === 'emo') {
+        f.pxCapsule(cx - 7, cy - 8, cx + 1, cy + 1, 2.5, s.hair);
+        f.rect(cx - 1, cy - 6, 3, 2, s.accent);
+      } else if (s.hairStyle === 'spiky') {
+        f.pxCapsule(cx - 5, cy - 11, cx - 6, cy - 16, 1.8, s.hairHi);
+        f.pxCapsule(cx, cy - 11, cx, cy - 17, 2.1, '#ffd000');
+        f.pxCapsule(cx + 5, cy - 11, cx + 6, cy - 16, 1.8, s.hair);
+      }
+
+      if (s.style === 'hoodie' && !s.hat) {
+        f.rect(cx - 10, cy - 9, 20, 2, s.accent);
+      } else if (s.style === 'flannel') {
+        f.rect(cx - 1, cy - 14, 4, 2, s.hairHi);
+      }
+    });
+
+  parts.head = drawHead(false);
+  parts.headBlink = drawHead(true);
+
+  if (s.accessory === 'monocle' || s.accessory === 'shades' || s.accessory === 'visor') {
+    parts.faceAcc = makePart(28, 20, 14, 11, (f) => {
+      const cx = 14;
+      const cy = 10;
+      if (s.accessory === 'monocle') {
+        f.pxEllipse(cx + 4, cy + 0.5, 3.8, 3.8, '#f4c95d');
+        f.pxEllipse(cx + 4, cy + 0.5, 2.2, 2.2, '#9ce0fa');
+        f.px(cx + 3, cy - 1, '#ffffff');
+        f.rect(cx - 3, cy + 5, 6, 2, s.hairLo);
+      } else if (s.accessory === 'shades') {
+        f.rect(cx - 8, cy - 1, 7, 4, '#111217');
+        f.rect(cx + 1, cy - 1, 7, 4, '#111217');
+        f.rect(cx - 1, cy, 2, 1, '#323642');
+        f.rect(cx - 7, cy, 3, 1, '#6c758a');
+        f.rect(cx + 2, cy, 3, 1, '#6c758a');
+        f.rect(cx - 3, cy + 5, 6, 2, s.hairLo);
+      } else if (s.accessory === 'visor') {
+        f.rect(cx - 8, cy - 1, 16, 4, '#e63946');
+        f.rect(cx - 6, cy, 3, 1, '#ffb3ba');
+        f.rect(cx + 2, cy, 4, 1, '#ffb3ba');
+        f.pxRoundRect(cx - 5, cy + 5, 11, 3, 1, s.hairLo);
+      }
+    });
+  }
+
+  const hat = s.hat ?? s.winterHat;
+  if (hat) {
+    parts.hat = makePart(38, 28, 19, 26, (f) => {
+      const cx = 19;
+      const base = 17;
+      if (hat === 'santa') {
+        f.pxRoundRect(cx - 10, base - 7, 20, 5, 2, '#d63b3b');
+        f.pxCapsule(cx - 3, base - 6, cx + 7, base - 11, 3.5, '#ec5252');
+        f.pxEllipse(cx + 9, base - 10, 2.8, 2.8, '#ffffff');
+        f.pxRoundRect(cx - 12, base - 3, 24, 4, 1.5, '#f5f7fa');
+      } else if (hat === 'beanie') {
+        f.pxRoundRect(cx - 10, base - 8, 20, 7, 3, s.scarf);
+        f.rect(cx - 9, base - 5, 18, 2, s.accent);
+        f.pxRoundRect(cx - 11, base - 3, 23, 4, 1.5, shade(s.scarf, -20));
+        f.pxEllipse(cx, base - 10, 3, 2.5, s.accent);
+      } else if (hat === 'earmuffs') {
+        f.rect(cx - 11, base + 1, 22, 2, s.scarf);
+        f.pxRoundRect(cx - 13, base + 2, 4, 8, 1.5, s.accent);
+        f.pxRoundRect(cx + 9, base + 2, 4, 8, 1.5, s.accent);
+      } else if (hat === 'hood') {
+        f.pxRoundRect(cx - 12, base - 6, 24, 15, 4, s.shirt);
+        f.rect(cx - 10, base - 4, 20, 3, s.accent);
+      } else if (hat === 'headphones') {
+        f.rect(cx - 11, base + 1, 22, 2, '#323642');
+        f.pxRoundRect(cx - 13, base + 2, 4, 8, 1.5, s.accent);
+        f.pxRoundRect(cx + 9, base + 2, 4, 8, 1.5, s.accent);
+      } else if (hat === 'tophat') {
+        f.rect(cx - 8, base - 10, 16, 9, '#1b1f29');
+        f.rect(cx - 8, base - 3, 16, 2, s.accent);
+        f.rect(cx - 12, base - 1, 25, 2, '#12151c');
+      } else if (hat === 'fedora') {
+        f.pxRoundRect(cx - 8, base - 7, 16, 6, 1.5, '#171920');
+        f.rect(cx - 8, base - 3, 16, 2, '#f1f5f9');
+        f.rect(cx - 12, base - 1, 25, 2, '#101217');
+      } else if (hat === 'catdog') {
+        f.pxCapsule(cx - 7, base - 2, cx - 9, base - 8, 2.5, s.shirt);
+        f.rect(cx - 9, base - 6, 2, 2, '#ffb5c2');
+        f.pxCapsule(cx + 7, base - 3, cx + 11, base + 4, 2.5, '#574236');
+        f.rect(cx + 9, base + 2, 3, 3, '#3d2d24');
+      } else if (hat === 'beret') {
+        f.pxEllipse(cx + 1, base - 4, 10, 4.5, s.shirt);
+        f.pxEllipse(cx + 2, base - 6, 7, 3, s.shirtHi);
+        f.rect(cx, base - 10, 2, 2, s.accent);
+      } else if (hat === 'bell') {
+        f.pxEllipse(cx - 5, base - 4, 3.5, 2, '#ffffff');
+        f.pxEllipse(cx + 5, base - 4, 3.5, 2, '#ffffff');
+        f.pxEllipse(cx, base - 5, 3, 3, '#ffd84d');
+        f.rect(cx - 1, base - 2, 2, 1, '#e6a817');
+      } else if (hat === 'icecrown') {
+        f.rect(cx - 10, base - 4, 20, 4, '#62ccf5');
+        f.pxCapsule(cx - 7, base - 4, cx - 8, base - 9, 1.4, '#c4f3ff');
+        f.pxCapsule(cx, base - 4, cx, base - 11, 1.6, '#ffffff');
+        f.pxCapsule(cx + 7, base - 4, cx + 8, base - 9, 1.4, '#c4f3ff');
+      } else if (hat === 'capback') {
+        f.pxRoundRect(cx - 10, base - 6, 20, 6, 2.5, '#1b6330');
+        f.rect(cx - 8, base - 6, 16, 2, '#2b9348');
+        f.rect(cx + 7, base - 2, 7, 2, '#f0f7f4');
+      } else if (hat === 'cake') {
+        f.rect(cx - 8, base - 7, 16, 6, '#f2c794');
+        f.rect(cx - 8, base - 7, 17, 3, '#fff5e4');
+        f.px(cx - 3, base - 5, '#ff6b8b');
+        f.rect(cx - 1, base - 10, 3, 3, '#e63946');
+      } else if (hat === 'captain') {
+        f.pxRoundRect(cx - 10, base - 7, 20, 6, 2, '#f8fafc');
+        f.rect(cx - 2, base - 5, 4, 2, '#f4c95d');
+        f.rect(cx - 10, base - 2, 20, 2, '#163152');
+        f.rect(cx - 8, base, 16, 2, '#f4c95d');
+      } else if (hat === 'flagellum') {
+        f.pxCapsule(cx, base - 4, cx + 2, base - 10, 1.2, '#70e000');
+        f.pxCapsule(cx + 2, base - 10, cx + 8, base - 8, 1.1, '#b5ff4d');
+      } else if (hat === 'jauntyTophat') {
+        f.rect(cx - 10, base - 10, 12, 9, '#1b1d24');
+        f.rect(cx - 8, base - 9, 4, 4, '#343947');
+        f.rect(cx - 10, base - 3, 12, 2, s.accent);
+        f.rect(cx - 12, base - 1, 17, 2, '#121318');
+      }
+    });
+  }
+
+  return parts;
+}
+
+function buildRobotParts(s) {
+  const isMoo = s.botTheme === 'moobot';
   const legCol = isMoo ? '#4c3a7a' : '#5c6b7a';
   const bootCol = isMoo ? '#281d45' : '#34414f';
   const bodyCol = isMoo ? '#6b4cb8' : '#8d9aa6';
@@ -956,104 +1006,449 @@ function drawRobotFrame(c, ox, oy, s, { bob, step, blink }) {
   const earCol = isMoo ? '#ffd166' : '#c88b4b';
   const eyeCol = isMoo ? '#ff6bff' : '#4df0ff';
 
-  // Ноги
-  f.rect(8, 22 - lLift, 3, 6, legCol);
-  f.rect(7, 27 - lLift, 4, 2, bootCol);
-  f.rect(13, 22 - rLift, 3, 6, legCol);
-  f.rect(13, 27 - rLift, 4, 2, bootCol);
+  const parts = {};
+  parts.shadow = makePart(
+    32,
+    12,
+    16,
+    6,
+    (f) => {
+      f.pxEllipse(16, 6, 11, 3.2, [28, 18, 12, 85]);
+    },
+    false,
+  );
 
-  // Корпус с экраном
-  f.rect(6, 13 + y0, 12, 10, bodyCol);
-  f.rect(7, 13 + y0, 10, 2, bodyHi);
-  f.rect(6, 21 + y0, 12, 2, bodyLo);
-  f.rect(8, 15 + y0, 8, 5, '#211c33');
-  if (isMoo) {
-    // Буква M / сердцевина Мообота на экране
-    f.px(9, 16 + y0, '#4df0ff');
-    f.px(9, 17 + y0, '#4df0ff');
-    f.px(10, 17 + y0, '#4df0ff');
-    f.px(11, 18 + y0, '#4df0ff');
-    f.px(12, 17 + y0, '#4df0ff');
-    f.px(13, 17 + y0, '#4df0ff');
-    f.px(13, 16 + y0, '#4df0ff');
-  } else {
-    f.px(10, 17 + y0, blink ? '#6ef7a7' : '#2ecc71');
-    f.px(11, 17 + y0, '#2ecc71');
-    f.px(14, 17 + y0, blink ? '#ffd166' : '#e67e22');
-  }
+  const drawLeg = () =>
+    makePart(14, 22, 7, 4, (f) => {
+      f.rect(4, 1, 6, 13, legCol);
+      f.pxRoundRect(2, 13, 9, 5, 1.5, bootCol);
+    });
+  parts.legL = drawLeg();
+  parts.legR = drawLeg();
 
-  // Руки-клешни
-  const armL = step === 1 ? 1 : step === 3 ? -1 : 0;
-  const armR = step === 3 ? 1 : step === 1 ? -1 : 0;
-  f.rect(4, 14 + y0 + armL, 2, 6, bodyLo);
-  f.rect(4, 20 + y0 + armL, 2, 2, earCol);
-  f.rect(18, 14 + y0 + armR, 2, 6, bodyLo);
-  f.rect(18, 20 + y0 + armR, 2, 2, shade(earCol, -24));
+  const drawArm = (isRight) =>
+    makePart(13, 24, 6, 5, (f) => {
+      f.pxRoundRect(3, 2, 6, 14, 2, bodyLo);
+      f.rect(3, 14, 6, 6, isRight ? shade(earCol, -24) : earCol);
+    });
+  parts.armL = drawArm(false);
+  parts.armR = drawArm(true);
 
-  // Голова и визор
-  f.rect(7, 4 + y0, 10, 9, headCol);
-  f.rect(8, 4 + y0, 8, 2, headHi);
-  f.rect(8, 7 + y0, 8, 4, '#1b1829');
-  if (!blink) {
-    f.rect(9, 8 + y0, 2, 2, eyeCol);
-    f.rect(13, 8 + y0, 2, 2, eyeCol);
-    f.px(9, 8 + y0, '#ffffff');
-    f.px(13, 8 + y0, '#ffffff');
-  } else {
-    f.rect(9, 9 + y0, 2, 1, shade(eyeCol, -40));
-    f.rect(13, 9 + y0, 2, 1, shade(eyeCol, -40));
-  }
-  f.rect(6, 7 + y0, 1, 3, earCol);
-  f.rect(17, 7 + y0, 1, 3, shade(earCol, -24));
-  if (isMoo) {
-    // Рожки-антенны для Мообота
-    f.rect(8, 1 + y0, 2, 3, earCol);
-    f.rect(14, 1 + y0, 2, 3, earCol);
-    f.px(8, 1 + y0, '#ffffff');
-    f.px(14, 1 + y0, '#ffffff');
-  } else {
-    f.rect(11, 2 + y0, 2, 2, '#6c7a87');
-    f.rect(11, 0 + y0, 2, 2, blink ? '#ff6b6b' : '#f7b731');
-  }
+  parts.torso = makePart(34, 27, 17, 22, (f) => {
+    const cx = 17;
+    const top = 3;
+    f.pxRoundRect(cx - 12, top, 24, 20, 3, bodyCol);
+    f.rect(cx - 10, top + 1, 20, 4, bodyHi);
+    f.rect(cx - 12, top + 16, 24, 4, bodyLo);
+    f.rect(cx - 8, top + 5, 16, 10, '#211c33');
+    if (isMoo) {
+      f.rect(cx - 5, top + 7, 2, 5, '#4df0ff');
+      f.rect(cx + 3, top + 7, 2, 5, '#4df0ff');
+      f.px(cx - 3, top + 8, '#4df0ff');
+      f.px(cx + 2, top + 8, '#4df0ff');
+      f.rect(cx - 1, top + 9, 2, 2, '#4df0ff');
+    } else {
+      f.rect(cx - 4, top + 9, 3, 3, '#2ecc71');
+      f.rect(cx + 2, top + 9, 3, 3, '#e67e22');
+    }
+  });
 
-  f.outline(0, 0, FW, FH, OUTLINE);
-  for (let y = 0; y < FH; y++) {
-    for (let x = 0; x < FW; x++) {
-      const col = f.get(x, y);
-      if (col[3] > 0) c.px(ox + x, oy + y, col);
+  const drawHead = (blink) =>
+    makePart(34, 30, 17, 26, (f) => {
+      const cx = 17;
+      const cy = 16;
+      f.rect(cx - 12, cy - 3, 3, 7, earCol);
+      f.rect(cx + 9, cy - 3, 3, 7, shade(earCol, -24));
+      f.pxRoundRect(cx - 10, cy - 9, 20, 18, 3, headCol);
+      f.rect(cx - 8, cy - 8, 16, 3, headHi);
+      f.rect(cx - 8, cy - 3, 16, 8, '#1b1829');
+      if (!blink) {
+        f.rect(cx - 6, cy - 1, 4, 4, eyeCol);
+        f.rect(cx + 2, cy - 1, 4, 4, eyeCol);
+        f.px(cx - 5, cy, '#ffffff');
+        f.px(cx + 3, cy, '#ffffff');
+      } else {
+        f.rect(cx - 6, cy + 1, 4, 1, shade(eyeCol, -40));
+        f.rect(cx + 2, cy + 1, 4, 1, shade(eyeCol, -40));
+      }
+    });
+  parts.head = drawHead(false);
+  parts.headBlink = drawHead(true);
+
+  parts.hat = makePart(34, 17, 17, 15, (f) => {
+    const cx = 17;
+    if (isMoo) {
+      f.pxCapsule(cx - 5, 14, cx - 7, 5, 1.8, earCol);
+      f.pxCapsule(cx + 5, 14, cx + 7, 5, 1.8, earCol);
+      f.rect(cx - 8, 4, 2, 2, '#ffffff');
+      f.rect(cx + 6, 4, 2, 2, '#ffffff');
+    } else {
+      f.rect(cx - 1, 7, 3, 7, '#6c7a87');
+      f.pxEllipse(cx, 5, 2.5, 2.5, '#f7b731');
+      f.px(cx - 1, 4, '#fff5b8');
+    }
+  });
+
+  return parts;
+}
+
+function blitCanvas(dst, src, dx, dy) {
+  for (let y = 0; y < src.h; y++) {
+    for (let x = 0; x < src.w; x++) {
+      const i = (y * src.w + x) * 4;
+      const a = src.png.data[i + 3];
+      if (a === 0) continue;
+      const di = ((dy + y) * dst.w + (dx + x)) * 4;
+      dst.png.data[di] = src.png.data[i];
+      dst.png.data[di + 1] = src.png.data[i + 1];
+      dst.png.data[di + 2] = src.png.data[i + 2];
+      dst.png.data[di + 3] = a;
     }
   }
 }
 
 function genSkin(s) {
-  const cols = 4;
-  const c = new Canvas(FW * cols, FH * 2);
-  const draw = s.bot
-    ? (ox, oy, st) => drawRobotFrame(c, ox, oy, s, st)
-    : (ox, oy, st) => drawPersonFrame(c, ox, oy, s, st);
+  const rawParts = s.bot ? buildRobotParts(s) : buildPersonParts(s);
+  const pad = 2;
+  const atlasW = 128;
+  let curX = pad;
+  let curY = pad;
+  let rowH = 0;
+  const placements = [];
 
-  // Строка 0: idle (2 кадра — лёгкое дыхание и моргание)
-  draw(0, 0, { bob: 0, step: 0, blink: false });
-  draw(FW, 0, { bob: 1, step: 0, blink: true });
+  for (const [name, p] of Object.entries(rawParts)) {
+    if (curX + p.cv.w + pad > atlasW) {
+      curX = pad;
+      curY += rowH + pad;
+      rowH = 0;
+    }
+    placements.push({ name, p, x: curX, y: curY });
+    curX += p.cv.w + pad;
+    if (p.cv.h > rowH) rowH = p.cv.h;
+  }
 
-  // Строка 1: walk (4 кадра)
-  for (let i = 0; i < 4; i++) {
-    draw(i * FW, FH, { bob: i % 2 === 1 ? -1 : 0, step: i, blink: false });
+  const atlasH = Math.max(32, curY + rowH + pad);
+  const atlas = new Canvas(atlasW, atlasH);
+  const partsManifest = {};
+  for (const pl of placements) {
+    blitCanvas(atlas, pl.p.cv, pl.x, pl.y);
+    partsManifest[pl.name] = {
+      x: pl.x,
+      y: pl.y,
+      w: pl.p.cv.w,
+      h: pl.p.cv.h,
+      ax: pl.p.ax,
+      ay: pl.p.ay,
+    };
   }
 
   const dir = path.join(pub, 'skins', s.id);
-  c.save(path.join(dir, 'sheet.png'));
+  atlas.save(path.join(dir, 'atlas.png'));
   const manifest = {
     id: s.id,
     name: s.name,
-    sheet: 'sheet.png',
-    frameWidth: FW,
-    frameHeight: FH,
-    anchor: { x: 12, y: 30 },
-    anims: { idle: { row: 0, frames: 2, fps: 1.5 }, walk: { row: 1, frames: 4, fps: 8 } },
+    atlas: 'atlas.png',
+    rigScale: RIG_SCALE,
+    height: 30,
+    parts: partsManifest,
     ...(s.bot ? { bot: true } : {}),
   };
   writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+}
+
+function writeSkeletonJson() {
+  const skeleton = {
+    version: 1,
+    rigScale: RIG_SCALE,
+    bones: [
+      { name: 'root', parent: null, x: 0, y: 0 },
+      { name: 'hip', parent: 'root', x: 0, y: -16 },
+      { name: 'legL', parent: 'hip', x: -4.5, y: -1 },
+      { name: 'legR', parent: 'hip', x: 4.5, y: -1 },
+      { name: 'backAcc', parent: 'hip', x: 0, y: -8 },
+      { name: 'torso', parent: 'hip', x: 0, y: 0 },
+      { name: 'armL', parent: 'torso', x: -11, y: -15 },
+      { name: 'armR', parent: 'torso', x: 11, y: -15 },
+      { name: 'head', parent: 'torso', x: 0, y: -17 },
+      { name: 'faceAcc', parent: 'head', x: 0, y: 0 },
+      { name: 'hat', parent: 'head', x: 0, y: 0 },
+    ],
+    slots: [
+      { name: 'shadow', bone: 'root', part: 'shadow' },
+      { name: 'backAcc', bone: 'backAcc', part: 'backAcc' },
+      { name: 'legL', bone: 'legL', part: 'legL' },
+      { name: 'legR', bone: 'legR', part: 'legR' },
+      { name: 'torso', bone: 'torso', part: 'torso' },
+      { name: 'armL', bone: 'armL', part: 'armL' },
+      { name: 'armR', bone: 'armR', part: 'armR' },
+      { name: 'head', bone: 'head', part: 'head' },
+      { name: 'faceAcc', bone: 'faceAcc', part: 'faceAcc' },
+      { name: 'hat', bone: 'hat', part: 'hat' },
+    ],
+    animations: {
+      idle: {
+        duration: 2.4,
+        loop: true,
+        tracks: {
+          hip: [
+            { t: 0, y: 0 },
+            { t: 1.2, y: 0.9 },
+            { t: 2.4, y: 0 },
+          ],
+          torso: [
+            { t: 0, sx: 1, sy: 1 },
+            { t: 1.2, sx: 1.02, sy: 0.96 },
+            { t: 2.4, sx: 1, sy: 1 },
+          ],
+          armL: [
+            { t: 0, rot: 4 },
+            { t: 1.2, rot: 9 },
+            { t: 2.4, rot: 4 },
+          ],
+          armR: [
+            { t: 0, rot: -4 },
+            { t: 1.2, rot: -9 },
+            { t: 2.4, rot: -4 },
+          ],
+          head: [
+            { t: 0, y: 0, rot: -1.5 },
+            { t: 1.2, y: 0.75, rot: 1.8 },
+            { t: 2.4, y: 0, rot: -1.5 },
+          ],
+          backAcc: [
+            { t: 0, rot: -4 },
+            { t: 1.2, rot: 5 },
+            { t: 2.4, rot: -4 },
+          ],
+        },
+      },
+      walk: {
+        duration: 0.52,
+        loop: true,
+        tracks: {
+          hip: [
+            { t: 0, y: 0 },
+            { t: 0.13, y: -2.25 },
+            { t: 0.26, y: 0 },
+            { t: 0.39, y: -2.25 },
+            { t: 0.52, y: 0 },
+          ],
+          legL: [
+            { t: 0, rot: 26, y: 0 },
+            { t: 0.13, rot: 0, y: -2 },
+            { t: 0.26, rot: -26, y: 0 },
+            { t: 0.39, rot: 0, y: 0 },
+            { t: 0.52, rot: 26, y: 0 },
+          ],
+          legR: [
+            { t: 0, rot: -26, y: 0 },
+            { t: 0.13, rot: 0, y: 0 },
+            { t: 0.26, rot: 26, y: 0 },
+            { t: 0.39, rot: 0, y: -2 },
+            { t: 0.52, rot: -26, y: 0 },
+          ],
+          torso: [
+            { t: 0, rot: 4, sy: 1 },
+            { t: 0.13, rot: 6, sy: 0.97 },
+            { t: 0.26, rot: 4, sy: 1 },
+            { t: 0.39, rot: 6, sy: 0.97 },
+            { t: 0.52, rot: 4, sy: 1 },
+          ],
+          armL: [
+            { t: 0, rot: -28 },
+            { t: 0.26, rot: 28 },
+            { t: 0.52, rot: -28 },
+          ],
+          armR: [
+            { t: 0, rot: 28 },
+            { t: 0.26, rot: -28 },
+            { t: 0.52, rot: 28 },
+          ],
+          head: [
+            { t: 0, rot: -2, y: 0 },
+            { t: 0.13, rot: 1.5, y: 0.75 },
+            { t: 0.26, rot: -2, y: 0 },
+            { t: 0.39, rot: 1.5, y: 0.75 },
+            { t: 0.52, rot: -2, y: 0 },
+          ],
+          backAcc: [
+            { t: 0, rot: -8 },
+            { t: 0.26, rot: 10 },
+            { t: 0.52, rot: -8 },
+          ],
+        },
+      },
+      throw: {
+        duration: 0.38,
+        loop: false,
+        tracks: {
+          hip: [
+            { t: 0, y: 0 },
+            { t: 0.11, y: 1.25 },
+            { t: 0.22, y: -1.25 },
+            { t: 0.38, y: 0 },
+          ],
+          torso: [
+            { t: 0, rot: 0 },
+            { t: 0.11, rot: -15 },
+            { t: 0.22, rot: 19 },
+            { t: 0.38, rot: 0 },
+          ],
+          armR: [
+            { t: 0, rot: 0 },
+            { t: 0.11, rot: -138 },
+            { t: 0.22, rot: 74 },
+            { t: 0.38, rot: 0 },
+          ],
+          armL: [
+            { t: 0, rot: 0 },
+            { t: 0.11, rot: 36 },
+            { t: 0.22, rot: -42 },
+            { t: 0.38, rot: 0 },
+          ],
+          legL: [
+            { t: 0, rot: 0 },
+            { t: 0.11, rot: 12 },
+            { t: 0.22, rot: -18 },
+            { t: 0.38, rot: 0 },
+          ],
+          legR: [
+            { t: 0, rot: 0 },
+            { t: 0.11, rot: -12 },
+            { t: 0.22, rot: 18 },
+            { t: 0.38, rot: 0 },
+          ],
+          head: [
+            { t: 0, rot: 0 },
+            { t: 0.11, rot: -9 },
+            { t: 0.22, rot: 7 },
+            { t: 0.38, rot: 0 },
+          ],
+        },
+      },
+      hit: {
+        duration: 0.34,
+        loop: false,
+        tracks: {
+          hip: [
+            { t: 0, y: 0 },
+            { t: 0.08, y: -3 },
+            { t: 0.2, y: 1 },
+            { t: 0.34, y: 0 },
+          ],
+          torso: [
+            { t: 0, rot: 0 },
+            { t: 0.08, rot: -18 },
+            { t: 0.2, rot: 6 },
+            { t: 0.34, rot: 0 },
+          ],
+          head: [
+            { t: 0, rot: 0 },
+            { t: 0.08, rot: -16 },
+            { t: 0.2, rot: 5 },
+            { t: 0.34, rot: 0 },
+          ],
+          armL: [
+            { t: 0, rot: 0 },
+            { t: 0.08, rot: 58 },
+            { t: 0.34, rot: 0 },
+          ],
+          armR: [
+            { t: 0, rot: 0 },
+            { t: 0.08, rot: -58 },
+            { t: 0.34, rot: 0 },
+          ],
+          legL: [
+            { t: 0, rot: 0 },
+            { t: 0.08, rot: 15 },
+            { t: 0.34, rot: 0 },
+          ],
+          legR: [
+            { t: 0, rot: 0 },
+            { t: 0.08, rot: -15 },
+            { t: 0.34, rot: 0 },
+          ],
+        },
+      },
+      wave: {
+        duration: 0.88,
+        loop: false,
+        tracks: {
+          hip: [
+            { t: 0, y: 0 },
+            { t: 0.22, y: -1.5 },
+            { t: 0.44, y: 0 },
+            { t: 0.66, y: -1.5 },
+            { t: 0.88, y: 0 },
+          ],
+          torso: [
+            { t: 0, rot: 0 },
+            { t: 0.22, rot: -5 },
+            { t: 0.66, rot: -5 },
+            { t: 0.88, rot: 0 },
+          ],
+          armR: [
+            { t: 0, rot: 0 },
+            { t: 0.16, rot: -145 },
+            { t: 0.36, rot: -115 },
+            { t: 0.54, rot: -148 },
+            { t: 0.72, rot: -118 },
+            { t: 0.88, rot: 0 },
+          ],
+          head: [
+            { t: 0, rot: 0 },
+            { t: 0.22, rot: 7 },
+            { t: 0.66, rot: 7 },
+            { t: 0.88, rot: 0 },
+          ],
+        },
+      },
+      dance: {
+        duration: 0.8,
+        loop: true,
+        tracks: {
+          hip: [
+            { t: 0, y: 0 },
+            { t: 0.2, y: -3 },
+            { t: 0.4, y: 0 },
+            { t: 0.6, y: -3 },
+            { t: 0.8, y: 0 },
+          ],
+          torso: [
+            { t: 0, rot: -9 },
+            { t: 0.4, rot: 9 },
+            { t: 0.8, rot: -9 },
+          ],
+          armL: [
+            { t: 0, rot: 120 },
+            { t: 0.4, rot: 70 },
+            { t: 0.8, rot: 120 },
+          ],
+          armR: [
+            { t: 0, rot: -70 },
+            { t: 0.4, rot: -120 },
+            { t: 0.8, rot: -70 },
+          ],
+          legL: [
+            { t: 0, rot: 12 },
+            { t: 0.4, rot: -8 },
+            { t: 0.8, rot: 12 },
+          ],
+          legR: [
+            { t: 0, rot: -8 },
+            { t: 0.4, rot: 12 },
+            { t: 0.8, rot: -8 },
+          ],
+          head: [
+            { t: 0, rot: 7 },
+            { t: 0.4, rot: -7 },
+            { t: 0.8, rot: 7 },
+          ],
+        },
+      },
+    },
+  };
+  writeFileSync(path.join(pub, 'skins/skeleton.json'), JSON.stringify(skeleton, null, 2) + '\n');
 }
 
 // ------------------------------------------------------------------ общие элементы окружения
@@ -2102,8 +2497,9 @@ function genWinter() {
 }
 
 for (const s of SKINS) genSkin(s);
+writeSkeletonJson();
 writeFileSync(path.join(pub, 'skins/index.json'), JSON.stringify({ skins: SKINS.map((s) => s.id) }, null, 2) + '\n');
 genTown();
 genPark();
 genWinter();
-console.log('Ассеты в стиле Stardew Valley сгенерированы в client/public');
+console.log('4x HD скелетные ассеты и фоны сгенерированы в client/public');

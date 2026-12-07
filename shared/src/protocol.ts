@@ -13,8 +13,8 @@ export const PROTOCOL_VERSION = 1;
 /** Направление взгляда (спрайты зеркалятся по горизонтали). */
 export type Facing = 'l' | 'r';
 
-/** Состояние анимации персонажа. */
-export type AnimName = 'idle' | 'walk';
+/** Состояние скелетной анимации персонажа. */
+export type AnimName = 'idle' | 'walk' | 'throw' | 'hit' | 'wave' | 'dance';
 
 /** Максимальная дальность броска снежка в координатах локации. */
 export const SNOWBALL_MAX_RANGE = 180;
@@ -63,6 +63,8 @@ export interface HelloMessage {
 
 export interface SnowballView {
   id: string;
+  /** ID персонажа, бросившего снежок (для проигрывания анимации броска на клиентах). */
+  fromId?: string;
   x: number;
   y: number;
   /** Высота полёта снежка над точкой (x, y) для параболической дуги. */

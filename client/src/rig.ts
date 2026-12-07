@@ -1,0 +1,229 @@
+import { Container, Sprite, Texture } from 'pixi.js';
+import {
+  sampleBoneTrack,
+  type AnimName,
+  type BoneDef,
+  type BoneTransform,
+  type RigBoneName,
+  type RigPartName,
+  type RigSlotName,
+  type SkeletonData,
+} from '@chatscene/shared';
+import type { LoadedSkin } from './skins.js';
+
+const BLEND_DURATION_SEC = 0.09;
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/**
+ * Скелетный рендерер персонажа на базе PixiJS Container-иерархии.
+ * Строит дерево костей из `skeleton.json` и навешивает на них модульные части из атласа скина.
+ */
+export class SkeletalActor {
+  readonly root = new Container();
+
+  private readonly bones = new Map<RigBoneName, Container>();
+  private readonly boneDefs = new Map<RigBoneName, BoneDef>();
+  private readonly slots = new Map<RigSlotName, Sprite>();
+  private skeleton: SkeletonData | null = null;
+  private skin: LoadedSkin | null = null;
+
+  private baseAnim: AnimName = 'idle';
+  private baseTime = Math.random() * 10;
+  private blendFromAnim: AnimName | null = null;
+  private blendFromTime = 0;
+  private blendAlpha = 1;
+
+  private oneShotAnim: AnimName | null = null;
+  private oneShotTime = 0;
+
+  private blinkTimer = 1.2 + Math.random() * 3.0;
+  private blinkOpen = true;
+  private tintColor = 0xffffff;
+  private headBobWorldY = 0;
+
+  constructor() {
+    this.root.eventMode = 'none';
+  }
+
+  setSkeleton(skeleton: SkeletonData): void {
+    if (this.skeleton === skeleton) return;
+    this.skeleton = skeleton;
+    this.bones.clear();
+    this.boneDefs.clear();
+    this.slots.clear();
+    this.root.removeChildren().forEach((c) => c.destroy({ children: true }));
+
+    for (const b of skeleton.bones) {
+      const container = new Container();
+      container.position.set(b.x, b.y);
+      container.rotation = ((b.rot ?? 0) * Math.PI) / 180;
+      container.scale.set(b.sx ?? 1, b.sy ?? 1);
+      this.bones.set(b.name, container);
+      this.boneDefs.set(b.name, b);
+
+      const parent = b.parent ? this.bones.get(b.parent) : undefined;
+      if (parent) parent.addChild(container);
+      else this.root.addChild(container);
+    }
+
+    for (const s of skeleton.slots) {
+      const bone = this.bones.get(s.bone);
+      if (!bone) continue;
+      const sprite = new Sprite(Texture.EMPTY);
+      sprite.visible = false;
+      sprite.eventMode = 'none';
+      bone.addChild(sprite);
+      this.slots.set(s.name, sprite);
+    }
+
+    this.applyScale();
+    this.applySkinSlots();
+  }
+
+  setSkin(skin: LoadedSkin | null): void {
+    if (this.skin === skin) return;
+    this.skin = skin;
+    this.applyScale();
+    this.applySkinSlots();
+  }
+
+  setTint(color: number): void {
+    if (this.tintColor === color) return;
+    this.tintColor = color;
+    for (const [slotName, sprite] of this.slots) {
+      if (slotName !== 'shadow') sprite.tint = color;
+    }
+  }
+
+  /** Запускает одноразовую скелетную анимацию (например, `throw`, `hit`, `wave`) поверх основного цикла. */
+  playOneShot(anim: AnimName): void {
+    if (!this.skeleton?.animations[anim]) return;
+    this.oneShotAnim = anim;
+    this.oneShotTime = 0;
+  }
+
+  getHeadBobY(): number {
+    return this.headBobWorldY;
+  }
+
+  private applyScale(): void {
+    const scale = this.skin?.manifest.rigScale ?? this.skeleton?.rigScale ?? 0.5;
+    this.root.scale.set(scale);
+  }
+
+  private applySkinSlots(): void {
+    if (!this.skeleton) return;
+    const isHitWince = this.oneShotAnim === 'hit' && this.oneShotTime < 0.26;
+    const showBlink = !this.blinkOpen || isHitWince;
+
+    for (const s of this.skeleton.slots) {
+      const sprite = this.slots.get(s.name);
+      if (!sprite) continue;
+      let partKey: RigPartName = s.part;
+      if (s.name === 'head' && showBlink && this.skin?.parts.headBlink) {
+        partKey = 'headBlink';
+      }
+      const tex = this.skin?.parts[partKey];
+      const region = this.skin?.manifest.parts[partKey];
+      if (tex && region && region.w > 0 && region.h > 0) {
+        sprite.texture = tex;
+        sprite.anchor.set(region.ax / region.w, region.ay / region.h);
+        sprite.tint = s.name === 'shadow' ? 0xffffff : this.tintColor;
+        sprite.visible = true;
+      } else {
+        sprite.texture = Texture.EMPTY;
+        sprite.visible = false;
+      }
+    }
+  }
+
+  update(nextBaseAnim: AnimName, rawDt: number): void {
+    const skel = this.skeleton;
+    if (!skel) return;
+    const dt = Math.min(Math.max(rawDt, 0), 0.1);
+
+    if (nextBaseAnim !== this.baseAnim) {
+      this.blendFromAnim = this.baseAnim;
+      this.blendFromTime = this.baseTime;
+      this.blendAlpha = 0;
+      this.baseAnim = nextBaseAnim;
+      this.baseTime = 0;
+    } else {
+      this.baseTime += dt;
+    }
+
+    if (this.blendAlpha < 1) {
+      this.blendAlpha = Math.min(1, this.blendAlpha + dt / BLEND_DURATION_SEC);
+      this.blendFromTime += dt;
+      if (this.blendAlpha >= 1) this.blendFromAnim = null;
+    }
+
+    if (this.oneShotAnim) {
+      const clip = skel.animations[this.oneShotAnim];
+      this.oneShotTime += dt;
+      if (!clip || this.oneShotTime >= clip.duration) {
+        this.blendFromAnim = this.oneShotAnim;
+        this.blendFromTime = clip ? clip.duration : 0;
+        this.blendAlpha = 0;
+        this.oneShotAnim = null;
+        this.oneShotTime = 0;
+      }
+    }
+
+    this.blinkTimer -= dt;
+    if (this.blinkTimer <= 0) {
+      this.blinkOpen = !this.blinkOpen;
+      this.blinkTimer = this.blinkOpen ? 2.4 + Math.random() * 2.8 : 0.13;
+    }
+    this.applySkinSlots();
+
+    const activeAnim = this.oneShotAnim ?? this.baseAnim;
+    const activeTime = this.oneShotAnim ? this.oneShotTime : this.baseTime;
+    const activeClip = skel.animations[activeAnim] ?? skel.animations.idle;
+
+    const fromAnim = !this.oneShotAnim && this.blendAlpha < 1 ? this.blendFromAnim : null;
+    const fromClip = fromAnim ? skel.animations[fromAnim] : undefined;
+
+    for (const boneDef of skel.bones) {
+      const container = this.bones.get(boneDef.name);
+      if (!container) continue;
+
+      let pose: BoneTransform = sampleBoneTrack(boneDef, activeClip.tracks[boneDef.name], activeClip, activeTime);
+      if (fromClip) {
+        const prevPose = sampleBoneTrack(boneDef, fromClip.tracks[boneDef.name], fromClip, this.blendFromTime);
+        const w = this.blendAlpha;
+        pose = {
+          x: lerp(prevPose.x, pose.x, w),
+          y: lerp(prevPose.y, pose.y, w),
+          rot: lerp(prevPose.rot, pose.rot, w),
+          sx: lerp(prevPose.sx, pose.sx, w),
+          sy: lerp(prevPose.sy, pose.sy, w),
+        };
+      }
+
+      container.position.set(pose.x, pose.y);
+      container.rotation = (pose.rot * Math.PI) / 180;
+      container.scale.set(pose.sx, pose.sy);
+    }
+
+    const hipContainer = this.bones.get('hip');
+    const hipBase = this.boneDefs.get('hip');
+    const headContainer = this.bones.get('head');
+    const headBase = this.boneDefs.get('head');
+    const scale = this.skin?.manifest.rigScale ?? skel.rigScale ?? 0.5;
+    const hipDelta = hipContainer && hipBase ? hipContainer.y - hipBase.y : 0;
+    const headDelta = headContainer && headBase ? headContainer.y - headBase.y : 0;
+    this.headBobWorldY = (hipDelta + headDelta) * scale;
+
+    const shadow = this.slots.get('shadow');
+    if (shadow && shadow.visible) {
+      const lift = Math.max(0, -hipDelta);
+      const s = Math.max(0.76, 1 - lift * 0.018);
+      shadow.scale.set(s, s);
+      shadow.alpha = Math.max(0.6, 1 - lift * 0.02);
+    }
+  }
+}

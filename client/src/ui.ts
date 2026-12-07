@@ -1,5 +1,6 @@
 import {
   badgeKey,
+  evaluateSkeletonMatrices,
   isAllowedEmoteUrl,
   isHexColor,
   type AdminAction,
@@ -25,6 +26,7 @@ import {
 } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
 import { drawRoleOnPreview } from './roleBadges.js';
+import { loadSkeleton } from './skins.js';
 
 export interface SceneUserInfo {
   id: string;
@@ -70,31 +72,54 @@ function skinUrl(id: string, file: string): string {
   return `${import.meta.env.BASE_URL}skins/${encodeURIComponent(id)}/${file}`;
 }
 
-/** Рисует первый кадр стояния в canvas с кешированием между открытиями окна. */
+/** Собирает позу покоя (idle t=0) из 2x пиксель-арт атласа и skeleton.json с кешированием. */
 function loadSkinThumb(id: string): Promise<SkinThumb | null> {
   let p = skinThumbCache.get(id);
   if (!p) {
     p = (async () => {
       try {
-        const m = (await (await fetch(skinUrl(id, 'manifest.json'))).json()) as SkinManifest;
+        const [res, skel] = await Promise.all([fetch(skinUrl(id, 'manifest.json')), loadSkeleton()]);
+        if (!res.ok || !skel) return null;
+        const m = (await res.json()) as SkinManifest;
         const img = new Image();
-        img.src = skinUrl(id, m.sheet);
+        img.src = skinUrl(id, m.atlas);
         await img.decode();
+
+        const hdScale = 2;
+        const frameWidth = 24;
+        const frameHeight = 34;
+        const anchorX = 12;
+        const anchorY = 31;
+
         const c = document.createElement('canvas');
-        c.width = m.frameWidth;
-        c.height = m.frameHeight;
+        c.width = frameWidth * hdScale;
+        c.height = frameHeight * hdScale;
         const ctx = c.getContext('2d');
         if (!ctx) return null;
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(img, 0, m.anims.idle.row * m.frameHeight, m.frameWidth, m.frameHeight, 0, 0, m.frameWidth, m.frameHeight);
+
+        const mats = evaluateSkeletonMatrices(skel, 'idle', 0);
+        const rigToCanvas = m.rigScale * hdScale;
+        for (const slot of skel.slots) {
+          const region = m.parts[slot.part];
+          if (!region || region.w <= 0 || region.h <= 0) continue;
+          const mat = mats[slot.bone];
+          ctx.save();
+          ctx.translate(anchorX * hdScale, anchorY * hdScale);
+          ctx.scale(rigToCanvas, rigToCanvas);
+          ctx.transform(mat.a, mat.b, mat.c, mat.d, mat.tx, mat.ty);
+          ctx.drawImage(img, region.x, region.y, region.w, region.h, -region.ax, -region.ay, region.w, region.h);
+          ctx.restore();
+        }
+
         return {
           name: m.name || id,
-          frameWidth: m.frameWidth,
-          frameHeight: m.frameHeight,
-          anchorX: m.anchor.x,
-          anchorY: m.anchor.y,
-          width: m.frameWidth * 2,
-          height: m.frameHeight * 2,
+          frameWidth,
+          frameHeight,
+          anchorX,
+          anchorY,
+          width: frameWidth * 2,
+          height: frameHeight * 2,
           src: c,
         };
       } catch {

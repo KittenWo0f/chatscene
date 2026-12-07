@@ -1,23 +1,81 @@
 {
   "id": "devka_is_gone",
   "name": "devka_is_gone · Призрак",
-  "sheet": "sheet.png",
-  "frameWidth": 24,
-  "frameHeight": 32,
-  "anchor": {
-    "x": 12,
-    "y": 30
-  },
-  "anims": {
-    "idle": {
-      "row": 0,
-      "frames": 2,
-      "fps": 1.5
+  "atlas": "atlas.png",
+  "rigScale": 0.5,
+  "height": 30,
+  "parts": {
+    "shadow": {
+      "x": 2,
+      "y": 2,
+      "w": 32,
+      "h": 12,
+      "ax": 16,
+      "ay": 6
     },
-    "walk": {
-      "row": 1,
-      "frames": 4,
-      "fps": 8
+    "backAcc": {
+      "x": 36,
+      "y": 2,
+      "w": 44,
+      "h": 30,
+      "ax": 22,
+      "ay": 19
+    },
+    "legL": {
+      "x": 82,
+      "y": 2,
+      "w": 14,
+      "h": 22,
+      "ax": 7,
+      "ay": 4
+    },
+    "legR": {
+      "x": 98,
+      "y": 2,
+      "w": 14,
+      "h": 22,
+      "ax": 7,
+      "ay": 4
+    },
+    "armL": {
+      "x": 2,
+      "y": 34,
+      "w": 13,
+      "h": 24,
+      "ax": 6,
+      "ay": 5
+    },
+    "armR": {
+      "x": 17,
+      "y": 34,
+      "w": 13,
+      "h": 24,
+      "ax": 6,
+      "ay": 5
+    },
+    "torso": {
+      "x": 32,
+      "y": 34,
+      "w": 32,
+      "h": 26,
+      "ax": 16,
+      "ay": 21
+    },
+    "head": {
+      "x": 66,
+      "y": 34,
+      "w": 32,
+      "h": 34,
+      "ax": 16,
+      "ay": 29
+    },
+    "headBlink": {
+      "x": 2,
+      "y": 70,
+      "w": 32,
+      "h": 34,
+      "ax": 16,
+      "ay": 29
     }
   }
 }

@@ -17,15 +17,18 @@ import {
   SNOWBALL_MAX_RANGE,
   isAllowedEmoteUrl,
   isHexColor,
+  type AnimName,
   type BubbleEmote,
   type CharacterView,
   type ChatRole,
   type Location,
+  type SkeletonData,
   type SnowSplashView,
   type SnowballView,
 } from '@chatscene/shared';
+import { SkeletalActor } from './rig.js';
 import { getRoleTextures } from './roleBadges.js';
-import { loadSkin, type LoadedSkin } from './skins.js';
+import { loadSkeleton, loadSkin, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
 const SNAP_DISTANCE = 200;
@@ -464,7 +467,8 @@ class BubbleView {
 
 class CharacterNode {
   readonly body = new Container();
-  readonly sprite = new Sprite();
+  readonly actor = new SkeletalActor();
+  readonly hitBox = new Container();
   readonly badge = new Sprite(Texture.EMPTY);
   readonly nameBox = new Container();
   private readonly nameBg = new Graphics();
@@ -472,6 +476,7 @@ class CharacterNode {
   readonly bubble = new BubbleView();
   skin: LoadedSkin | null = null;
   skinId = '';
+  skinLoadSeq = 0;
   role: ChatRole | null = null;
   nameColor = '#ffffff';
   x = 0;
@@ -479,7 +484,7 @@ class CharacterNode {
   tx = 0;
   ty = 0;
   facing: 'l' | 'r' = 'r';
-  anim: 'idle' | 'walk' = 'idle';
+  anim: AnimName = 'idle';
   clock = Math.random() * 10;
   hitFlash = 0;
   initialized = false;
@@ -489,11 +494,10 @@ class CharacterNode {
     this.name.anchor.set(0.5, 0);
     this.nameBox.addChild(this.nameBg, this.name);
     this.redrawNameBg();
-    this.sprite.texture = Texture.EMPTY;
-    this.sprite.hitArea = new Rectangle(-16, -34, 32, 38);
+    this.hitBox.hitArea = new Rectangle(-15, -34, 30, 38);
     this.badge.visible = false;
     this.badge.eventMode = 'none';
-    this.body.addChild(this.sprite, this.badge);
+    this.body.addChild(this.actor.root, this.badge, this.hitBox);
   }
 
   setName(text: string, color: string): void {
@@ -652,6 +656,7 @@ export class Scene {
   private filter: ((c: CharacterView) => boolean) | null = null;
   private lastSnapshot: CharacterView[] = [];
   private suppressTapUntil = 0;
+  private skeleton: SkeletonData | null = null;
 
   private constructor(private readonly app: Application, private readonly host: HTMLElement) {
     this.world.sortableChildren = true;
@@ -681,6 +686,14 @@ export class Scene {
     }
     window.addEventListener('resize', syncSize);
     this.installGestures();
+
+    void loadSkeleton().then((sk) => {
+      if (!sk) return;
+      this.skeleton = sk;
+      for (const n of this.nodes.values()) {
+        n.actor.setSkeleton(sk);
+      }
+    });
   }
 
   static async create(host: HTMLElement, proxyBase = ''): Promise<Scene> {
@@ -867,7 +880,7 @@ export class Scene {
   private syncNodeInteraction(): void {
     const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
     for (const n of this.nodes.values()) {
-      n.sprite.eventMode = canPick && n.id !== this.selfId ? 'static' : 'none';
+      n.hitBox.eventMode = canPick && n.id !== this.selfId ? 'static' : 'none';
     }
   }
 
@@ -936,6 +949,7 @@ export class Scene {
           this.snowballCooldownUntil = now + SNOWBALL_COOLDOWN_MS;
           this.snowballReadyFlashUntil = 0;
           this.onSnowballCooldown?.(SNOWBALL_COOLDOWN_MS);
+          if (this.selfId) this.nodes.get(this.selfId)?.actor.playOneShot('throw');
           this.throwSnowball?.(p.x, p.y);
         }
         return;
@@ -1183,10 +1197,11 @@ export class Scene {
       let n = this.nodes.get(c.id);
       if (!n) {
         n = new CharacterNode(c.id, c.name);
+        if (this.skeleton) n.actor.setSkeleton(this.skeleton);
         this.nodes.set(c.id, n);
-        n.sprite.eventMode = canPick && c.id !== this.selfId ? 'static' : 'none';
+        n.hitBox.eventMode = canPick && c.id !== this.selfId ? 'static' : 'none';
         const id = c.id;
-        n.sprite.on('pointertap', (e) => {
+        n.hitBox.on('pointertap', (e) => {
           if (performance.now() < this.suppressTapUntil) return;
           if (this.snowballMode && this.location?.id === 'winter') return;
           if (!this.pick || id === this.selfId) return;
@@ -1210,8 +1225,12 @@ export class Scene {
       }
       if (n.skinId !== c.skin) {
         n.skinId = c.skin;
+        const seq = ++n.skinLoadSeq;
         void loadSkin(c.skin).then((s) => {
-          if (n.skinId === c.skin) n.skin = s;
+          if (n.skinId === c.skin && n.skinLoadSeq === seq) {
+            n.skin = s;
+            n.actor.setSkin(s);
+          }
         });
       }
     }
@@ -1250,6 +1269,9 @@ export class Scene {
           splashed: false,
         };
         this.snowballNodes.set(b.id, node);
+        if (b.fromId && b.fromId !== this.selfId && b.elapsedMs < 220) {
+          this.nodes.get(b.fromId)?.actor.playOneShot('throw');
+        }
         if (node.elapsedMs >= node.durationMs) {
           node.splashed = true;
           node.box.visible = false;
@@ -1293,7 +1315,10 @@ export class Scene {
       if (sp.hitId) {
         this.spawnSplash(sp.x, sp.y, true);
         const hitNode = this.nodes.get(sp.hitId);
-        if (hitNode) hitNode.hitFlash = 0.28;
+        if (hitNode) {
+          hitNode.hitFlash = 0.28;
+          hitNode.actor.playOneShot('hit');
+        }
       } else {
         const idx = this.localLandings.findIndex((l) => Math.hypot(l.x - sp.x, l.y - sp.y) <= 8);
         if (idx !== -1) {
@@ -1372,41 +1397,33 @@ export class Scene {
       n.clock += dt;
       if (n.hitFlash > 0) {
         n.hitFlash = Math.max(0, n.hitFlash - dt);
-        n.sprite.tint = n.hitFlash > 0.14 ? 0xbbe8ff : 0xffffff;
-      } else if (n.sprite.tint !== 0xffffff) {
-        n.sprite.tint = 0xffffff;
+        n.actor.setTint(n.hitFlash > 0.14 ? 0xbbe8ff : 0xffffff);
+      } else {
+        n.actor.setTint(0xffffff);
       }
 
       const skin = n.skin;
-      if (skin) {
-        const def = skin.manifest.anims[n.anim];
-        const frames = skin.frames[n.anim];
-        n.sprite.texture = frames[Math.floor(n.clock * def.fps) % frames.length] ?? Texture.EMPTY;
-        n.sprite.anchor.set(skin.manifest.anchor.x / skin.manifest.frameWidth, skin.manifest.anchor.y / skin.manifest.frameHeight);
-      }
+      n.actor.update(n.anim, dt);
       n.body.scale.x = n.facing === 'l' ? -1 : 1;
-      n.sprite.cursor = canPick && n.id !== this.selfId ? 'pointer' : 'default';
+      n.hitBox.cursor = canPick && n.id !== this.selfId ? 'pointer' : 'default';
       n.body.position.set(n.x, n.y);
       n.body.zIndex = n.y;
 
-      if (n.role === 'mod' || n.role === 'broadcaster') {
-        const stepBob =
-          n.anim === 'walk'
-            ? (Math.floor(n.clock * 8) % 4 === 1 ? 1 : Math.floor(n.clock * 8) % 4 === 3 ? -1 : 0)
-            : Math.floor(n.clock * 1.5) % 2 === 1
-              ? 1
-              : 0;
-        if (n.role === 'mod') n.badge.position.set(5.5, -9.5 + stepBob);
-        else n.badge.position.set(6.5, -11.5 + stepBob);
+      const bobY = n.actor.getHeadBobY();
+      if (n.role === 'mod') {
+        n.badge.position.set(5.5, -9.5 + bobY);
+      } else if (n.role === 'broadcaster') {
+        n.badge.position.set(6.5, -11.5 + bobY);
       } else if (n.role === 'vip') {
-        n.badge.position.set(0, -32.5 + Math.sin(n.clock * 3.2) * 1.1);
+        const hatH = skin?.manifest.height ?? 30;
+        n.badge.position.set(0, -(hatH + 2.5) + bobY + Math.sin(n.clock * 2.8) * 0.8);
       }
 
       // Надписи рисуются в экранных координатах, чтобы текст оставался чётким при масштабировании.
       const sx = this.offX + n.x * this.scale;
       const sy = this.offY + n.y * this.scale;
       const vipPad = n.role === 'vip' ? 10 : 0;
-      const headH = ((skin?.manifest.anchor.y ?? 30) + vipPad) * this.scale;
+      const headH = ((skin?.manifest.height ?? 30) + vipPad) * this.scale;
       n.nameBox.position.set(sx, sy + 2);
       n.nameBox.zIndex = n.y;
       n.bubble.container.position.set(sx, sy - headH);

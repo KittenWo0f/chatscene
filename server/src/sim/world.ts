@@ -488,6 +488,7 @@ export class World {
       const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
       return {
         id: b.id,
+        fromId: b.fromId,
         x: Math.round((b.sx + (b.tx - b.sx) * u) * 10) / 10,
         y: Math.round((b.sy + (b.ty - b.sy) * u) * 10) / 10,
         h: Math.round(h * 10) / 10,
