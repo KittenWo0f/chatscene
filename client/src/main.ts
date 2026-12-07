@@ -1,4 +1,4 @@
-import type { CharacterView, Location } from '@chatscene/shared';
+import { SNOWBALL_COOLDOWN_MS, type CharacterView, type Location } from '@chatscene/shared';
 import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
 import { BlacklistStore, normalizeHandle } from './blacklist.js';
 import { connect, type ConnState } from './net.js';
@@ -153,8 +153,20 @@ async function main(): Promise<void> {
         selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
         panel.setMe(msg);
         scene.setSelfId(msg.userId);
-        scene.setMoveHandler((x, y) => conn?.send({ type: 'move', x, y }));
-        scene.setSnowballHandler((x, y) => conn?.send({ type: 'snowball', x, y }));
+        let lastMoveSent = 0;
+        let lastSnowSent = 0;
+        scene.setMoveHandler((x, y) => {
+          const now = performance.now();
+          if (now - lastMoveSent < 220) return;
+          lastMoveSent = now;
+          conn?.send({ type: 'move', x, y });
+        });
+        scene.setSnowballHandler((x, y) => {
+          const now = performance.now();
+          if (now - lastSnowSent < SNOWBALL_COOLDOWN_MS - 60) return;
+          lastSnowSent = now;
+          conn?.send({ type: 'snowball', x, y });
+        });
       } else if (msg.type === 'chatHistory') {
         panel.setChatHistory(msg.messages);
       } else if (msg.type === 'chatMessage') {

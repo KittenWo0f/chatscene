@@ -141,8 +141,8 @@ export class SceneServer {
     ws.alive = true;
     ws.on('pong', () => (ws.alive = true));
 
-    // Клиент на этапе 1 ничего не шлёт; лишний трафик отсекаем.
-    const inbound = createBucket(10, 1, Date.now());
+    // Защита от флуда по WebSocket с достаточным запасом под ходьбу, снежки и чат.
+    const inbound = createBucket(60, 15, Date.now());
     const conn: Conn = { send: (m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)), session: null };
     ws.on('message', (data, isBinary) => {
       if (!tryConsume(inbound, Date.now())) {

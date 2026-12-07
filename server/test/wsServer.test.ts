@@ -85,4 +85,21 @@ describe('SceneServer', () => {
       messages: [{ id: 'cm1', userId: '1', name: 'Alice', text: 'привет', ts: 1000 }],
     });
   });
+
+  it('не отключает при обычной активной игре (движение и снежки)', async () => {
+    let received = 0;
+    const port = await start({ onClientMessage: () => received++ });
+    const r = await open(port, 'https://ok.github.io');
+    const { ws } = r as { ws: WebSocket };
+    let closed = false;
+    ws.on('close', () => (closed = true));
+
+    for (let i = 0; i < 25; i++) {
+      ws.send(JSON.stringify({ type: 'snowball', x: 50 + i, y: 50 }));
+    }
+    await new Promise((res) => setTimeout(res, 80));
+    expect(closed).toBe(false);
+    expect(received).toBe(25);
+    ws.close();
+  });
 });

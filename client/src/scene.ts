@@ -647,6 +647,7 @@ export class Scene {
   private snowballCooldownUntil = 0;
   private snowballCooldownMs = SNOWBALL_COOLDOWN_MS;
   private snowballReadyFlashUntil = 0;
+  private moveCooldownUntil = 0;
   private selfId: string | null = null;
   private filter: ((c: CharacterView) => boolean) | null = null;
   private lastSnapshot: CharacterView[] = [];
@@ -785,7 +786,7 @@ export class Scene {
             if (panMoved || active.size !== 1) return;
             const w = clientToWorld(startX, startY);
             this.suppressTapUntil = performance.now() + 350;
-            this.move?.(w.x, w.y);
+            this.sendMoveThrottled(w.x, w.y);
           }, 420);
         }
       } else {
@@ -927,7 +928,7 @@ export class Scene {
       const snowActive = this.snowballMode && this.location.id === 'winter' && Boolean(this.throwSnowball);
       if (snowActive) {
         if (e.button === 2) {
-          this.move?.(p.x, p.y);
+          this.sendMoveThrottled(p.x, p.y);
         } else {
           const now = performance.now();
           if (now < this.snowballCooldownUntil) return;
@@ -939,7 +940,7 @@ export class Scene {
         }
         return;
       }
-      if (e.button !== 2) this.move?.(p.x, p.y);
+      if (e.button !== 2) this.sendMoveThrottled(p.x, p.y);
     });
     this.syncBgInteraction();
     this.syncNodeInteraction();
@@ -949,6 +950,13 @@ export class Scene {
       this.initSnow(loc.width, loc.height);
     }
     this.layout();
+  }
+
+  private sendMoveThrottled(x: number, y: number): void {
+    const now = performance.now();
+    if (now < this.moveCooldownUntil) return;
+    this.moveCooldownUntil = now + 250;
+    this.move?.(x, y);
   }
 
   private clearSnow(): void {
