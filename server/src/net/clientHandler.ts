@@ -1,4 +1,4 @@
-import { personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type ClientMessage, type MeMessage, type ServerMessage } from '@chatscene/shared';
+import { SNOWBALL_COOLDOWN_MS, personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type ChatReplyTarget, type ClientMessage, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -29,6 +29,7 @@ export interface ClientHandlerDeps {
   sendChat?: (
     user: { userId: string; login: string; name: string },
     text: string,
+    reply?: ChatReplyTarget,
   ) => Promise<{ ok: true } | { ok: false; error: string; revoked?: boolean }>;
   /** Лимит сообщений чата с сайта (сообщений за 10 с). */
   chatMsgsPer10s?: number;
@@ -202,7 +203,7 @@ export class ClientHandler {
       const uid = c.session.userId;
       let b = this.snowballBuckets.get(uid);
       if (!b) {
-        b = createBucket(4, 1.5, now);
+        b = createBucket(2, 1000 / SNOWBALL_COOLDOWN_MS, now);
         this.snowballBuckets.set(uid, b);
       }
       if (!tryConsume(b, now)) return;
@@ -226,7 +227,7 @@ export class ClientHandler {
         return;
       }
       const sess = c.session;
-      return this.d.sendChat(sess, msg.text).then((res) => {
+      return this.d.sendChat(sess, msg.text, msg.reply).then((res) => {
         if (!res.ok) {
           if (res.revoked) {
             this.d.store.deleteChatToken(sess.userId);

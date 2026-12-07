@@ -10,6 +10,7 @@ import {
   type ChatRole,
   type Facing,
   type Location,
+  type ReplyParent,
   type SnowSplashView,
   type SnowballView,
   type Vec2,
@@ -61,11 +62,16 @@ export interface WorldOptions {
 }
 
 export interface ChatInput {
+  messageId?: string;
   userId: string;
   login: string;
   displayName: string;
   text: string;
+  replyToId?: string | null;
+  replyToUserId?: string | null;
   replyToLogin?: string | null;
+  replyToName?: string | null;
+  replyToText?: string | null;
   /** Эмоуты Twitch из IRC-тегов (позиции в кодпоинтах, end включительно). */
   emotes?: readonly EmoteRange[];
   /** Цвет ника с Twitch (#rrggbb), если задан. */
@@ -278,8 +284,18 @@ export class World {
     if (text.length > 0) {
       ch.queue.push({ text, emotes: built.emotes, durationMs: bubbleDurationMs(text, this.opt.bubble) });
       while (ch.queue.length > MAX_QUEUE) ch.queue.shift();
+      const replyName = (msg.replyToName ?? msg.replyToLogin)?.trim();
+      const replyParent: ReplyParent | undefined = replyName
+        ? {
+            ...(msg.replyToId ? { id: msg.replyToId } : {}),
+            ...(msg.replyToUserId ? { userId: msg.replyToUserId } : {}),
+            name: replyName,
+            ...(msg.replyToText ? { text: msg.replyToText.trim().slice(0, 240) } : {}),
+          }
+        : undefined;
       this.opt.onChatMessage?.({
         id: `cm${++this.chatMsgCounter}`,
+        ...(msg.messageId ? { twitchId: msg.messageId } : {}),
         userId: ch.id,
         name: ch.name,
         text,
@@ -287,6 +303,7 @@ export class World {
         ...(ch.color ? { color: ch.color } : {}),
         ...(ch.role ? { role: ch.role } : {}),
         ...(msg.replyToLogin ? { replyTo: msg.replyToLogin.toLowerCase() } : {}),
+        ...(replyParent ? { reply: replyParent } : {}),
         ts: msg.now,
       });
     }

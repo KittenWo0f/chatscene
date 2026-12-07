@@ -12,6 +12,7 @@ import { SceneServer } from './net/wsServer.js';
 import { startChatReader } from './net/twitch.js';
 import { createEmoteProxyHandler } from './emotes/http.js';
 import { ThirdPartyEmotes } from './emotes/providers.js';
+import { createImageCheckHandler } from './preview/imageCheck.js';
 import { createYouTubeMetaHandler } from './preview/youtube.js';
 import { createBucket, tryConsume, type Bucket } from './sim/ratelimit.js';
 import { World } from './sim/world.js';
@@ -212,7 +213,7 @@ async function main(): Promise<void> {
     chatMsgsPer10s: config.limits.user_msgs_per_10s,
     ...(authEnabled
       ? {
-          sendChat: async (user, text) => {
+          sendChat: async (user, text, reply) => {
             let tok = store.getChatToken(user.userId);
             if (!tok) return { ok: false, error: 'Отправка в чат не подключена', revoked: true };
             if (!broadcasterId) {
@@ -238,12 +239,19 @@ async function main(): Promise<void> {
               tok = refreshed;
             }
 
+            const parentMessageId = reply?.twitchId;
+            const outboundText =
+              !parentMessageId && reply?.name && !text.trimStart().toLowerCase().startsWith(`@${reply.name.toLowerCase()}`)
+                ? `@${reply.name} ${text}`.slice(0, 500)
+                : text;
+
             let out = await sendTwitchChatMessage({
               clientId: secrets.twitchClientId!,
               accessToken: tok.accessToken,
               broadcasterId,
               senderId: user.userId,
-              message: text,
+              message: outboundText,
+              ...(parentMessageId ? { replyParentMessageId: parentMessageId } : {}),
             });
             if (out.status === 'unauthorized') {
               const refreshed = await tryRefresh();
@@ -254,7 +262,8 @@ async function main(): Promise<void> {
                 accessToken: tok.accessToken,
                 broadcasterId,
                 senderId: user.userId,
-                message: text,
+                message: outboundText,
+                ...(parentMessageId ? { replyParentMessageId: parentMessageId } : {}),
               });
               if (out.status === 'unauthorized') {
                 return { ok: false, error: 'Доступ к чату Twitch отозван — войдите заново', revoked: true };
@@ -262,15 +271,34 @@ async function main(): Promise<void> {
             }
             if (out.status === 'rejected') return { ok: false, error: out.reason };
 
+            const emitLocal = (messageId?: string): void => {
+              world.onChat({
+                ...(messageId ? { messageId } : {}),
+                userId: user.userId,
+                login: user.login,
+                displayName: user.name,
+                text: outboundText,
+                ...(reply
+                  ? {
+                      replyToId: reply.twitchId ?? reply.id ?? null,
+                      replyToLogin: reply.name,
+                      replyToName: reply.name,
+                      replyToText: reply.text ?? null,
+                    }
+                  : {}),
+                now: Date.now(),
+              });
+            };
+
             if (out.messageId) {
               const msgId = out.messageId;
               const fallback = setTimeout(() => {
                 pendingSiteMsgs.delete(msgId);
-                world.onChat({ userId: user.userId, login: user.login, displayName: user.name, text, now: Date.now() });
+                emitLocal(msgId);
               }, 1500);
               pendingSiteMsgs.set(msgId, fallback);
             } else {
-              world.onChat({ userId: user.userId, login: user.login, displayName: user.name, text, now: Date.now() });
+              emitLocal();
             }
             return { ok: true };
           },
@@ -325,11 +353,13 @@ async function main(): Promise<void> {
       })
     : undefined;
   const emoteProxyHandler = createEmoteProxyHandler();
+  const imageCheckHandler = createImageCheckHandler();
   const youtubeMetaHandler = createYouTubeMetaHandler();
   const staticHandler = createStaticHandler(process.env.CLIENT_DIST_DIR ?? 'client/dist');
   const httpHandler = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (authHandler?.(req, res)) return true;
     if (emoteProxyHandler(req, res)) return true;
+    if (imageCheckHandler(req, res)) return true;
     if (youtubeMetaHandler(req, res)) return true;
     return staticHandler(req, res);
   };

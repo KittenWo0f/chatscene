@@ -8,7 +8,11 @@ export interface IncomingChat {
   login: string;
   displayName: string;
   text: string;
+  replyToId?: string | null;
+  replyToUserId?: string | null;
   replyToLogin: string | null;
+  replyToName?: string | null;
+  replyToText?: string | null;
   /** Эмоуты Twitch из IRC-тегов (если включены). */
   emotes: EmoteRange[];
   /** Id канала (room-id) — нужен для эмоутов 7TV/BTTV. */
@@ -57,7 +61,11 @@ export async function startChatReader(channel: string, onMessage: (m: IncomingCh
         login: user,
         displayName: msg.userInfo.displayName || user,
         text,
+        replyToId: msg.parentMessageId ?? null,
+        replyToUserId: msg.parentMessageUserId ?? null,
         replyToLogin: msg.parentMessageUserName ?? null,
+        replyToName: msg.parentMessageUserDisplayName ?? msg.parentMessageUserName ?? null,
+        replyToText: msg.parentMessageText ?? null,
         emotes: withEmotes ? parseEmoteOffsets(msg.emoteOffsets) : [],
         channelId: msg.channelId ?? null,
         role,

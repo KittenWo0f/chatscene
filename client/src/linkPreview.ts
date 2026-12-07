@@ -12,7 +12,8 @@ export interface YouTubeLinkInfo {
 
 export type ChatPreview =
   | { kind: 'youtube'; video: YouTubeLinkInfo }
-  | { kind: 'image'; url: string };
+  | { kind: 'image'; url: string }
+  | { kind: 'probe'; url: string };
 
 const URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -212,9 +213,31 @@ export function collectMessagePreviews(
         continue;
       }
       const imgUrl = parseImageLink(seg.url);
-      if (imgUrl && !seenImg.has(imgUrl)) {
-        seenImg.add(imgUrl);
-        out.push({ kind: 'image', url: imgUrl });
+      if (imgUrl) {
+        if (!seenImg.has(imgUrl)) {
+          seenImg.add(imgUrl);
+          out.push({ kind: 'image', url: imgUrl });
+          if (out.length >= maxPreviews) return out;
+        }
+        continue;
+      }
+      let hostname = '';
+      try {
+        hostname = new URL(seg.url).hostname.toLowerCase();
+      } catch {
+        continue;
+      }
+      if (
+        isAllowedEmoteUrl(seg.url) ||
+        hostname === 'static-cdn.jtvnw.net' ||
+        hostname === 'cdn.7tv.app' ||
+        hostname === 'cdn.betterttv.net'
+      ) {
+        continue;
+      }
+      if (!seenImg.has(seg.url)) {
+        seenImg.add(seg.url);
+        out.push({ kind: 'probe', url: seg.url });
         if (out.length >= maxPreviews) return out;
       }
     }

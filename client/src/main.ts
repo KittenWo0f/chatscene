@@ -62,7 +62,7 @@ async function main(): Promise<void> {
     },
     onPickSkin: (skin) => conn?.send({ type: 'setSkin', skin }),
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
-    onSendChat: (text) => conn?.send({ type: 'chat', text }),
+    onSendChat: (text, reply) => conn?.send({ type: 'chat', text, ...(reply ? { reply } : {}) }),
     onToggleSnowballMode: (enabled) => scene.setSnowballMode(enabled),
     onAddBlacklist: (target) => {
       const norm = normalizeHandle(target.name);
@@ -112,6 +112,7 @@ async function main(): Promise<void> {
   scene.setPickHandler((id, name) => {
     panel.pickCharacter(latestById.get(id) ?? { id, name });
   });
+  scene.setSnowballCooldownHandler((ms) => panel.triggerSnowballCooldown(ms));
 
   let currentLocation = '';
   conn = connect(url, {

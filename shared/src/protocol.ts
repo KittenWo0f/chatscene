@@ -18,6 +18,9 @@ export type AnimName = 'idle' | 'walk';
 /** Максимальная дальность броска снежка в координатах локации. */
 export const SNOWBALL_MAX_RANGE = 180;
 
+/** Минимальный интервал между бросками снежка, мс (согласован с лимитом WS-сервера). */
+export const SNOWBALL_COOLDOWN_MS = 1200;
+
 /** Роль пользователя в чате Twitch для визуального значка на сцене. */
 export type ChatRole = 'broadcaster' | 'mod' | 'vip';
 
@@ -132,9 +135,26 @@ export interface AdminStateMessage {
   bots: { id: string; login: string; bot: boolean }[];
 }
 
+/** Краткие сведения о сообщении, на которое отвечают (reply). */
+export interface ReplyParent {
+  id?: string;
+  userId?: string;
+  name: string;
+  text?: string;
+}
+
+/** Данные для отправки ответа (reply) с клиента на сервер. */
+export interface ChatReplyTarget {
+  id?: string;
+  twitchId?: string;
+  name: string;
+  text?: string;
+}
+
 /** Запись сообщения в истории чата на клиенте. */
 export interface ChatHistoryItem {
   id: string;
+  twitchId?: string;
   userId: string;
   name: string;
   text: string;
@@ -142,6 +162,7 @@ export interface ChatHistoryItem {
   color?: string;
   role?: ChatRole;
   replyTo?: string;
+  reply?: ReplyParent;
   ts: number;
 }
 
@@ -194,7 +215,7 @@ export type AdminAction =
 export type ClientMessage =
   | { type: 'auth'; token: string }
   | { type: 'setSkin'; skin: string }
-  | { type: 'chat'; text: string }
+  | { type: 'chat'; text: string; reply?: ChatReplyTarget }
   | { type: 'move'; x: number; y: number }
   | { type: 'snowball'; x: number; y: number }
   | { type: 'logout' }
@@ -228,7 +249,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   }
   if (m.type === 'setSkin' && isSkinId(m.skin)) return { type: 'setSkin', skin: m.skin };
   if (m.type === 'chat' && typeof m.text === 'string' && m.text.length <= 500 && m.text.trim().length > 0) {
-    return { type: 'chat', text: m.text };
+    const rawReply = (data as { reply?: unknown }).reply;
+    const reply = rawReply !== undefined ? parseChatReplyTarget(rawReply) : undefined;
+    if (rawReply !== undefined && !reply) return null;
+    return reply ? { type: 'chat', text: m.text, reply } : { type: 'chat', text: m.text };
   }
   if (
     (m.type === 'move' || m.type === 'snowball') &&
@@ -250,6 +274,29 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     if (target && action) return { type: 'admin', target, action };
   }
   return null;
+}
+
+function parseChatReplyTarget(v: unknown): ChatReplyTarget | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as { id?: unknown; twitchId?: unknown; name?: unknown; text?: unknown };
+  if (typeof r.name !== 'string') return null;
+  const name = r.name.trim();
+  if (name.length === 0 || name.length > 100) return null;
+  const out: ChatReplyTarget = { name };
+  if (r.id !== undefined) {
+    if (typeof r.id !== 'string' || r.id.length === 0 || r.id.length > 64) return null;
+    out.id = r.id;
+  }
+  if (r.twitchId !== undefined) {
+    if (typeof r.twitchId !== 'string' || !/^[A-Za-z0-9-]{4,64}$/.test(r.twitchId)) return null;
+    out.twitchId = r.twitchId;
+  }
+  if (r.text !== undefined) {
+    if (typeof r.text !== 'string' || r.text.length > 200) return null;
+    const trimmed = r.text.trim();
+    if (trimmed) out.text = trimmed;
+  }
+  return out;
 }
 
 function parseTarget(v: unknown): AdminTarget | null {
@@ -335,6 +382,10 @@ function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
     text: m.text,
     ts: m.ts,
   };
+  if (m.twitchId !== undefined) {
+    if (typeof m.twitchId !== 'string' || m.twitchId.length === 0 || m.twitchId.length > 64) return null;
+    out.twitchId = m.twitchId;
+  }
   if (m.color !== undefined) {
     if (!isHexColor(m.color)) return null;
     out.color = m.color;
@@ -347,6 +398,11 @@ function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
     if (typeof m.replyTo !== 'string' || m.replyTo.length === 0 || m.replyTo.length > 64) return null;
     out.replyTo = m.replyTo.toLowerCase();
   }
+  if (m.reply !== undefined) {
+    const parsedReply = parseReplyParent(m.reply);
+    if (!parsedReply) return null;
+    out.reply = parsedReply;
+  }
   if (m.emotes !== undefined) {
     if (!Array.isArray(m.emotes) || m.emotes.length > 200) return null;
     const emotes: BubbleEmote[] = [];
@@ -356,6 +412,29 @@ function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
       emotes.push(parsed);
     }
     if (emotes.length > 0) out.emotes = emotes;
+  }
+  return out;
+}
+
+function parseReplyParent(v: unknown): ReplyParent | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as { id?: unknown; userId?: unknown; name?: unknown; text?: unknown };
+  if (typeof r.name !== 'string') return null;
+  const name = r.name.trim();
+  if (name.length === 0 || name.length > 100) return null;
+  const out: ReplyParent = { name };
+  if (r.id !== undefined) {
+    if (typeof r.id !== 'string' || r.id.length === 0 || r.id.length > 64) return null;
+    out.id = r.id;
+  }
+  if (r.userId !== undefined) {
+    if (typeof r.userId !== 'string' || r.userId.length === 0 || r.userId.length > 64) return null;
+    out.userId = r.userId;
+  }
+  if (r.text !== undefined) {
+    if (typeof r.text !== 'string' || r.text.length > 300) return null;
+    const trimmed = r.text.trim();
+    if (trimmed) out.text = trimmed;
   }
   return out;
 }

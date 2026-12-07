@@ -112,6 +112,7 @@ export async function sendTwitchChatMessage(opts: {
   broadcasterId: string;
   senderId: string;
   message: string;
+  replyParentMessageId?: string;
   fetchFn?: typeof fetch;
 }): Promise<SendChatOutcome> {
   const fetchFn = opts.fetchFn ?? fetch;
@@ -126,6 +127,7 @@ export async function sendTwitchChatMessage(opts: {
       broadcaster_id: opts.broadcasterId,
       sender_id: opts.senderId,
       message: opts.message,
+      ...(opts.replyParentMessageId ? { reply_parent_message_id: opts.replyParentMessageId } : {}),
     }),
     signal: AbortSignal.timeout(8_000),
   });

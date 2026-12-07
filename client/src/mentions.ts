@@ -58,15 +58,21 @@ export function splitMentionsInText(
  * Эмоуты и URL-адреса исключаются из поиска @упоминаний.
  */
 export function isUserMentionedInMessage(
-  item: Pick<ChatHistoryItem, 'userId' | 'text' | 'emotes' | 'replyTo'>,
+  item: Pick<ChatHistoryItem, 'userId' | 'text' | 'emotes' | 'replyTo' | 'reply'>,
   me: Pick<MeMessage, 'userId' | 'login' | 'name'> | null,
 ): boolean {
   if (!me) return false;
   const handles = normalizeHandles(me);
   if (handles.size === 0) return false;
 
-  if (item.replyTo && item.userId !== me.userId && handles.has(item.replyTo.trim().toLowerCase())) {
-    return true;
+  if (item.userId !== me.userId) {
+    if (item.replyTo && handles.has(item.replyTo.trim().toLowerCase())) {
+      return true;
+    }
+    if (item.reply) {
+      if (item.reply.userId && item.reply.userId === me.userId) return true;
+      if (handles.has(item.reply.name.trim().toLowerCase())) return true;
+    }
   }
 
   const cps = Array.from(item.text);

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
+import { createImageCheckHandler, isBlockedIp } from '../src/preview/imageCheck.js';
 import { createYouTubeMetaHandler } from '../src/preview/youtube.js';
 import {
   collectMessagePreviews,
@@ -132,5 +133,85 @@ describe('linkPreview', () => {
     expect(previews).toHaveLength(2);
     expect(previews[0]).toMatchObject({ kind: 'youtube', video: { id: 'dQw4w9WgXcQ' } });
     expect(previews[1]).toEqual({ kind: 'image', url: 'https://example.com/1.png' });
+  });
+
+  it('отправляет ссылки без расширения (kappalol.fun и др.) на проверку probe, игнорируя CDN эмоутов', () => {
+    const previews = collectMessagePreviews(
+      'смотри https://kappalol.fun/AbC123 и https://cdn.7tv.app/emote/xyz/1x.webp',
+      undefined,
+      2,
+    );
+    expect(previews).toEqual([{ kind: 'probe', url: 'https://kappalol.fun/AbC123' }]);
+  });
+});
+
+describe('createImageCheckHandler', () => {
+  it('блокирует приватные и loopback IP (SSRF защита)', () => {
+    expect(isBlockedIp('127.0.0.1')).toBe(true);
+    expect(isBlockedIp('10.0.0.5')).toBe(true);
+    expect(isBlockedIp('169.254.169.254')).toBe(true);
+    expect(isBlockedIp('192.168.1.1')).toBe(true);
+    expect(isBlockedIp('::1')).toBe(true);
+    expect(isBlockedIp('::ffff:127.0.0.1')).toBe(true);
+    expect(isBlockedIp('93.184.216.34')).toBe(false);
+  });
+
+  it('отклоняет локальные/приватные адреса и пробирует публичные ссылки без расширения', async () => {
+    let calls = 0;
+    const fakeFetch = (async (url: string, init?: RequestInit) => {
+      calls++;
+      if (url === 'https://kappalol.fun/xyz') {
+        if (init?.method === 'HEAD') return new Response('', { status: 405 });
+        return new Response(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      }
+      if (url === 'https://kappalol.fun/webp') {
+        return new Response('', { status: 200, headers: { 'content-type': 'image/webp' } });
+      }
+      if (url === 'https://example.com/page') {
+        return new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      return new Response('', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const fakeLookup = async (host: string): Promise<readonly string[]> => {
+      if (host === 'localhost' || host === 'internal.test') return ['127.0.0.1'];
+      return ['93.184.216.34'];
+    };
+
+    const h = createImageCheckHandler({ fetchFn: fakeFetch, lookupFn: fakeLookup });
+
+    const ssrf1 = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('http://127.0.0.1/secret.png'));
+    expect(ssrf1.status).toBe(400);
+
+    const ssrf2 = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('https://internal.test/secret'));
+    expect(ssrf2.status).toBe(400);
+
+    const webp = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('https://kappalol.fun/webp'));
+    expect(webp.status).toBe(200);
+    expect(JSON.parse(webp.body.toString('utf8'))).toEqual({
+      isImage: true,
+      url: 'https://kappalol.fun/webp',
+      contentType: 'image/webp',
+    });
+
+    const cachedWebp = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('https://kappalol.fun/webp'));
+    expect(cachedWebp.status).toBe(200);
+    const beforeFallback = calls;
+
+    const fallback = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('https://kappalol.fun/xyz'));
+    expect(fallback.status).toBe(200);
+    expect(JSON.parse(fallback.body.toString('utf8'))).toEqual({
+      isImage: true,
+      url: 'https://kappalol.fun/xyz',
+      contentType: 'image/png',
+    });
+    expect(calls - beforeFallback).toBe(2); // HEAD (405) + GET (PNG magic bytes)
+
+    const html = await runReq(h, 'GET', '/img-check?u=' + encodeURIComponent('https://example.com/page'));
+    expect(html.status).toBe(200);
+    expect(JSON.parse(html.body.toString('utf8'))).toEqual({ isImage: false });
   });
 });

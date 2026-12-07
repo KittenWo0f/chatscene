@@ -5,6 +5,7 @@ import {
   type AdminStateMessage,
   type AdminTarget,
   type ChatHistoryItem,
+  type ChatReplyTarget,
   type ChatRole,
   type EmoteCatalogItem,
   type MeMessage,
@@ -28,7 +29,7 @@ export interface UiHandlers {
   onLogout: () => void;
   onPickSkin: (skin: string) => void;
   onAdmin: (target: AdminTarget, action: AdminAction) => void;
-  onSendChat: (text: string) => void;
+  onSendChat: (text: string, reply?: ChatReplyTarget) => void;
   onToggleSnowballMode: (enabled: boolean) => void;
   onAddBlacklist: (target: { id?: string; name: string }) => void;
   onRemoveBlacklist: (key: string) => void;
@@ -358,6 +359,9 @@ export class Panel {
   private readonly emotePickerBody = document.createElement('div');
   private readonly suggestEl = document.createElement('div');
   private readonly chatFooter = document.createElement('div');
+  private readonly chatReplyBanner = document.createElement('div');
+  private readonly chatReplyLabel = document.createElement('div');
+  private readonly chatReplyPreview = document.createElement('div');
   private readonly chatRoot = document.createElement('form');
   private readonly chatInput = document.createElement('input');
   private readonly emoteToggleBtn = document.createElement('button');
@@ -372,6 +376,7 @@ export class Panel {
 
   private readonly httpBase: string;
   private readonly ytMetaCache = new Map<string, Promise<{ title: string; author: string } | null>>();
+  private readonly imgProbeCache = new Map<string, Promise<{ isImage: boolean; url?: string }>>();
 
   private drawerOpen = false;
   private chatOpen = readInitialChatOpen();
@@ -386,6 +391,12 @@ export class Panel {
   private note = '';
   private locationId = '';
   private snowballMode = false;
+  private snowballChargeUntil = 0;
+  private snowballChargeTotalMs = 0;
+  private snowballChargeRaf: number | null = null;
+  private snowChargeWrapEl: HTMLDivElement | null = null;
+  private snowChargeStateEl: HTMLSpanElement | null = null;
+  private snowChargeFillEl: HTMLDivElement | null = null;
   private adminState: AdminStateMessage | null = null;
   private targetText = '';
   private targetId: string | null = null;
@@ -395,6 +406,7 @@ export class Panel {
   private sceneUsers: readonly SceneUserInfo[] = [];
   private blacklistInputValue = '';
   private chatMessages: ChatHistoryItem[] = [];
+  private replyingTo: ChatReplyTarget | null = null;
   private serverEmotes: EmoteCatalogItem[] = [];
   private seenEmotes = new Map<string, EmoteCatalogItem>();
   private activeSuggest: ActiveSuggestQuery | null = null;
@@ -553,6 +565,21 @@ export class Panel {
 
     this.chatFooter.className = 'cs-chat-footer';
 
+    this.chatReplyBanner.className = 'cs-chat-replying';
+    this.chatReplyBanner.style.display = 'none';
+    const replyInfo = document.createElement('div');
+    replyInfo.className = 'cs-chat-replying-info';
+    this.chatReplyLabel.className = 'cs-chat-replying-label';
+    this.chatReplyPreview.className = 'cs-chat-replying-text';
+    replyInfo.append(this.chatReplyLabel, this.chatReplyPreview);
+    const cancelReplyBtn = document.createElement('button');
+    cancelReplyBtn.type = 'button';
+    cancelReplyBtn.className = 'cs-icon-btn cs-chat-replying-close';
+    cancelReplyBtn.textContent = '×';
+    cancelReplyBtn.setAttribute('aria-label', 'Отменить ответ');
+    cancelReplyBtn.onclick = () => this.clearReply();
+    this.chatReplyBanner.append(replyInfo, cancelReplyBtn);
+
     this.chatRoot.className = 'cs-chat-form';
     this.chatInput.type = 'text';
     this.chatInput.maxLength = 500;
@@ -590,8 +617,10 @@ export class Panel {
       if (!text) return;
       this.closeAutocomplete();
       this.setEmotePickerOpen(false);
-      this.h.onSendChat(text);
+      const reply = this.replyingTo ?? undefined;
+      this.h.onSendChat(text, reply);
       this.chatInput.value = '';
+      this.clearReply();
     };
 
     this.chatSplitter.className = 'cs-chat-splitter';
@@ -656,6 +685,9 @@ export class Panel {
       } else if (this.drawerOpen) {
         e.preventDefault();
         this.closeDrawer();
+      } else if (this.replyingTo) {
+        e.preventDefault();
+        this.clearReply();
       }
     });
 
@@ -789,9 +821,12 @@ export class Panel {
   }
 
   setMe(me: MeMessage | null): void {
-    const prevKey = this.me ? `${this.me.userId}:${this.me.login}:${this.me.name}` : '';
-    const nextKey = me ? `${me.userId}:${me.login}:${me.name}` : '';
+    const prevKey = this.me ? `${this.me.userId}:${this.me.login}:${this.me.name}:${this.me.canChat}` : '';
+    const nextKey = me ? `${me.userId}:${me.login}:${me.name}:${me.canChat}` : '';
     this.me = me;
+    if (!me?.canChat) {
+      this.clearReply();
+    }
     if (!me) {
       this.chatInput.value = '';
       this.unreadMention = false;
@@ -1197,6 +1232,74 @@ export class Panel {
     return p;
   }
 
+  private probeImageUrl(url: string): Promise<{ isImage: boolean; url?: string }> {
+    let p = this.imgProbeCache.get(url);
+    if (!p) {
+      p = (async () => {
+        try {
+          const res = await fetch(`${this.httpBase}/img-check?u=${encodeURIComponent(url)}`);
+          if (!res.ok) return { isImage: false };
+          const data = (await res.json()) as { isImage?: unknown; url?: unknown };
+          if (data.isImage !== true) return { isImage: false };
+          const finalUrl = typeof data.url === 'string' && /^https?:\/\//i.test(data.url) ? data.url : url;
+          return { isImage: true, url: finalUrl };
+        } catch {
+          return { isImage: false };
+        }
+      })();
+      this.imgProbeCache.set(url, p);
+    }
+    return p;
+  }
+
+  private startReply(item: ChatHistoryItem): void {
+    if (!this.me?.canChat) return;
+    this.replyingTo = {
+      id: item.id,
+      ...(item.twitchId ? { twitchId: item.twitchId } : {}),
+      name: item.name,
+      text: item.text.slice(0, 180),
+    };
+    this.syncReplyBanner();
+    this.setChatOpen(true);
+    this.chatInput.focus();
+  }
+
+  private clearReply(): void {
+    if (!this.replyingTo) return;
+    this.replyingTo = null;
+    this.syncReplyBanner();
+  }
+
+  private syncReplyBanner(): void {
+    if (!this.replyingTo || !this.me?.canChat) {
+      this.chatReplyBanner.style.display = 'none';
+      return;
+    }
+    this.chatReplyLabel.textContent = `Ответ @${this.replyingTo.name}`;
+    this.chatReplyPreview.textContent = this.replyingTo.text ?? '';
+    this.chatReplyPreview.style.display = this.replyingTo.text ? 'block' : 'none';
+    this.chatReplyBanner.style.display = 'flex';
+  }
+
+  private jumpToMessage(replyId?: string): void {
+    if (!replyId) return;
+    let target: HTMLElement | null = null;
+    for (const child of Array.from(this.chatMessagesEl.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.dataset.twitchId === replyId || child.dataset.msgId === replyId) {
+        target = child;
+        break;
+      }
+    }
+    if (!target) return;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.classList.remove('is-reply-target');
+    void target.offsetWidth;
+    target.classList.add('is-reply-target');
+    window.setTimeout(() => target?.classList.remove('is-reply-target'), 1500);
+  }
+
   private playSvgIcon(): SVGSVGElement {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('width', '18');
@@ -1343,6 +1446,29 @@ export class Panel {
     const row = document.createElement('div');
     const mentioned = isUserMentionedInMessage(item, this.me);
     row.className = mentioned ? 'cs-chat-msg is-mentioned' : 'cs-chat-msg';
+    row.dataset.msgId = item.id;
+    if (item.twitchId) row.dataset.twitchId = item.twitchId;
+
+    if (item.reply) {
+      const qBtn = document.createElement('button');
+      qBtn.type = 'button';
+      qBtn.className = 'cs-chat-reply';
+      qBtn.title = 'Перейти к исходному сообщению';
+      const qArrow = document.createElement('span');
+      qArrow.textContent = '↩';
+      const qAuthor = document.createElement('span');
+      qAuthor.className = 'cs-chat-reply-author';
+      qAuthor.textContent = `@${item.reply.name}`;
+      qBtn.append(qArrow, qAuthor);
+      if (item.reply.text) {
+        const qText = document.createElement('span');
+        qText.className = 'cs-chat-reply-text';
+        qText.textContent = item.reply.text;
+        qBtn.appendChild(qText);
+      }
+      qBtn.onclick = () => this.jumpToMessage(item.reply?.id);
+      row.appendChild(qBtn);
+    }
 
     const time = formatChatTime(item.ts);
     if (time) {
@@ -1408,15 +1534,48 @@ export class Panel {
 
     row.appendChild(textWrap);
 
+    if (this.me?.canChat) {
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'cs-chat-reply-btn';
+      replyBtn.title = `Ответить ${item.name}`;
+      replyBtn.setAttribute('aria-label', `Ответить на сообщение ${item.name}`);
+      replyBtn.textContent = '↩';
+      replyBtn.onclick = () => this.startReply(item);
+      row.appendChild(replyBtn);
+    }
+
     const previews = collectMessagePreviews(item.text, item.emotes, 2);
     if (previews.length > 0) {
       const previewsEl = document.createElement('div');
       previewsEl.className = 'cs-chat-previews';
+      let pendingProbes = 0;
+      const cleanupIfEmpty = (): void => {
+        if (pendingProbes === 0 && previewsEl.childElementCount === 0) {
+          previewsEl.remove();
+        }
+      };
       for (const p of previews) {
         if (p.kind === 'image') {
           previewsEl.appendChild(this.buildImagePreview(p.url, previewsEl));
-        } else {
+        } else if (p.kind === 'youtube') {
           previewsEl.appendChild(this.buildYouTubePreview(p.video));
+        } else {
+          pendingProbes++;
+          const slot = document.createElement('span');
+          slot.style.display = 'none';
+          previewsEl.appendChild(slot);
+          void this.probeImageUrl(p.url).then((res) => {
+            pendingProbes--;
+            if (!previewsEl.isConnected) return;
+            if (res.isImage && res.url) {
+              slot.replaceWith(this.buildImagePreview(res.url, previewsEl));
+              if (this.stickToBottom) this.scrollChatToBottom();
+            } else {
+              slot.remove();
+              cleanupIfEmpty();
+            }
+          });
         }
       }
       if (previewsEl.childElementCount > 0) {
@@ -1755,12 +1914,14 @@ export class Panel {
   private renderChatBar(): void {
     this.chatFooter.replaceChildren();
     if (this.me?.canChat) {
-      this.chatFooter.appendChild(this.chatRoot);
+      this.syncReplyBanner();
+      this.chatFooter.append(this.chatReplyBanner, this.chatRoot);
       return;
     }
 
     this.closeAutocomplete();
     this.setEmotePickerOpen(false);
+    this.clearReply();
     const prompt = document.createElement('div');
     prompt.className = 'cs-chat-auth-prompt';
 
@@ -1778,8 +1939,38 @@ export class Panel {
     this.chatFooter.appendChild(prompt);
   }
 
+  /** Запускает отображение перезарядки / лепки снежка на панели управления. */
+  triggerSnowballCooldown(durationMs: number): void {
+    this.snowballChargeTotalMs = Math.max(1, durationMs);
+    this.snowballChargeUntil = performance.now() + this.snowballChargeTotalMs;
+    this.syncSnowChargeUi();
+    if (this.snowballChargeRaf === null) {
+      const step = (): void => {
+        this.snowballChargeRaf = null;
+        this.syncSnowChargeUi();
+        if (performance.now() < this.snowballChargeUntil) {
+          this.snowballChargeRaf = window.requestAnimationFrame(step);
+        }
+      };
+      this.snowballChargeRaf = window.requestAnimationFrame(step);
+    }
+  }
+
+  private syncSnowChargeUi(): void {
+    if (!this.snowChargeWrapEl || !this.snowChargeStateEl || !this.snowChargeFillEl) return;
+    const remMs = Math.max(0, this.snowballChargeUntil - performance.now());
+    const ready = remMs <= 0 || this.snowballChargeTotalMs <= 0;
+    const progress = ready ? 1 : Math.max(0, Math.min(1, 1 - remMs / this.snowballChargeTotalMs));
+    this.snowChargeWrapEl.classList.toggle('is-ready', ready);
+    this.snowChargeStateEl.textContent = ready ? 'Готов' : `${(remMs / 1000).toFixed(1)} с`;
+    this.snowChargeFillEl.style.transform = `scaleX(${progress.toFixed(4)})`;
+  }
+
   private renderSnowToggle(): void {
     this.snowWrap.replaceChildren();
+    this.snowChargeWrapEl = null;
+    this.snowChargeStateEl = null;
+    this.snowChargeFillEl = null;
     if (this.locationId !== 'winter') {
       this.snowWrap.style.display = 'none';
       return;
@@ -1807,6 +1998,26 @@ export class Panel {
     this.snowWrap.appendChild(box);
 
     if (this.snowballMode && this.me) {
+      const charge = document.createElement('div');
+      charge.className = 'cs-snow-charge';
+      const head = document.createElement('div');
+      head.className = 'cs-snow-charge-head';
+      const lbl = document.createElement('span');
+      lbl.textContent = 'Снежок';
+      const state = document.createElement('span');
+      head.append(lbl, state);
+      const track = document.createElement('div');
+      track.className = 'cs-snow-charge-track';
+      const fill = document.createElement('div');
+      fill.className = 'cs-snow-charge-fill';
+      track.appendChild(fill);
+      charge.append(head, track);
+      this.snowWrap.appendChild(charge);
+      this.snowChargeWrapEl = charge;
+      this.snowChargeStateEl = state;
+      this.snowChargeFillEl = fill;
+      this.syncSnowChargeUi();
+
       const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
       const hint = document.createElement('div');
       hint.className = 'cs-snow-hint';

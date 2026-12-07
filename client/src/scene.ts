@@ -13,6 +13,7 @@ import {
   type TextStyleOptions,
 } from 'pixi.js';
 import {
+  SNOWBALL_COOLDOWN_MS,
   SNOWBALL_MAX_RANGE,
   isAllowedEmoteUrl,
   isHexColor,
@@ -612,6 +613,7 @@ export class Scene {
   private localLandings: { x: number; y: number; at: number }[] = [];
   private readonly splashEffects: SplashEffect[] = [];
   private readonly rangeRing = new Graphics();
+  private readonly selfChargeFx = new Graphics();
   private readonly aimReticle = new Graphics();
   private aimWorld: { x: number; y: number } | null = null;
 
@@ -640,7 +642,11 @@ export class Scene {
   private pick: ((id: string, name: string) => void) | null = null;
   private move: ((x: number, y: number) => void) | null = null;
   private throwSnowball: ((x: number, y: number) => void) | null = null;
+  private onSnowballCooldown: ((durationMs: number) => void) | null = null;
   private snowballMode = false;
+  private snowballCooldownUntil = 0;
+  private snowballCooldownMs = SNOWBALL_COOLDOWN_MS;
+  private snowballReadyFlashUntil = 0;
   private selfId: string | null = null;
   private filter: ((c: CharacterView) => boolean) | null = null;
   private lastSnapshot: CharacterView[] = [];
@@ -654,10 +660,13 @@ export class Scene {
     this.rangeRing.zIndex = 50;
     this.rangeRing.eventMode = 'none';
     this.rangeRing.visible = false;
+    this.selfChargeFx.zIndex = 51;
+    this.selfChargeFx.eventMode = 'none';
+    this.selfChargeFx.visible = false;
     this.aimReticle.zIndex = 9500;
     this.aimReticle.eventMode = 'none';
     this.aimReticle.visible = false;
-    this.world.addChild(this.rangeRing, this.aimReticle);
+    this.world.addChild(this.rangeRing, this.selfChargeFx, this.aimReticle);
 
     app.stage.addChild(this.world, this.overlay);
     app.ticker.add((t) => this.update(t.deltaMS / 1000));
@@ -873,6 +882,11 @@ export class Scene {
     this.syncBgInteraction();
   }
 
+  /** Вызывается при начале перезарядки броска снежка (для индикатора в HUD). */
+  setSnowballCooldownHandler(cb: ((durationMs: number) => void) | null): void {
+    this.onSnowballCooldown = cb;
+  }
+
   /** Включает или выключает режим бросания снежков (ЛКМ — бросок, ПКМ — движение). */
   setSnowballMode(enabled: boolean): void {
     this.snowballMode = enabled;
@@ -915,6 +929,12 @@ export class Scene {
         if (e.button === 2) {
           this.move?.(p.x, p.y);
         } else {
+          const now = performance.now();
+          if (now < this.snowballCooldownUntil) return;
+          this.snowballCooldownMs = SNOWBALL_COOLDOWN_MS;
+          this.snowballCooldownUntil = now + SNOWBALL_COOLDOWN_MS;
+          this.snowballReadyFlashUntil = 0;
+          this.onSnowballCooldown?.(SNOWBALL_COOLDOWN_MS);
           this.throwSnowball?.(p.x, p.y);
         }
         return;
@@ -1386,7 +1406,22 @@ export class Scene {
       n.bubble.tick(this.emoteClockMs);
     }
 
-    // Радиус броска снежка и прицел
+    // Радиус броска снежка, анимация зарядки и прицел
+    const nowPerf = performance.now();
+    let cooling = false;
+    let chargeProgress = 1;
+    if (this.snowballCooldownUntil > 0) {
+      if (nowPerf < this.snowballCooldownUntil) {
+        cooling = true;
+        const remMs = this.snowballCooldownUntil - nowPerf;
+        chargeProgress = Math.max(0, Math.min(1, 1 - remMs / Math.max(1, this.snowballCooldownMs)));
+      } else {
+        this.snowballCooldownUntil = 0;
+        this.snowballReadyFlashUntil = nowPerf + 280;
+      }
+    }
+    const readyFlash = nowPerf < this.snowballReadyFlashUntil ? Math.max(0, (this.snowballReadyFlashUntil - nowPerf) / 280) : 0;
+
     const selfNode = this.selfId ? this.nodes.get(this.selfId) : null;
     if (this.snowballMode && this.location?.id === 'winter' && selfNode) {
       this.rangeRing.visible = true;
@@ -1394,7 +1429,37 @@ export class Scene {
         .clear()
         .circle(selfNode.x, selfNode.y, SNOWBALL_MAX_RANGE)
         .fill({ color: 0x7dd3fc, alpha: 0.04 })
-        .stroke({ color: 0x7dd3fc, width: 1.5, alpha: 0.45 });
+        .stroke({ color: 0x7dd3fc, width: 1.5, alpha: cooling ? 0.28 : 0.48 });
+
+      const handX = selfNode.x + (selfNode.facing === 'l' ? -8.5 : 8.5);
+      const handY = selfNode.y - 12;
+      this.selfChargeFx.visible = true;
+      this.selfChargeFx.zIndex = selfNode.y + 2;
+      this.selfChargeFx.clear();
+      if (cooling) {
+        const arcR = 6;
+        const startAngle = -Math.PI / 2;
+        const endAngle = startAngle + Math.PI * 2 * chargeProgress;
+        this.selfChargeFx
+          .circle(handX, handY, arcR)
+          .stroke({ color: 0x94a3b8, width: 1.1, alpha: 0.35 })
+          .moveTo(handX + Math.cos(startAngle) * arcR, handY + Math.sin(startAngle) * arcR)
+          .arc(handX, handY, arcR, startAngle, endAngle)
+          .stroke({ color: 0x38bdf8, width: 1.8, alpha: 0.95 })
+          .circle(handX, handY, 0.8 + chargeProgress * 2.0)
+          .fill({ color: 0xffffff, alpha: 0.5 + chargeProgress * 0.45 });
+      } else {
+        this.selfChargeFx
+          .circle(handX, handY, 2.6)
+          .fill({ color: 0xffffff, alpha: 0.95 })
+          .stroke({ color: 0x3b638f, width: 0.9, alpha: 0.9 });
+        if (readyFlash > 0) {
+          this.selfChargeFx
+            .circle(handX, handY, 4 + (1 - readyFlash) * 6.5)
+            .stroke({ color: 0x86efac, width: 1.5, alpha: readyFlash * 0.85 });
+        }
+      }
+
       if (this.aimWorld) {
         let dx = this.aimWorld.x - selfNode.x;
         let dy = this.aimWorld.y - selfNode.y;
@@ -1406,17 +1471,37 @@ export class Scene {
         const ax = selfNode.x + dx;
         const ay = selfNode.y + dy;
         this.aimReticle.visible = true;
-        this.aimReticle
-          .clear()
-          .circle(ax, ay, 5)
-          .stroke({ color: 0xffffff, width: 1.2, alpha: 0.85 })
-          .circle(ax, ay, 1.2)
-          .fill({ color: 0x38bdf8, alpha: 0.95 });
+        this.aimReticle.clear();
+        if (cooling) {
+          const arcR = 6.2;
+          const startAngle = -Math.PI / 2;
+          const endAngle = startAngle + Math.PI * 2 * chargeProgress;
+          this.aimReticle
+            .circle(ax, ay, arcR)
+            .stroke({ color: 0x94a3b8, width: 1.2, alpha: 0.35 })
+            .moveTo(ax + Math.cos(startAngle) * arcR, ay + Math.sin(startAngle) * arcR)
+            .arc(ax, ay, arcR, startAngle, endAngle)
+            .stroke({ color: 0x38bdf8, width: 2, alpha: 0.95 })
+            .circle(ax, ay, 0.9 + chargeProgress * 2.0)
+            .fill({ color: 0xffffff, alpha: 0.5 + 0.45 * chargeProgress });
+        } else {
+          this.aimReticle
+            .circle(ax, ay, 5.2)
+            .stroke({ color: readyFlash > 0 ? 0x86efac : 0xffffff, width: 1.3, alpha: 0.9 })
+            .circle(ax, ay, 1.4)
+            .fill({ color: 0x38bdf8, alpha: 0.95 });
+          if (readyFlash > 0) {
+            this.aimReticle
+              .circle(ax, ay, 5.2 + (1 - readyFlash) * 6)
+              .stroke({ color: 0x86efac, width: 1.4, alpha: readyFlash * 0.75 });
+          }
+        }
       } else {
         this.aimReticle.visible = false;
       }
     } else {
       this.rangeRing.visible = false;
+      this.selfChargeFx.visible = false;
       this.aimReticle.visible = false;
     }
 
