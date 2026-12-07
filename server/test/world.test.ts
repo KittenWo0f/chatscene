@@ -255,19 +255,28 @@ describe('роли чата Twitch (стример, модератор, VIP)', (
 });
 
 describe('поиск пути вокруг препятствий (ёлка на зимней локации)', () => {
+  it('проходит под кроной по дорожке за основанием ёлки', () => {
+    const w = makeWorld({ location: winter, manualMoveTtlMs: 30_000 });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 265, y: 233, now: 0 });
+    const t = run(w, 0, 6000);
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 320, y: 233, now: t });
+    run(w, t, 3000);
+    expect(w.snapshot()[0]).toMatchObject({ x: 320, y: 233 });
+  });
+
   it('обходит ёлку и не застревает при движении с одной стороны на другую', () => {
     const w = makeWorld({ location: winter, manualMoveTtlMs: 30_000 });
-    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 180, y: 234, now: 0 });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 180, y: 252, now: 0 });
     let t = run(w, 0, 5000);
-    // Цель строго на другой стороне от препятствия ёлки (x: 284..356, y: 210..258)
-    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 430, y: 234, now: t });
+    // Цель строго на другой стороне от препятствия ёлки (x: 284..356, y: 244..262)
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 430, y: 252, now: t });
     for (let i = 0; i < 40; i++) {
       t = run(w, t, 200);
       const c = w.snapshot()[0]!;
       expect(isWalkable(winter, c)).toBe(true);
     }
     const after = w.snapshot()[0]!;
-    expect(Math.hypot(after.x - 430, after.y - 234)).toBeLessThan(8);
+    expect(Math.hypot(after.x - 430, after.y - 252)).toBeLessThan(8);
   });
 });
 

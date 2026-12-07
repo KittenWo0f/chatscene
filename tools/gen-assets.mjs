@@ -2124,10 +2124,6 @@ function genPark() {
 
 // ------------------------------------------------------------------ Новогодняя площадь (winter)
 function drawChristmasTree(c, cx, baseY, r) {
-  // Тёплое праздничное сияние и мягкая тень на снегу
-  c.ellipse(cx, baseY + 2, 46, 16, [255, 226, 130, 35]);
-  c.ellipse(cx, baseY + 3, 38, 12, [15, 25, 45, 95]);
-
   // Крепкий ствол в нарядной красной юбке/подставке под ёлкой
   c.ellipse(cx, baseY + 1, 15, 5, '#7a1f24');
   c.ellipse(cx, baseY, 13, 4, '#c93438');
@@ -2407,9 +2403,9 @@ function genWinter() {
   }
 
   // Круглая каменная площадка вокруг главной ёлки
-  const [treeCenter, pineL, pineR, snowman, bench] = loc.obstacles;
-  const tcx = treeCenter.x + treeCenter.w / 2;
-  const tcy = treeCenter.y + treeCenter.h / 2 + 6;
+  const [, pineL, pineR, snowman, bench] = loc.obstacles;
+  const { x: tcx, y: treeBaseY } = loc.christmasTree;
+  const tcy = treeBaseY - 16;
   for (let y = tcy - 44; y <= tcy + 44; y++) {
     for (let x = tcx - 66; x <= tcx + 66; x++) {
       const d = Math.hypot((x - tcx) / 64, (y - tcy) / 42);
@@ -2449,8 +2445,12 @@ function genWinter() {
   drawCandyCane(c, 250, 226);
   drawCandyCane(c, 386, 226);
 
-  // Большая наряженная новогодняя ёлка с полным основанием и подарками по центру!
-  drawChristmasTree(c, tcx, treeCenter.y + treeCenter.h - 2, r);
+  // Сияние и тень лежат на снегу, ёлка и подарки сортируются по глубине сцены.
+  c.ellipse(tcx, treeBaseY + 2, 46, 16, [255, 226, 130, 35]);
+  c.ellipse(tcx, treeBaseY + 3, 38, 12, [15, 25, 45, 95]);
+  const tree = new Canvas(loc.width, loc.height);
+  drawChristmasTree(tree, tcx, treeBaseY, r);
+  tree.save(path.join(pub, 'locations/winter/tree.png'));
 
   // Почтовый ящик Санты у лавки подарков и снежный фонарик в правом углу
   c.ellipse(596, 167, 6, 2, [15, 25, 45, 70]);

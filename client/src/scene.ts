@@ -932,7 +932,14 @@ export class Scene {
     this.clearSnow();
     this.clearWinterAmbience();
     this.bg?.destroy();
-    const tex = await Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}${loc.background}`, data: { scaleMode: 'nearest' } });
+    this.bg = null;
+    const loadTexture = (path: string): Promise<Texture> =>
+      Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}${path}`, data: { scaleMode: 'nearest' } });
+    const [tex, treeTexture] = await Promise.all([
+      loadTexture(loc.background),
+      loc.christmasTree ? loadTexture('locations/winter/tree.png') : null,
+    ]);
+    if (this.location !== loc) return;
     this.bg = new Sprite(tex);
     this.bg.zIndex = -1e6;
     this.bg.on('pointertap', (e) => {
@@ -960,7 +967,7 @@ export class Scene {
     this.syncNodeInteraction();
     this.world.addChild(this.bg);
     if (loc.id === 'winter') {
-      this.initWinterAmbience();
+      this.initWinterAmbience(loc.christmasTree, treeTexture);
       this.initSnow(loc.width, loc.height);
     }
     this.layout();
@@ -1002,16 +1009,12 @@ export class Scene {
     this.ambientClock = 0;
   }
 
-  private initWinterAmbience(): void {
+  private initWinterAmbience(tree: Location['christmasTree'], texture: Texture | null): void {
     const ambient = new Container();
     ambient.zIndex = 60;
     ambient.eventMode = 'none';
-    const treeLayer = new Container();
-    treeLayer.zIndex = 205;
-    treeLayer.eventMode = 'none';
-    this.world.addChild(ambient, treeLayer);
+    this.world.addChild(ambient);
     this.ambientLayer = ambient;
-    this.treeLightsLayer = treeLayer;
 
     // 1. Анимация дыма из труб всех 5 домиков
     const chimneys = [
@@ -1096,8 +1099,14 @@ export class Scene {
     }
 
     const treeCols = [0xff5964, 0xffe066, 0x4dd2ff, 0xff85d8, 0x6ef7a7];
-    const tcx = 320;
-    const treeBaseY = 256;
+    if (!tree || !texture) return;
+    const treeLayer = new Container();
+    treeLayer.zIndex = tree.y;
+    treeLayer.eventMode = 'none';
+    treeLayer.addChild(new Sprite(texture));
+    this.world.addChild(treeLayer);
+    this.treeLightsLayer = treeLayer;
+    const { x: tcx, y: treeBaseY } = tree;
     const garlandRows = [
       { y: treeBaseY - 62, hw: 10 },
       { y: treeBaseY - 47, hw: 17 },
