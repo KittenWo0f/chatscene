@@ -1,4 +1,4 @@
-import { isHexColor, twitchEmoteUrl, type ChatRole } from '@chatscene/shared';
+import { isHexColor, isValidBadgeId, isValidBadgeVersion, twitchEmoteUrl, type ChatBadge, type ChatRole } from '@chatscene/shared';
 import { ChatClient } from '@twurple/chat';
 import type { EmoteRange } from '../sim/bubbles.js';
 
@@ -21,6 +21,19 @@ export interface IncomingChat {
   color?: string;
   /** Роль пользователя на канале (стример, модератор, VIP). */
   role: ChatRole | null;
+  /** Беджи пользователя из IRC-тегов Twitch. */
+  badges: ChatBadge[];
+}
+
+/** Разбор тега badges: Map<id, version> → упорядоченный список беджей. */
+export function parseUserBadges(badges: ReadonlyMap<string, string>): ChatBadge[] {
+  const out: ChatBadge[] = [];
+  for (const [id, version] of badges) {
+    if (!isValidBadgeId(id) || !isValidBadgeVersion(version)) continue;
+    out.push({ id, version });
+    if (out.length >= 16) break;
+  }
+  return out;
 }
 
 /** Разбор тега emotes: Map<id, ['0-4', ...]> → диапазоны с URL; некорректные пропускаются. */
@@ -69,6 +82,7 @@ export async function startChatReader(channel: string, onMessage: (m: IncomingCh
         emotes: withEmotes ? parseEmoteOffsets(msg.emoteOffsets) : [],
         channelId: msg.channelId ?? null,
         role,
+        badges: parseUserBadges(msg.userInfo.badges),
         ...(isHexColor(rawColor) ? { color: rawColor } : {}),
       }),
     ).catch((err: unknown) => console.warn('[twitch] ошибка обработки сообщения:', err instanceof Error ? err.message : err));

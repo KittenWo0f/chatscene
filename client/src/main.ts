@@ -26,7 +26,14 @@ function setStatus(state: ConnState): void {
 }
 
 function toUserInfo(c: CharacterView): SceneUserInfo {
-  return { id: c.id, name: c.name, skin: c.skin, color: c.c, role: c.role };
+  return {
+    id: c.id,
+    name: c.name,
+    skin: c.skin,
+    color: c.c,
+    role: c.role,
+    ...(c.badges ? { badges: c.badges } : {}),
+  };
 }
 
 async function main(): Promise<void> {
@@ -173,6 +180,8 @@ async function main(): Promise<void> {
         panel.addChatMessage(msg.message);
       } else if (msg.type === 'emoteCatalog') {
         panel.setEmoteCatalog(msg.emotes);
+      } else if (msg.type === 'badgeCatalog') {
+        panel.setBadgeCatalog(msg.badges);
       } else if (msg.type === 'adminState') {
         panel.setAdminState(msg);
       } else if (msg.type === 'adminResult') {

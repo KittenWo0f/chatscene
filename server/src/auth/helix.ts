@@ -1,4 +1,12 @@
-import { isHexColor, twitchEmoteUrl } from '@chatscene/shared';
+import {
+  badgeKey,
+  isAllowedBadgeUrl,
+  isHexColor,
+  isValidBadgeId,
+  isValidBadgeVersion,
+  twitchEmoteUrl,
+  type BadgeCatalogEntry,
+} from '@chatscene/shared';
 
 export interface ResolvedUser {
   id: string;
@@ -78,5 +86,48 @@ export class HelixClient {
       }
     }
     return [...byName.entries()].map(([name, url]) => ({ name, url }));
+  }
+
+  async getChatBadges(broadcasterId?: string | null): Promise<BadgeCatalogEntry[]> {
+    if (!this.clientId || !this.clientSecret) return [];
+    const token = await this.appToken(Date.now());
+    const headers = { authorization: `Bearer ${token}`, 'client-id': this.clientId };
+    const urls = ['https://api.twitch.tv/helix/chat/badges/global'];
+    if (broadcasterId && /^\d{1,20}$/.test(broadcasterId)) {
+      urls.push(`https://api.twitch.tv/helix/chat/badges?${new URLSearchParams({ broadcaster_id: broadcasterId })}`);
+    }
+    const byKey = new Map<string, BadgeCatalogEntry>();
+    for (const url of urls) {
+      try {
+        const res = await this.fetchFn(url, { headers, signal: AbortSignal.timeout(6_000) });
+        if (!res.ok) continue;
+        const j = (await res.json()) as {
+          data?: {
+            set_id?: unknown;
+            versions?: { id?: unknown; image_url_1x?: unknown; image_url_2x?: unknown; image_url_4x?: unknown; title?: unknown }[];
+          }[];
+        };
+        for (const set of j.data ?? []) {
+          if (!isValidBadgeId(set.set_id)) continue;
+          for (const ver of set.versions ?? []) {
+            if (!isValidBadgeVersion(ver.id)) continue;
+            const rawUrl =
+              typeof ver.image_url_2x === 'string'
+                ? ver.image_url_2x
+                : typeof ver.image_url_1x === 'string'
+                  ? ver.image_url_1x
+                  : typeof ver.image_url_4x === 'string'
+                    ? ver.image_url_4x
+                    : '';
+            if (!rawUrl || !isAllowedBadgeUrl(rawUrl)) continue;
+            const title = typeof ver.title === 'string' && ver.title.trim() ? ver.title.trim().slice(0, 120) : set.set_id;
+            byKey.set(badgeKey(set.set_id, ver.id), { id: set.set_id, version: ver.id, url: rawUrl, title });
+          }
+        }
+      } catch {
+        /* ignore single endpoint failure */
+      }
+    }
+    return [...byKey.values()];
   }
 }

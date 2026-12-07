@@ -1,9 +1,12 @@
 import {
+  badgeKey,
   isAllowedEmoteUrl,
   isHexColor,
   type AdminAction,
   type AdminStateMessage,
   type AdminTarget,
+  type BadgeCatalogEntry,
+  type ChatBadge,
   type ChatHistoryItem,
   type ChatReplyTarget,
   type ChatRole,
@@ -12,6 +15,7 @@ import {
   type SkinManifest,
 } from '@chatscene/shared';
 import type { BlacklistEntry } from './blacklist.js';
+import { createBadgeElement, resolveBadgeMeta, resolveDisplayBadges } from './chatBadges.js';
 import { collectMessagePreviews, extractLinksFromText, type YouTubeLinkInfo } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
 import { drawRoleOnPreview } from './roleBadges.js';
@@ -22,6 +26,7 @@ export interface SceneUserInfo {
   skin?: string;
   color?: string;
   role?: ChatRole;
+  badges?: ChatBadge[];
 }
 
 export interface UiHandlers {
@@ -204,12 +209,6 @@ const ROLE_LABELS: Record<ChatRole, string> = {
   vip: 'VIP',
 };
 
-const ROLE_SHORT: Record<ChatRole, string> = {
-  broadcaster: 'Стр',
-  mod: 'Mod',
-  vip: 'VIP',
-};
-
 const CHAT_OPEN_STORAGE_KEY = 'chatscene:chatOpen';
 const CHAT_WIDTH_STORAGE_KEY = 'chatscene:chatWidth';
 const CHAT_HEIGHT_STORAGE_KEY = 'chatscene:chatHeight';
@@ -332,7 +331,7 @@ const BUILTIN_EMOJIS: readonly EmojiChoice[] = [
 ];
 
 type SuggestEntry =
-  | { kind: 'mention'; userId: string; name: string; color?: string; role?: ChatRole; online: boolean }
+  | { kind: 'mention'; userId: string; name: string; color?: string; role?: ChatRole; badges?: ChatBadge[]; online: boolean }
   | { kind: 'emote'; name: string; url: string; source?: string }
   | { kind: 'emoji'; char: string; label: string };
 
@@ -409,6 +408,7 @@ export class Panel {
   private replyingTo: ChatReplyTarget | null = null;
   private serverEmotes: EmoteCatalogItem[] = [];
   private seenEmotes = new Map<string, EmoteCatalogItem>();
+  private badgeCatalog = new Map<string, BadgeCatalogEntry>();
   private activeSuggest: ActiveSuggestQuery | null = null;
   private suggestItems: SuggestEntry[] = [];
   private suggestIndex = 0;
@@ -865,6 +865,27 @@ export class Panel {
     if (this.activeSuggest?.mode === 'emote') this.syncAutocomplete();
   }
 
+  setBadgeCatalog(items: readonly BadgeCatalogEntry[]): void {
+    this.badgeCatalog.clear();
+    for (const item of items) {
+      this.badgeCatalog.set(badgeKey(item.id, item.version), item);
+    }
+    this.renderChatMessages();
+    if (this.activeModal === 'character') this.renderModal();
+    if (this.activeSuggest?.mode === 'mention') this.renderAutocomplete();
+  }
+
+  private buildChatBadgesEl(badges?: readonly ChatBadge[], role?: ChatRole, className = 'cs-chat-badges'): HTMLElement | null {
+    const list = resolveDisplayBadges(badges, role);
+    if (list.length === 0) return null;
+    const wrap = document.createElement('span');
+    wrap.className = className;
+    for (const b of list) {
+      wrap.appendChild(createBadgeElement(b, this.badgeCatalog));
+    }
+    return wrap;
+  }
+
   private learnEmotesFromMessage(item: ChatHistoryItem): void {
     if (!item.emotes || item.emotes.length === 0) return;
     const cps = Array.from(item.text);
@@ -933,7 +954,13 @@ export class Panel {
     this.sceneUsers = users;
     if (this.pickedChar) {
       const fresh = users.find((u) => u.id === this.pickedChar!.id);
-      if (fresh) this.pickedChar = fresh;
+      if (fresh) {
+        this.pickedChar = {
+          ...fresh,
+          role: fresh.role ?? this.pickedChar.role,
+          badges: fresh.badges && fresh.badges.length > 0 ? fresh.badges : this.pickedChar.badges,
+        };
+      }
     }
     if (this.activeSuggest?.mode === 'mention') this.syncAutocomplete();
     // Перерисовываем только список подсказок ЧС, чтобы не сбивать фокус ввода.
@@ -1478,13 +1505,8 @@ export class Panel {
       row.appendChild(timeEl);
     }
 
-    if (item.role) {
-      const roleEl = document.createElement('span');
-      roleEl.className = `cs-chat-role is-${item.role}`;
-      roleEl.textContent = ROLE_SHORT[item.role];
-      roleEl.title = ROLE_LABELS[item.role];
-      row.appendChild(roleEl);
-    }
+    const badgesEl = this.buildChatBadgesEl(item.badges, item.role);
+    if (badgesEl) row.appendChild(badgesEl);
 
     const authorBtn = document.createElement('button');
     authorBtn.type = 'button';
@@ -1493,7 +1515,14 @@ export class Panel {
     authorBtn.style.color = readablePreviewColor(item.color);
     authorBtn.onclick = () => {
       const live = this.sceneUsers.find((u) => u.id === item.userId);
-      this.pickCharacter(live ?? { id: item.userId, name: item.name, color: item.color, role: item.role });
+      const info: SceneUserInfo = live
+        ? {
+            ...live,
+            role: live.role ?? item.role,
+            badges: live.badges && live.badges.length > 0 ? live.badges : item.badges,
+          }
+        : { id: item.userId, name: item.name, color: item.color, role: item.role, badges: item.badges };
+      this.pickCharacter(info);
     };
     row.appendChild(authorBtn);
 
@@ -1735,14 +1764,20 @@ export class Panel {
     for (const u of this.sceneUsers) {
       if (this.me && u.id === this.me.userId) continue;
       if (blockedIds.has(u.id) || blockedNames.has(u.name.trim().toLowerCase())) continue;
-      byId.set(u.id, { kind: 'mention', userId: u.id, name: u.name, color: u.color, role: u.role, online: true });
+      byId.set(u.id, { kind: 'mention', userId: u.id, name: u.name, color: u.color, role: u.role, badges: u.badges, online: true });
     }
     for (let i = this.chatMessages.length - 1; i >= 0; i--) {
       const m = this.chatMessages[i]!;
       if (this.me && m.userId === this.me.userId) continue;
       if (blockedIds.has(m.userId) || blockedNames.has(m.name.trim().toLowerCase())) continue;
-      if (!byId.has(m.userId)) {
-        byId.set(m.userId, { kind: 'mention', userId: m.userId, name: m.name, color: m.color, role: m.role, online: false });
+      const existing = byId.get(m.userId);
+      if (!existing) {
+        byId.set(m.userId, { kind: 'mention', userId: m.userId, name: m.name, color: m.color, role: m.role, badges: m.badges, online: false });
+      } else {
+        if ((!existing.badges || existing.badges.length === 0) && m.badges && m.badges.length > 0) {
+          existing.badges = m.badges;
+        }
+        if (!existing.role && m.role) existing.role = m.role;
       }
     }
 
@@ -1828,12 +1863,8 @@ export class Panel {
       meta.className = 'cs-suggest-meta';
 
       if (item.kind === 'mention') {
-        if (item.role) {
-          const r = document.createElement('span');
-          r.className = `cs-chat-role is-${item.role}`;
-          r.textContent = ROLE_SHORT[item.role];
-          main.appendChild(r);
-        }
+        const badgesEl = this.buildChatBadgesEl(item.badges, item.role, 'cs-suggest-badges');
+        if (badgesEl) main.appendChild(badgesEl);
         const lbl = document.createElement('span');
         lbl.className = 'cs-suggest-label';
         lbl.textContent = `@${item.name}`;
@@ -2525,17 +2556,38 @@ export class Panel {
     nameEl.className = 'cs-char-name';
     nameEl.textContent = char.name;
     nameEl.style.color = readablePreviewColor(char.color);
+    info.appendChild(nameEl);
 
-    const roleEl = document.createElement('span');
-    roleEl.className = char.role ? `cs-role-tag is-${char.role}` : 'cs-role-tag';
-    roleEl.textContent = char.role ? ROLE_LABELS[char.role] : 'Чатер';
+    const badgesList = resolveDisplayBadges(char.badges, char.role);
+    if (badgesList.length > 0) {
+      const badgesWrap = document.createElement('div');
+      badgesWrap.className = 'cs-char-badges';
+      for (const b of badgesList) {
+        const meta = resolveBadgeMeta(b, this.badgeCatalog);
+        const chip = document.createElement('span');
+        chip.className = 'cs-char-badge-chip';
+        chip.title = meta.title;
+        const icon = createBadgeElement(b, this.badgeCatalog, 'cs-char-badge-icon');
+        const label = document.createElement('span');
+        label.className = 'cs-char-badge-title';
+        label.textContent = meta.title;
+        chip.append(icon, label);
+        badgesWrap.appendChild(chip);
+      }
+      info.appendChild(badgesWrap);
+    } else {
+      const roleEl = document.createElement('span');
+      roleEl.className = char.role ? `cs-role-tag is-${char.role}` : 'cs-role-tag';
+      roleEl.textContent = char.role ? ROLE_LABELS[char.role] : 'Чатер';
+      info.appendChild(roleEl);
+    }
 
     const skinMeta = document.createElement('div');
     skinMeta.className = 'cs-char-meta';
     const skinId = char.skin || 'knight';
     skinMeta.textContent = `Скин: ${skinId}`;
 
-    info.append(nameEl, roleEl, skinMeta);
+    info.appendChild(skinMeta);
     preview.append(stage, info);
     body.appendChild(preview);
 

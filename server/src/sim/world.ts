@@ -6,6 +6,7 @@ import {
   personalSkinFor,
   type BubbleEmote,
   type CharacterView,
+  type ChatBadge,
   type ChatHistoryItem,
   type ChatRole,
   type Facing,
@@ -55,6 +56,8 @@ export interface WorldOptions {
   wordEmotes?: () => ReadonlyMap<string, string>;
   /** Кэшированная роль пользователя в чате Twitch (broadcaster / mod / vip). */
   roleLookup?: (userId: string) => ChatRole | null;
+  /** Кэшированные беджи пользователя в чате Twitch. */
+  badgesLookup?: (userId: string) => readonly ChatBadge[] | null;
   /** Логин стримера (канала), чтобы распознавать его даже при входе с сайта. */
   broadcasterLogin?: string;
   /** Событие нормализованного сообщения чата для истории и трансляции клиентам. */
@@ -78,6 +81,8 @@ export interface ChatInput {
   color?: string | null;
   /** Роль пользователя на канале (стример, модератор, VIP). */
   role?: ChatRole | null;
+  /** Беджи пользователя из IRC Twitch. */
+  badges?: readonly ChatBadge[] | null;
   now: number;
 }
 
@@ -95,6 +100,7 @@ interface Character {
   skin: string;
   color: string | null;
   role: ChatRole | null;
+  badges: ChatBadge[];
   pos: Vec2;
   facing: Facing;
   moving: boolean;
@@ -278,6 +284,7 @@ export class World {
     if (isHexColor(msg.color)) ch.color = msg.color;
     if (msg.role !== undefined) ch.role = this.resolveRole(msg.userId, login, msg.role);
     else if (this.isBroadcasterLogin(login)) ch.role = 'broadcaster';
+    if (msg.badges !== undefined) ch.badges = msg.badges ? msg.badges.map((b) => ({ id: b.id, version: b.version })) : [];
 
     const built = buildBubble(msg.text, msg.emotes ?? [], this.opt.bubbleMaxChars, this.opt.wordEmotes?.());
     const text = built.text;
@@ -302,6 +309,7 @@ export class World {
         ...(built.emotes.length > 0 ? { emotes: built.emotes } : {}),
         ...(ch.color ? { color: ch.color } : {}),
         ...(ch.role ? { role: ch.role } : {}),
+        ...(ch.badges.length > 0 ? { badges: ch.badges.map((b) => ({ id: b.id, version: b.version })) } : {}),
         ...(msg.replyToLogin ? { replyTo: msg.replyToLogin.toLowerCase() } : {}),
         ...(replyParent ? { reply: replyParent } : {}),
         ts: msg.now,
@@ -455,6 +463,7 @@ export class World {
         ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
         ...(c.color ? { c: c.color } : {}),
         ...(c.role ? { role: c.role } : {}),
+        ...(c.badges.length > 0 ? { badges: c.badges } : {}),
       }));
   }
 
@@ -525,6 +534,7 @@ export class World {
       skin: chosen ?? personal ?? (isBot ? this.opt.botSkin : defaultSkinFor(msg.userId, this.opt.humanSkins)),
       color: isHexColor(msg.color) ? msg.color : (this.opt.colorLookup?.(msg.userId) ?? null),
       role: this.resolveRole(msg.userId, login, msg.role),
+      badges: (msg.badges ?? this.opt.badgesLookup?.(msg.userId) ?? []).map((b) => ({ id: b.id, version: b.version })),
       pos: { ...this.opt.location.entrance },
       facing: 'r',
       moving: false,

@@ -4,6 +4,7 @@
  * (на этапе 3 добавится `auth`).
  */
 
+import { isAllowedBadgeUrl, isValidBadgeId, isValidBadgeVersion, type BadgeCatalogEntry, type ChatBadge } from './badges.js';
 import { isAllowedEmoteUrl, type BubbleEmote } from './emotes.js';
 
 /** Версия протокола: клиент сравнивает с `hello.protocol`. */
@@ -47,6 +48,8 @@ export interface CharacterView {
   c?: string;
   /** Роль пользователя на канале (стример, модератор, VIP). */
   role?: ChatRole;
+  /** Беджи пользователя с Twitch (broadcaster, moderator, vip, subscriber и др.). */
+  badges?: ChatBadge[];
 }
 
 export interface HelloMessage {
@@ -161,6 +164,7 @@ export interface ChatHistoryItem {
   emotes?: BubbleEmote[];
   color?: string;
   role?: ChatRole;
+  badges?: ChatBadge[];
   replyTo?: string;
   reply?: ReplyParent;
   ts: number;
@@ -187,6 +191,11 @@ export interface EmoteCatalogMessage {
   emotes: EmoteCatalogItem[];
 }
 
+export interface BadgeCatalogMessage {
+  type: 'badgeCatalog';
+  badges: BadgeCatalogEntry[];
+}
+
 export type ServerMessage =
   | HelloMessage
   | SnapshotMessage
@@ -196,7 +205,8 @@ export type ServerMessage =
   | AdminStateMessage
   | ChatHistoryMessage
   | ChatEntryMessage
-  | EmoteCatalogMessage;
+  | EmoteCatalogMessage
+  | BadgeCatalogMessage;
 
 /** Цель админ-действия: Twitch user id или логин. */
 export type AdminTarget = { userId: string } | { login: string };
@@ -394,6 +404,16 @@ function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
     if (!isChatRole(m.role)) return null;
     out.role = m.role;
   }
+  if (m.badges !== undefined) {
+    if (!Array.isArray(m.badges) || m.badges.length > 16) return null;
+    const badges: ChatBadge[] = [];
+    for (const rawBadge of m.badges) {
+      const parsed = parseChatBadge(rawBadge);
+      if (!parsed) return null;
+      badges.push(parsed);
+    }
+    if (badges.length > 0) out.badges = badges;
+  }
   if (m.replyTo !== undefined) {
     if (typeof m.replyTo !== 'string' || m.replyTo.length === 0 || m.replyTo.length > 64) return null;
     out.replyTo = m.replyTo.toLowerCase();
@@ -414,6 +434,13 @@ function parseChatHistoryItem(v: unknown): ChatHistoryItem | null {
     if (emotes.length > 0) out.emotes = emotes;
   }
   return out;
+}
+
+function parseChatBadge(v: unknown): ChatBadge | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const b = v as { id?: unknown; version?: unknown };
+  if (!isValidBadgeId(b.id) || !isValidBadgeVersion(b.version)) return null;
+  return { id: b.id, version: b.version };
 }
 
 function parseReplyParent(v: unknown): ReplyParent | null {
@@ -452,6 +479,15 @@ function parseEmoteCatalogItem(v: unknown): EmoteCatalogItem | null {
   return out;
 }
 
+function parseBadgeCatalogEntry(v: unknown): BadgeCatalogEntry | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const b = v as { id?: unknown; version?: unknown; url?: unknown; title?: unknown };
+  if (!isValidBadgeId(b.id) || !isValidBadgeVersion(b.version)) return null;
+  if (typeof b.url !== 'string' || !isAllowedBadgeUrl(b.url)) return null;
+  if (typeof b.title !== 'string' || b.title.length > 120) return null;
+  return { id: b.id, version: b.version, url: b.url, title: b.title };
+}
+
 /** Строгий разбор входящего JSON на клиенте. Возвращает null, если формат неверен. */
 export function parseServerMessage(raw: string): ServerMessage | null {
   let data: unknown;
@@ -461,7 +497,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     return null;
   }
   if (typeof data !== 'object' || data === null) return null;
-  const m = data as { type?: unknown; messages?: unknown; message?: unknown; emotes?: unknown };
+  const m = data as { type?: unknown; messages?: unknown; message?: unknown; emotes?: unknown; badges?: unknown };
   if (m.type === 'hello' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'adminState') {
     return data as ServerMessage;
   }
@@ -488,6 +524,16 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       emotes.push(parsed);
     }
     return { type: 'emoteCatalog', emotes };
+  }
+  if (m.type === 'badgeCatalog') {
+    if (!Array.isArray(m.badges) || m.badges.length > 3000) return null;
+    const badges: BadgeCatalogEntry[] = [];
+    for (const rawBadge of m.badges) {
+      const parsed = parseBadgeCatalogEntry(rawBadge);
+      if (!parsed) return null;
+      badges.push(parsed);
+    }
+    return { type: 'badgeCatalog', badges };
   }
   return null;
 }

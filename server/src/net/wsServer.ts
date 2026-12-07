@@ -17,6 +17,8 @@ export interface WsServerOptions {
   currentChatHistory?: () => ServerMessage | null;
   /** Каталог доступных эмоутов для вставки в чат. */
   currentEmoteCatalog?: () => ServerMessage | null;
+  /** Каталог беджей Twitch для отображения в чате и карточке пользователя. */
+  currentBadgeCatalog?: () => ServerMessage | null;
   /** Дополнительные HTTP-маршруты (/auth/*). Возвращает true, если запрос обработан. */
   httpHandler?: (req: IncomingMessage, res: import('node:http').ServerResponse) => boolean;
   /** Обработка разобранных сообщений клиента. */
@@ -169,5 +171,7 @@ export class SceneServer {
     if (chatHist) ws.send(JSON.stringify(chatHist));
     const emoteCatalog = this.opt.currentEmoteCatalog?.();
     if (emoteCatalog) ws.send(JSON.stringify(emoteCatalog));
+    const badgeCatalog = this.opt.currentBadgeCatalog?.();
+    if (badgeCatalog) ws.send(JSON.stringify(badgeCatalog));
   }
 }

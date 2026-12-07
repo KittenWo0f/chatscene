@@ -1,4 +1,4 @@
-import type { ChatRole } from '@chatscene/shared';
+import type { ChatBadge, ChatRole } from '@chatscene/shared';
 
 interface UserRecord {
   userId: string;
@@ -30,6 +30,7 @@ export class Store {
   private readonly chatTokens = new Map<string, TwitchChatTokenRecord>();
   private readonly userColors = new Map<string, string>();
   private readonly userRoles = new Map<string, ChatRole>();
+  private readonly userBadges = new Map<string, ChatBadge[]>();
   private readonly hiddenSkinsSet = new Set<string>();
 
   constructor(file: string) {
@@ -168,6 +169,15 @@ export class Store {
   setRole(userId: string, role: ChatRole | null): void {
     if (role === null) this.userRoles.delete(userId);
     else this.userRoles.set(userId, role);
+  }
+
+  getBadges(userId: string): ChatBadge[] | null {
+    return this.userBadges.get(userId) ?? null;
+  }
+
+  setBadges(userId: string, badges: readonly ChatBadge[] | null): void {
+    if (!badges || badges.length === 0) this.userBadges.delete(userId);
+    else this.userBadges.set(userId, badges.map((b) => ({ id: b.id, version: b.version })));
   }
 
   hiddenSkins(): string[] {

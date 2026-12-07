@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { PERSONAL_SKINS, PROTOCOL_VERSION, validateLocation, type ChatHistoryItem, type EmoteCatalogItem, type Location } from '@chatscene/shared';
+import { PERSONAL_SKINS, PROTOCOL_VERSION, validateLocation, type BadgeCatalogEntry, type ChatHistoryItem, type EmoteCatalogItem, type Location } from '@chatscene/shared';
 import { loadConfig, loadSecrets } from './config.js';
 import { createAuthHandler } from './auth/http.js';
 import { refreshTwitchToken, sendTwitchChatMessage } from './auth/twitch.js';
@@ -95,7 +95,8 @@ async function main(): Promise<void> {
     private: config.skins.private,
     bot: config.skins.bot,
   };
-  const authEnabled = Boolean(secrets.twitchClientId && secrets.twitchClientSecret && secrets.sessionSecret && config.public_url);
+  const helixEnabled = Boolean(secrets.twitchClientId && secrets.twitchClientSecret);
+  const authEnabled = Boolean(helixEnabled && secrets.sessionSecret && config.public_url);
   if (!authEnabled) console.warn('[warn] вход через Twitch отключён: нужны TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, SESSION_SECRET и public_url');
 
   // Текущая локация: выбор админа (хранится в SQLite) либо `location` из конфига.
@@ -106,6 +107,7 @@ async function main(): Promise<void> {
   const MAX_CHAT_HISTORY = 100;
   let server: SceneServer | null = null;
   let twitchEmotes: EmoteCatalogItem[] = [];
+  let twitchBadges: BadgeCatalogEntry[] = [];
 
   const buildEmoteCatalog = (): EmoteCatalogItem[] => {
     const map = new Map<string, EmoteCatalogItem>();
@@ -136,6 +138,7 @@ async function main(): Promise<void> {
     skinLookup: (id) => store.getSkin(id),
     colorLookup: (id) => store.getColor(id),
     roleLookup: (id) => store.getRole(id),
+    badgesLookup: (id) => store.getBadges(id),
     broadcasterLogin: config.channel,
     location,
     humanSkins: config.skins.default,
@@ -160,8 +163,9 @@ async function main(): Promise<void> {
   const helix = new HelixClient(secrets.twitchClientId ?? '', secrets.twitchClientSecret ?? '');
   let broadcasterId: string | null = null;
   let twitchEmotesChannelId: string | null = null;
+  let twitchBadgesChannelId: string | null = null;
   const refreshTwitchEmotes = async (channelId?: string | null): Promise<void> => {
-    if (!authEnabled || !config.emotes.twitch) return;
+    if (!helixEnabled || !config.emotes.twitch) return;
     if (channelId && twitchEmotesChannelId === channelId) return;
     if (!channelId && twitchEmotes.length > 0) return;
     try {
@@ -175,14 +179,30 @@ async function main(): Promise<void> {
       /* ignore Helix emote fetch error */
     }
   };
-  if (authEnabled) {
+  const refreshTwitchBadges = async (channelId?: string | null): Promise<void> => {
+    if (!helixEnabled) return;
+    if (channelId && twitchBadgesChannelId === channelId) return;
+    if (!channelId && twitchBadges.length > 0) return;
+    try {
+      const list = await helix.getChatBadges(channelId);
+      if (channelId) twitchBadgesChannelId = channelId;
+      if (list.length > 0) {
+        twitchBadges = list;
+        server?.broadcast({ type: 'badgeCatalog', badges: twitchBadges });
+      }
+    } catch {
+      /* ignore Helix badge fetch error */
+    }
+  };
+  if (helixEnabled) {
     void refreshTwitchEmotes(null);
+    void refreshTwitchBadges(null);
     void helix
       .byLogin(config.channel)
       .then(async (u) => {
         if (!u) return;
         broadcasterId = u.id;
-        await refreshTwitchEmotes(u.id);
+        await Promise.all([refreshTwitchEmotes(u.id), refreshTwitchBadges(u.id)]);
         if (thirdParty.enabled) await thirdParty.setChannelId(u.id);
       })
       .catch(() => undefined);
@@ -198,7 +218,7 @@ async function main(): Promise<void> {
     sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
     applySkin: (id, skin) => world.setSkin(id, skin),
     onAuthenticated: (uid) => {
-      if (!authEnabled || store.getColor(uid)) return;
+      if (!helixEnabled || store.getColor(uid)) return;
       void helix
         .getUserColor(uid)
         .then((col) => {
@@ -326,7 +346,7 @@ async function main(): Promise<void> {
         server?.broadcast({ type: 'hello', protocol: PROTOCOL_VERSION, location: id, tickMs });
       },
     },
-    ...(authEnabled
+    ...(helixEnabled
       ? { resolveLogin: async (login: string) => helix.byLogin(login) }
       : {}),
   });
@@ -378,6 +398,7 @@ async function main(): Promise<void> {
     currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), ...world.snapshotFrame(Date.now()) }),
     currentChatHistory: () => ({ type: 'chatHistory', messages: [...chatHistory] }),
     currentEmoteCatalog: () => ({ type: 'emoteCatalog', emotes: buildEmoteCatalog() }),
+    currentBadgeCatalog: () => ({ type: 'badgeCatalog', badges: twitchBadges }),
   });
   const port = Number(process.env.PORT) || config.port || 3000;
   server.http.on('error', (err) => {
@@ -393,6 +414,7 @@ async function main(): Promise<void> {
       if (m.channelId) {
         broadcasterId ??= m.channelId;
         void refreshTwitchEmotes(m.channelId);
+        void refreshTwitchBadges(m.channelId);
         try {
           await thirdParty.setChannelId(m.channelId);
         } catch (err) {
@@ -414,6 +436,7 @@ async function main(): Promise<void> {
       }
       if (m.color) store.setColor(m.userId, m.color);
       store.setRole(m.userId, m.role);
+      store.setBadges(m.userId, m.badges);
       world.onChat({ ...m, now: Date.now() });
     }, config.emotes.twitch);
   } catch (err) {

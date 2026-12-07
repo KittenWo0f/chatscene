@@ -794,31 +794,42 @@
         opacity: 0.78;
       }
 
-      .cs-chat-role {
+      .cs-chat-badges {
         display: inline-flex;
         align-items: center;
-        padding: 1px 4px;
+        gap: 3px;
         margin-right: 5px;
-        border-radius: 4px;
-        font: 700 9.5px/1.25 var(--cs-font);
-        letter-spacing: 0.02em;
-        vertical-align: 1px;
-        text-transform: uppercase;
+        vertical-align: -3.5px;
       }
 
-      .cs-chat-role.is-broadcaster {
-        background: rgba(220, 38, 38, 0.25);
-        color: #fca5a5;
+      .cs-suggest-badges {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        flex-shrink: 0;
       }
 
-      .cs-chat-role.is-mod {
-        background: rgba(22, 163, 74, 0.25);
-        color: #86efac;
+      .cs-chat-badge {
+        display: inline-block;
+        width: 17px;
+        height: 17px;
+        border-radius: 3px;
+        object-fit: contain;
+        flex-shrink: 0;
       }
 
-      .cs-chat-role.is-vip {
-        background: rgba(56, 189, 248, 0.25);
-        color: #7dd3fc;
+      .cs-chat-badge-fallback {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 3px;
+        border-radius: 3px;
+        background: rgba(148, 163, 184, 0.24);
+        border: 1px solid rgba(148, 163, 184, 0.4);
+        color: var(--cs-text);
+        font: 700 9px/1 var(--cs-font);
       }
 
       .cs-chat-author {
@@ -1593,6 +1604,37 @@
       .cs-char-meta {
         font: 500 12px/1.35 var(--cs-font);
         color: var(--cs-text-muted);
+      }
+
+      .cs-char-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .cs-char-badge-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 7px 2px 4px;
+        border-radius: 6px;
+        border: 1px solid var(--cs-border-strong);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--cs-text);
+        font: 500 11.5px/1.25 var(--cs-font);
+        max-width: 100%;
+      }
+
+      .cs-char-badge-icon {
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+      }
+
+      .cs-char-badge-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .cs-role-tag {
