@@ -56,8 +56,11 @@ describe('скелетная математика', () => {
 
   it('evaluateSkeletonMatrices наследует поворот и сдвиг родительской кости для аксессуаров головы', () => {
     const mThrow = evaluateSkeletonMatrices(skel, 'throw', 0.12);
-    expect(mThrow.hat.tx).toBeCloseTo(mThrow.head.tx, 4);
-    expect(mThrow.hat.ty).toBeCloseTo(mThrow.head.ty, 4);
+    const hat = skel.bones.find((bone) => bone.name === 'hat')!;
+    const head = mThrow.head;
+    expect(hat.y).toBeLessThan(0);
+    expect(mThrow.hat.tx).toBeCloseTo(head.tx + head.a * hat.x + head.c * hat.y, 4);
+    expect(mThrow.hat.ty).toBeCloseTo(head.ty + head.b * hat.x + head.d * hat.y, 4);
     expect(mThrow.faceAcc.a).toBeCloseTo(mThrow.head.a, 4);
     expect(mThrow.faceAcc.b).toBeCloseTo(mThrow.head.b, 4);
     expect(Math.hypot(mThrow.armR.b, mThrow.armR.a)).toBeGreaterThan(0.5);
