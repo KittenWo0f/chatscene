@@ -312,11 +312,13 @@ async function main(): Promise<void> {
 
             if (out.messageId) {
               const msgId = out.messageId;
-              const fallback = setTimeout(() => {
-                pendingSiteMsgs.delete(msgId);
-                emitLocal(msgId);
-              }, 1500);
-              pendingSiteMsgs.set(msgId, fallback);
+              if (!chatHistory.some((entry) => entry.twitchId === msgId)) {
+                const fallback = setTimeout(() => {
+                  pendingSiteMsgs.delete(msgId);
+                  emitLocal(msgId);
+                }, 3000);
+                pendingSiteMsgs.set(msgId, fallback);
+              }
             } else {
               emitLocal();
             }
@@ -411,6 +413,11 @@ async function main(): Promise<void> {
   let stopChat = (): void => {};
   try {
     stopChat = await startChatReader(config.channel, async (m) => {
+      const fromSite = m.messageId ? pendingSiteMsgs.get(m.messageId) : undefined;
+      if (fromSite) {
+        clearTimeout(fromSite);
+        pendingSiteMsgs.delete(m.messageId!);
+      }
       if (m.channelId) {
         broadcasterId ??= m.channelId;
         void refreshTwitchEmotes(m.channelId);
@@ -421,11 +428,7 @@ async function main(): Promise<void> {
           console.warn('[emotes] ошибка загрузки эмоутов канала:', err instanceof Error ? err.message : err);
         }
       }
-      const fromSite = m.messageId ? pendingSiteMsgs.get(m.messageId) : undefined;
-      if (fromSite) {
-        clearTimeout(fromSite);
-        pendingSiteMsgs.delete(m.messageId!);
-      } else {
+      if (!fromSite) {
         const now = Date.now();
         let b = userBuckets.get(m.userId);
         if (!b) {

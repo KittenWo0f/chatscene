@@ -921,6 +921,7 @@ export class Panel {
   }
 
   addChatMessage(item: ChatHistoryItem): void {
+    if (this.chatMessages.some((m) => m.id === item.id || (item.twitchId && m.twitchId === item.twitchId))) return;
     this.learnEmotesFromMessage(item);
     this.chatMessages.push(item);
     while (this.chatMessages.length > MAX_CLIENT_CHAT) this.chatMessages.shift();

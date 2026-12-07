@@ -161,6 +161,7 @@ export class World {
   private lastTick: number | null = null;
   private readonly hidden = new Set<string>();
   private readonly botOverrides = new Map<string, boolean>();
+  private readonly seenMessageIds = new Map<string, number>();
 
   private readonly opt: WorldOptions;
 
@@ -273,6 +274,17 @@ export class World {
   /** Обработка сообщения чата: присутствие, облачко, теги. */
   onChat(msg: ChatInput): void {
     if (this.hidden.has(msg.userId)) return;
+    if (msg.messageId) {
+      const prevTs = this.seenMessageIds.get(msg.messageId);
+      if (prevTs !== undefined && msg.now - prevTs < 300_000) return;
+      this.seenMessageIds.set(msg.messageId, msg.now);
+      if (this.seenMessageIds.size > 500) {
+        for (const [id, ts] of this.seenMessageIds) {
+          if (msg.now - ts >= 300_000) this.seenMessageIds.delete(id);
+          if (this.seenMessageIds.size <= 400) break;
+        }
+      }
+    }
     const login = msg.login.toLowerCase();
     let ch = this.chars.get(msg.userId);
     if (!ch || ch.leaving) {

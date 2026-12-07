@@ -365,6 +365,16 @@ describe('история чата', () => {
     });
   });
 
+  it('не дублирует сообщение с одинаковым messageId, но пропускает разные сообщения с тем же текстом', () => {
+    const logged: ChatHistoryItem[] = [];
+    const w = makeWorld({ onChatMessage: (e) => logged.push(e) });
+    w.onChat({ messageId: 'tw-1', userId: '1', login: 'alice', displayName: 'Alice', text: 'привет', now: 1000 });
+    w.onChat({ messageId: 'tw-1', userId: '1', login: 'alice', displayName: 'Alice', text: 'привет', now: 2600 });
+    w.onChat({ messageId: 'tw-2', userId: '1', login: 'alice', displayName: 'Alice', text: 'привет', now: 3000 });
+    expect(logged).toHaveLength(2);
+    expect(logged.map((m) => m.twitchId)).toEqual(['tw-1', 'tw-2']);
+  });
+
   it('parseServerMessage строго проверяет chatHistory и chatMessage', () => {
     const validMsg = {
       id: 'cm1',
