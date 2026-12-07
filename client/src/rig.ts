@@ -191,8 +191,13 @@ export class SkeletalActor {
       const container = this.bones.get(boneDef.name);
       if (!container) continue;
 
-      let pose: BoneTransform = sampleBoneTrack(boneDef, activeClip.tracks[boneDef.name], activeClip, activeTime);
-      if (fromClip) {
+      // Снежки анимируют верх тела, не отрывая сидящего персонажа от скамейки.
+      const supportBone = boneDef.name === 'hip' || boneDef.name === 'legL' || boneDef.name === 'legR';
+      const seatClip = this.baseAnim === 'sit' && supportBone ? skel.animations.sit : undefined;
+      const clip = seatClip ?? activeClip;
+      let pose: BoneTransform = sampleBoneTrack(boneDef, clip.tracks[boneDef.name], clip, activeTime);
+      const enteringSeat = fromAnim === 'walk' || fromAnim === 'idle';
+      if (fromClip && (!seatClip || enteringSeat)) {
         const prevPose = sampleBoneTrack(boneDef, fromClip.tracks[boneDef.name], fromClip, this.blendFromTime);
         const w = this.blendAlpha;
         pose = {

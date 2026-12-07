@@ -1435,7 +1435,8 @@ export class Scene {
       const headH = ((skin?.manifest.height ?? 30) + vipPad) * this.scale;
       n.nameBox.position.set(sx, sy + 2);
       n.nameBox.zIndex = n.y;
-      n.bubble.container.position.set(sx, sy - headH);
+      const seatedHeadOffset = n.anim === 'sit' ? bobY * this.scale : 0;
+      n.bubble.container.position.set(sx, sy - headH + seatedHeadOffset);
       n.bubble.container.zIndex = n.y + 1000;
       n.bubble.tick(this.emoteClockMs);
     }
