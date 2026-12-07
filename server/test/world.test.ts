@@ -254,6 +254,39 @@ describe('роли чата Twitch (стример, модератор, VIP)', (
   });
 });
 
+describe('скамейка на зимней локации', () => {
+  it('подходит к месту, садится и остаётся после истечения времени ручного движения', () => {
+    const w = makeWorld({ location: winter, manualMoveTtlMs: 15_000, presenceTtlMs: 60_000 });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 210, y: 330, now: 0 });
+    let t = run(w, 0, 1000);
+    expect(w.snapshot()[0]?.a).toBe('walk');
+    t = run(w, t, 19_000);
+    expect(w.snapshot()[0]).toMatchObject({ x: 210, y: 354, a: 'sit' });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 190, y: 315, now: t });
+    run(w, t, 3000);
+    expect(w.snapshot()[0]).toMatchObject({ x: 190, y: 315, a: 'idle' });
+  });
+
+  it('резервирует отдельные места по пути и освобождает их при смене цели', () => {
+    const w = makeWorld({ location: winter, presenceTtlMs: 60_000 });
+    const move = (userId: string, now: number, x = 210, y = 337): void => {
+      w.moveCharacter({ userId, login: `u${userId}`, displayName: `U${userId}`, x, y, now });
+    };
+    move('1', 0);
+    move('2', 0);
+    move('3', 0);
+    const t = run(w, 0, 10_000);
+    const [first, second, third] = w.snapshot();
+    expect(first).toMatchObject({ x: 210, y: 354, a: 'sit' });
+    expect(second).toMatchObject({ x: 230, y: 354, a: 'sit' });
+    expect(third?.a).not.toBe('sit');
+    move('1', t, 190, 315);
+    move('3', t);
+    run(w, t, 10_000);
+    expect(w.snapshot()[2]).toMatchObject({ x: 210, y: 354, a: 'sit' });
+  });
+});
+
 describe('поиск пути вокруг препятствий (ёлка на зимней локации)', () => {
   it('обходит ёлку и не застревает при движении с одной стороны на другую', () => {
     const w = makeWorld({ location: winter, manualMoveTtlMs: 30_000 });

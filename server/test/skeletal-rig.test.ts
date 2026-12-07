@@ -25,11 +25,10 @@ function readPngSize(filePath: string): { width: number; height: number } {
 describe('скелетная математика', () => {
   const skel = JSON.parse(readFileSync(join(SKINS_DIR, 'skeleton.json'), 'utf8')) as SkeletonData;
 
-  it('содержит все 6 базовых клипов анимации, кости и слоты', () => {
-    const expectedAnims: AnimName[] = ['idle', 'walk', 'throw', 'hit', 'wave', 'dance'];
+  it('содержит базовые клипы анимации, кости и слоты', () => {
+    const expectedAnims: AnimName[] = ['idle', 'walk', 'throw', 'hit', 'wave', 'dance', 'sit'];
     for (const anim of expectedAnims) {
-      expect(skel.animations[anim]).toBeDefined();
-      expect(skel.animations[anim].duration).toBeGreaterThan(0);
+      expect(skel.animations[anim]?.duration ?? 0).toBeGreaterThan(0);
     }
     expect(skel.bones.map((b) => b.name)).toContain('hip');
     expect(skel.bones.map((b) => b.name)).toContain('head');

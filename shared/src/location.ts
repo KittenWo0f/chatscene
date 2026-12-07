@@ -24,6 +24,8 @@ export interface Location {
   walkable: Rect[];
   /** Непроходимые прямоугольники (мебель, деревья). */
   obstacles: Rect[];
+  /** Область клика по скамейке и проходимые точки подхода к местам. */
+  bench?: { hitArea: Rect; seats: Vec2[] };
   entrance: Vec2;
   exit: Vec2;
   /** Точки простоя одиночных персонажей. */
@@ -51,6 +53,7 @@ export function validateLocation(loc: Location): string[] {
   };
   check('entrance', loc.entrance);
   check('exit', loc.exit);
+  loc.bench?.seats.forEach((p, i) => check(`bench.seats[${i}]`, p));
   loc.idleSpots.forEach((p, i) => check(`idleSpots[${i}]`, p));
   loc.gatherSpots.forEach((p, i) => check(`gatherSpots[${i}]`, p));
   if (loc.idleSpots.length === 0) errors.push('нет ни одной точки простоя');

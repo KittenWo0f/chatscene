@@ -14,7 +14,7 @@ export const PROTOCOL_VERSION = 1;
 export type Facing = 'l' | 'r';
 
 /** Состояние скелетной анимации персонажа. */
-export type AnimName = 'idle' | 'walk' | 'throw' | 'hit' | 'wave' | 'dance';
+export type AnimName = 'idle' | 'walk' | 'sit' | 'throw' | 'hit' | 'wave' | 'dance';
 
 /** Максимальная дальность броска снежка в координатах локации. */
 export const SNOWBALL_MAX_RANGE = 180;

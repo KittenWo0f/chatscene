@@ -3,6 +3,7 @@ import {
   defaultSkinFor,
   isHexColor,
   isWalkable,
+  pointInRect,
   personalSkinFor,
   type BubbleEmote,
   type CharacterView,
@@ -350,7 +351,19 @@ export class World {
     }
     ch.lastSeen = input.now;
     ch.name = input.displayName;
-    ch.manualTarget = clampToWalkable(this.opt.location, { x: input.x, y: input.y }, ch.pos);
+    const point = { x: input.x, y: input.y };
+    const { bench } = this.opt.location;
+    if (bench && pointInRect(point, bench.hitArea)) {
+      if (!ch.manualTarget || !bench.seats.includes(ch.manualTarget)) {
+        const reserved = new Set([...this.chars.values()].map((c) => c.manualTarget));
+        const free = bench.seats.filter((seat) => !reserved.has(seat));
+        free.sort((a, b) => Math.abs(a.x - point.x) - Math.abs(b.x - point.x));
+        if (!free[0]) return;
+        ch.manualTarget = free[0];
+      }
+    } else {
+      ch.manualTarget = clampToWalkable(this.opt.location, point, ch.pos);
+    }
     ch.manualUntil = input.now + (this.opt.manualMoveTtlMs ?? 25_000);
   }
 
@@ -404,7 +417,7 @@ export class World {
 
     for (const ch of this.chars.values()) {
       if (!ch.isBot && !ch.leaving && now - ch.lastSeen > this.opt.presenceTtlMs) this.startLeaving(ch);
-      if (ch.manualTarget !== null && now >= ch.manualUntil) ch.manualTarget = null;
+      if (ch.manualTarget !== null && now >= ch.manualUntil && !this.isSeated(ch)) ch.manualTarget = null;
     }
 
     pruneLinks(this.links, now);
@@ -469,7 +482,7 @@ export class World {
         x: Math.round(c.pos.x * 10) / 10,
         y: Math.round(c.pos.y * 10) / 10,
         f: c.facing,
-        a: c.moving ? 'walk' : 'idle',
+        a: this.isSeated(c) ? 'sit' : c.moving ? 'walk' : 'idle',
         g: c.groupId,
         b: c.bubble?.text ?? null,
         ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
@@ -707,6 +720,12 @@ export class World {
       result.set(m, free.splice(best, 1)[0]!);
     }
     return result;
+  }
+
+  private isSeated(ch: Character): boolean {
+    const target = ch.manualTarget;
+    return target !== null && this.opt.location.bench?.seats.includes(target) === true &&
+      Math.hypot(ch.pos.x - target.x, ch.pos.y - target.y) < 0.001;
   }
 
   private targetOf(ch: Character): Vec2 {

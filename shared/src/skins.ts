@@ -76,7 +76,7 @@ export interface SkeletonData {
   rigScale: number;
   bones: BoneDef[];
   slots: SlotDef[];
-  animations: Record<AnimName, AnimationClipDef>;
+  animations: Record<Exclude<AnimName, 'sit'>, AnimationClipDef> & Partial<Record<'sit', AnimationClipDef>>;
 }
 
 export interface SkinManifest {
