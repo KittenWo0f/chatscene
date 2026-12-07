@@ -229,6 +229,7 @@ export type ClientMessage =
   | { type: 'setSkin'; skin: string }
   | { type: 'chat'; text: string; reply?: ChatReplyTarget }
   | { type: 'move'; x: number; y: number }
+  | { type: 'moveDirection'; x: number; y: number }
   | { type: 'snowball'; x: number; y: number }
   | { type: 'logout' }
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
@@ -278,6 +279,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     m.y <= 10_000
   ) {
     return { type: m.type, x: m.x, y: m.y };
+  }
+  if (
+    m.type === 'moveDirection' &&
+    (m.x === -1 || m.x === 0 || m.x === 1) &&
+    (m.y === -1 || m.y === 0 || m.y === 1)
+  ) {
+    return { type: 'moveDirection', x: m.x, y: m.y };
   }
   if (m.type === 'logout') return { type: 'logout' };
   if (m.type === 'admin') {

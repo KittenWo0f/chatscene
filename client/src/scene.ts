@@ -32,6 +32,13 @@ import { loadSkeleton, loadSkin, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
 const SNAP_DISTANCE = 200;
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const DIRECTION_REFRESH_MS = 1000;
+
+function isEditingText(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement &&
+    (target.isContentEditable || target.closest('input, textarea, select') !== null);
+}
 
 const BUBBLE_STYLE: TextStyleOptions = {
   fontFamily: 'system-ui, "Segoe UI", sans-serif',
@@ -645,6 +652,10 @@ export class Scene {
 
   private pick: ((id: string, name: string) => void) | null = null;
   private move: ((x: number, y: number) => void) | null = null;
+  private moveDirection: ((x: number, y: number) => void) | null = null;
+  private readonly moveKeys = new Set<string>();
+  private sentDirection = { x: 0, y: 0 };
+  private refreshDirectionAt = 0;
   private throwSnowball: ((x: number, y: number) => void) | null = null;
   private onSnowballCooldown: ((durationMs: number) => void) | null = null;
   private snowballMode = false;
@@ -686,6 +697,7 @@ export class Scene {
     }
     window.addEventListener('resize', syncSize);
     this.installGestures();
+    this.installKeyboardMovement();
 
     void loadSkeleton().then((sk) => {
       if (!sk) return;
@@ -706,6 +718,44 @@ export class Scene {
     app.canvas.style.touchAction = 'none';
     host.appendChild(app.canvas);
     return new Scene(app, host);
+  }
+
+  private installKeyboardMovement(): void {
+    window.addEventListener('keydown', (event) => {
+      if (!this.moveDirection || !this.location || !MOVE_KEYS.has(event.code) ||
+        event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isEditingText(event.target)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      this.moveKeys.add(event.code);
+      this.sendKeyboardDirection();
+    });
+    window.addEventListener('keyup', (event) => {
+      if (this.moveKeys.delete(event.code)) this.sendKeyboardDirection();
+    });
+    window.addEventListener('blur', () => this.resetKeyboardMovement());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.resetKeyboardMovement();
+    });
+    document.addEventListener('focusin', (event) => {
+      if (isEditingText(event.target)) this.resetKeyboardMovement();
+    });
+  }
+
+  private resetKeyboardMovement(): void {
+    this.moveKeys.clear();
+    this.sendKeyboardDirection();
+  }
+
+  private sendKeyboardDirection(): void {
+    const x = Number(this.moveKeys.has('KeyD')) - Number(this.moveKeys.has('KeyA'));
+    const y = Number(this.moveKeys.has('KeyS')) - Number(this.moveKeys.has('KeyW'));
+    const now = performance.now();
+    const moving = x !== 0 || y !== 0;
+    if (x === this.sentDirection.x && y === this.sentDirection.y &&
+      (!moving || now < this.refreshDirectionAt)) return;
+    this.sentDirection = { x, y };
+    this.refreshDirectionAt = now + DIRECTION_REFRESH_MS;
+    this.moveDirection?.(x, y);
   }
 
   /** Жесты для телефонов и ПК: пинч-зум, колесо мыши, перетаскивание камеры, долгий тап в режиме снежков. */
@@ -884,9 +934,14 @@ export class Scene {
     }
   }
 
-  /** Включает перемещение своего персонажа кликом по сцене; null — выключает. */
-  setMoveHandler(cb: ((x: number, y: number) => void) | null): void {
-    this.move = cb;
+  /** Включает управление своим персонажем. */
+  setMoveHandler(
+    move: ((x: number, y: number) => void) | null,
+    moveDirection: ((x: number, y: number) => void) | null = null,
+  ): void {
+    if (!moveDirection) this.resetKeyboardMovement();
+    this.move = move;
+    this.moveDirection = moveDirection;
     this.syncBgInteraction();
   }
 
@@ -917,6 +972,7 @@ export class Scene {
   }
 
   async setLocation(loc: Location): Promise<void> {
+    this.resetKeyboardMovement();
     this.location = loc;
     this.camZoom = 1;
     this.camPanX = 0;
@@ -977,6 +1033,7 @@ export class Scene {
     const now = performance.now();
     if (now < this.moveCooldownUntil) return;
     this.moveCooldownUntil = now + 250;
+    this.resetKeyboardMovement();
     this.move?.(x, y);
   }
 
@@ -1380,6 +1437,9 @@ export class Scene {
   }
 
   private update(dt: number): void {
+    if ((this.sentDirection.x || this.sentDirection.y) && performance.now() >= this.refreshDirectionAt) {
+      this.sendKeyboardDirection();
+    }
     this.emoteClockMs += Math.min(dt, 0.1) * 1000;
     const stepMs = Math.min(dt, 0.1) * 1000;
     for (const sb of this.snowballNodes.values()) {

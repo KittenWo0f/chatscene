@@ -56,12 +56,12 @@ async function main(): Promise<void> {
   const panel = new Panel({
     onLogin: (withChat) => window.location.assign(loginUrl(url, withChat)),
     onLogout: () => {
+      scene.setMoveHandler(null);
       conn?.send({ type: 'logout' });
       clearToken();
       selfUser = null;
       panel.setMe(null);
       scene.setSelfId(null);
-      scene.setMoveHandler(null);
       scene.setSnowballHandler(null);
       scene.setSnowballMode(false);
       // Даём кадру logout уйти в сокет перед закрытием вкладки/перезагрузкой.
@@ -167,7 +167,7 @@ async function main(): Promise<void> {
           if (now - lastMoveSent < 220) return;
           lastMoveSent = now;
           conn?.send({ type: 'move', x, y });
-        });
+        }, (x, y) => conn?.send({ type: 'moveDirection', x, y }));
         scene.setSnowballHandler((x, y) => {
           const now = performance.now();
           if (now - lastSnowSent < SNOWBALL_COOLDOWN_MS - 60) return;

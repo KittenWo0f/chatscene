@@ -28,8 +28,10 @@ import {
   sameGroupSets,
   type LinkMap,
 } from './groups.js';
-import { clampToWalkable, stepToward } from './movement.js';
+import { clampToWalkable, stepInDirection, stepToward } from './movement.js';
 import { resolveTagTargets } from './tags.js';
+
+const DIRECTION_TTL_MS = 2500;
 
 export type Rng = () => number;
 
@@ -87,6 +89,8 @@ export interface ChatInput {
   now: number;
 }
 
+type MoveInput = Pick<ChatInput, 'userId' | 'login' | 'displayName' | 'now'> & Vec2;
+
 interface Bubble {
   text: string;
   emotes: BubbleEmote[];
@@ -110,6 +114,7 @@ interface Character {
   idleSpot: Vec2;
   manualTarget: Vec2 | null;
   manualUntil: number;
+  direction: Vec2 | null;
   groupId: string | null;
   bubble: { text: string; emotes: BubbleEmote[]; endsAt: number } | null;
   queue: Bubble[];
@@ -188,6 +193,7 @@ export class World {
       c.groupId = null;
       c.manualTarget = null;
       c.manualUntil = 0;
+      c.direction = null;
       c.pos = { ...loc.entrance };
       c.idleSpot = { x: 0, y: 0 };
     }
@@ -341,14 +347,10 @@ export class World {
   }
 
   /** Перемещение персонажа кликом по сцене (появляется у входа, если его ещё не было на сцене). */
-  moveCharacter(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
-    if (this.hidden.has(input.userId)) return;
-    const login = input.login.toLowerCase();
-    let ch = this.chars.get(input.userId);
-    if (!ch || ch.leaving) {
-      if (ch) this.dropCharacter(ch.id);
-      ch = this.spawn({ userId: input.userId, login, displayName: input.displayName, text: '', now: input.now }, login);
-    }
+  moveCharacter(input: MoveInput): void {
+    const ch = this.characterForControl(input);
+    if (!ch) return;
+    ch.direction = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     const point = { x: input.x, y: input.y };
@@ -410,6 +412,39 @@ export class World {
     });
   }
 
+  moveCharacterInDirection(input: MoveInput): void {
+    const length = Math.hypot(input.x, input.y);
+    if (length === 0) {
+      const ch = this.chars.get(input.userId);
+      if (ch?.direction) this.stopDirection(ch, input.now);
+      return;
+    }
+    const ch = this.characterForControl(input);
+    if (!ch) return;
+    ch.lastSeen = input.now;
+    ch.name = input.displayName;
+    ch.manualTarget = null;
+    ch.direction = { x: input.x / length, y: input.y / length };
+    ch.manualUntil = input.now + DIRECTION_TTL_MS;
+  }
+
+  private characterForControl(input: MoveInput): Character | null {
+    if (this.hidden.has(input.userId)) return null;
+    const login = input.login.toLowerCase();
+    let ch = this.chars.get(input.userId);
+    if (!ch || ch.leaving) {
+      if (ch) this.dropCharacter(ch.id);
+      ch = this.spawn({ userId: input.userId, login, displayName: input.displayName, text: '', now: input.now }, login);
+    }
+    return ch;
+  }
+
+  private stopDirection(ch: Character, now: number): void {
+    ch.direction = null;
+    ch.manualTarget = ch.pos;
+    ch.manualUntil = now + (this.opt.manualMoveTtlMs ?? 25_000);
+  }
+
   /** Один шаг симуляции. */
   tick(now: number): void {
     const dt = this.lastTick === null ? 0 : Math.min((now - this.lastTick) / 1000, 1);
@@ -424,6 +459,7 @@ export class World {
     this.updateGroups(now);
 
     for (const ch of [...this.chars.values()]) {
+      if (ch.direction && now >= ch.manualUntil) this.stopDirection(ch, now);
       this.move(ch, dt);
       this.updateBubble(ch, now);
       if (ch.leaving && Math.hypot(ch.pos.x - this.opt.location.exit.x, ch.pos.y - this.opt.location.exit.y) < 2) {
@@ -569,6 +605,7 @@ export class World {
       idleSpot: { x: 0, y: 0 },
       manualTarget: null,
       manualUntil: 0,
+      direction: null,
       groupId: null,
       bubble: null,
       queue: [],
@@ -620,6 +657,7 @@ export class World {
     ch.leaving = true;
     ch.manualTarget = null;
     ch.manualUntil = 0;
+    ch.direction = null;
     ch.groupId = null;
     ch.queue = [];
     removeLinksOf(this.links, ch.id);
@@ -739,13 +777,17 @@ export class World {
   }
 
   private move(ch: Character, dt: number): void {
-    const target = this.targetOf(ch);
-    const res = stepToward(this.opt.location, ch.pos, target, this.opt.walkSpeed * dt);
+    const distance = this.opt.walkSpeed * dt;
+    const res = ch.direction
+      ? stepInDirection(this.opt.location, ch.pos, ch.direction, distance)
+      : stepToward(this.opt.location, ch.pos, this.targetOf(ch), distance);
     const dx = res.pos.x - ch.pos.x;
     ch.pos = res.pos;
     ch.moving = res.moved && dt > 0;
     if (ch.moving && Math.abs(dx) > 1e-3) {
       ch.facing = dx < 0 ? 'l' : 'r';
+    } else if (ch.direction) {
+      if (ch.direction.x !== 0) ch.facing = ch.direction.x < 0 ? 'l' : 'r';
     } else if (!ch.moving && ch.isBot) {
       // Бот-стражник на входе/выходе поворачивается к проходящим мимо чатерам или смотрит наружу.
       let nearest: Character | null = null;
