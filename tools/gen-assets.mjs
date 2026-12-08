@@ -888,13 +888,13 @@ function buildPersonParts(s) {
   parts.headBlink = drawHead(true);
 
   if (s.accessory === 'monocle' || s.accessory === 'shades' || s.accessory === 'visor') {
-    parts.faceAcc = makePart(28, 20, 14, 20, (f) => {
+    parts.faceAcc = makePart(28, 20, 14, 11, (f) => {
       const cx = 14;
       const cy = 10;
       if (s.accessory === 'monocle') {
-        f.pxEllipse(cx + 3.5, cy + 0.5, 3.8, 3.8, '#f4c95d');
-        f.pxEllipse(cx + 3.5, cy + 0.5, 2.2, 2.2, '#9ce0fa');
-        f.px(cx + 2.5, cy - 1, '#ffffff');
+        f.pxEllipse(cx + 4, cy + 0.5, 3.8, 3.8, '#f4c95d');
+        f.pxEllipse(cx + 4, cy + 0.5, 2.2, 2.2, '#9ce0fa');
+        f.px(cx + 3, cy - 1, '#ffffff');
         f.rect(cx - 3, cy + 5, 6, 2, s.hairLo);
       } else if (s.accessory === 'shades') {
         f.rect(cx - 8, cy - 1, 7, 4, '#111217');
@@ -914,8 +914,8 @@ function buildPersonParts(s) {
 
   const hat = s.hat ?? s.winterHat;
   if (hat) {
-    parts.hat = makePart(40, 38, 20, 34, (f) => {
-      const cx = 20;
+    parts.hat = makePart(38, 28, 19, 26, (f) => {
+      const cx = 19;
       const base = 17;
       if (hat === 'santa') {
         f.pxRoundRect(cx - 10, base - 7, 20, 5, 2, '#d63b3b');
@@ -928,69 +928,60 @@ function buildPersonParts(s) {
         f.pxRoundRect(cx - 11, base - 3, 23, 4, 1.5, shade(s.scarf, -20));
         f.pxEllipse(cx, base - 10, 3, 2.5, s.accent);
       } else if (hat === 'earmuffs') {
-        f.rect(cx - 11, base - 7, 22, 2, s.scarf);
-        f.rect(cx - 12, base - 5, 2, 8, s.scarf);
-        f.rect(cx + 10, base - 5, 2, 8, s.scarf);
-        f.pxRoundRect(cx - 14, base + 3, 5, 8, 2, s.accent);
-        f.pxRoundRect(cx + 9, base + 3, 5, 8, 2, s.accent);
+        f.rect(cx - 11, base + 1, 22, 2, s.scarf);
+        f.pxRoundRect(cx - 13, base + 2, 4, 8, 1.5, s.accent);
+        f.pxRoundRect(cx + 9, base + 2, 4, 8, 1.5, s.accent);
       } else if (hat === 'hood') {
-        // Капюшон обрамляет верх и бока головы, оставляя центр открытым для лица и глаз.
-        f.pxRoundRect(cx - 13, base - 8, 26, 7, 3, s.shirt);
-        f.rect(cx - 11, base - 3, 22, 3, s.accent);
-        f.rect(cx - 13, base - 2, 4, 14, s.shirt);
-        f.rect(cx - 10, base - 1, 2, 12, s.accent);
-        f.rect(cx + 9, base - 2, 4, 14, s.shirt);
-        f.rect(cx + 8, base - 1, 2, 12, s.accent);
+        f.pxRoundRect(cx - 12, base - 6, 24, 15, 4, s.shirt);
+        f.rect(cx - 10, base - 4, 20, 3, s.accent);
       } else if (hat === 'headphones') {
-        f.rect(cx - 11, base - 7, 22, 2, '#323642');
-        f.rect(cx - 12, base - 5, 2, 8, '#323642');
-        f.rect(cx + 10, base - 5, 2, 8, '#323642');
-        f.pxRoundRect(cx - 14, base + 3, 5, 8, 2, s.accent);
-        f.pxRoundRect(cx + 9, base + 3, 5, 8, 2, s.accent);
+        f.rect(cx - 11, base + 1, 22, 2, '#323642');
+        f.pxRoundRect(cx - 13, base + 2, 4, 8, 1.5, s.accent);
+        f.pxRoundRect(cx + 9, base + 2, 4, 8, 1.5, s.accent);
       } else if (hat === 'tophat') {
         f.rect(cx - 8, base - 10, 16, 9, '#1b1f29');
         f.rect(cx - 8, base - 3, 16, 2, s.accent);
         f.rect(cx - 12, base - 1, 25, 2, '#12151c');
       } else if (hat === 'fedora') {
-        f.pxRoundRect(cx - 8, base - 8, 16, 7, 1.5, '#171920');
+        f.pxRoundRect(cx - 8, base - 7, 16, 6, 1.5, '#171920');
         f.rect(cx - 8, base - 3, 16, 2, '#f1f5f9');
         f.rect(cx - 12, base - 1, 25, 2, '#101217');
       } else if (hat === 'catdog') {
-        f.pxCapsule(cx - 7, base - 4, cx - 9, base - 11, 2.5, s.shirt);
-        f.rect(cx - 9, base - 9, 2, 2, '#ffb5c2');
-        f.pxCapsule(cx + 8, base - 4, cx + 12, base + 4, 2.5, '#574236');
-        f.rect(cx + 10, base + 2, 3, 3, '#3d2d24');
+        f.pxCapsule(cx - 7, base - 2, cx - 9, base - 8, 2.5, s.shirt);
+        f.rect(cx - 9, base - 6, 2, 2, '#ffb5c2');
+        f.pxCapsule(cx + 7, base - 3, cx + 11, base + 4, 2.5, '#574236');
+        f.rect(cx + 9, base + 2, 3, 3, '#3d2d24');
       } else if (hat === 'beret') {
-        f.pxEllipse(cx + 1, base - 5, 10, 4.5, s.shirt);
-        f.pxEllipse(cx + 2, base - 7, 7, 3, s.shirtHi);
-        f.rect(cx, base - 11, 2, 2, s.accent);
+        f.pxEllipse(cx + 1, base - 4, 10, 4.5, s.shirt);
+        f.pxEllipse(cx + 2, base - 6, 7, 3, s.shirtHi);
+        f.rect(cx, base - 10, 2, 2, s.accent);
       } else if (hat === 'bell') {
-        f.pxEllipse(cx - 5, base - 6, 3.5, 2, '#ffffff');
-        f.pxEllipse(cx + 5, base - 6, 3.5, 2, '#ffffff');
-        f.pxEllipse(cx, base - 7, 3, 3, '#ffd84d');
-        f.rect(cx - 1, base - 4, 2, 1, '#e6a817');
+        f.pxEllipse(cx - 5, base - 4, 3.5, 2, '#ffffff');
+        f.pxEllipse(cx + 5, base - 4, 3.5, 2, '#ffffff');
+        f.pxEllipse(cx, base - 5, 3, 3, '#ffd84d');
+        f.rect(cx - 1, base - 2, 2, 1, '#e6a817');
       } else if (hat === 'icecrown') {
         f.rect(cx - 10, base - 4, 20, 4, '#62ccf5');
         f.pxCapsule(cx - 7, base - 4, cx - 8, base - 9, 1.4, '#c4f3ff');
         f.pxCapsule(cx, base - 4, cx, base - 11, 1.6, '#ffffff');
         f.pxCapsule(cx + 7, base - 4, cx + 8, base - 9, 1.4, '#c4f3ff');
       } else if (hat === 'capback') {
-        f.pxRoundRect(cx - 10, base - 7, 20, 7, 2.5, '#1b6330');
-        f.rect(cx - 8, base - 7, 16, 2, '#2b9348');
+        f.pxRoundRect(cx - 10, base - 6, 20, 6, 2.5, '#1b6330');
+        f.rect(cx - 8, base - 6, 16, 2, '#2b9348');
         f.rect(cx + 7, base - 2, 7, 2, '#f0f7f4');
       } else if (hat === 'cake') {
-        f.rect(cx - 8, base - 8, 16, 6, '#f2c794');
-        f.rect(cx - 8, base - 8, 17, 3, '#fff5e4');
-        f.px(cx - 3, base - 6, '#ff6b8b');
-        f.rect(cx - 1, base - 11, 3, 3, '#e63946');
+        f.rect(cx - 8, base - 7, 16, 6, '#f2c794');
+        f.rect(cx - 8, base - 7, 17, 3, '#fff5e4');
+        f.px(cx - 3, base - 5, '#ff6b8b');
+        f.rect(cx - 1, base - 10, 3, 3, '#e63946');
       } else if (hat === 'captain') {
         f.pxRoundRect(cx - 10, base - 7, 20, 6, 2, '#f8fafc');
         f.rect(cx - 2, base - 5, 4, 2, '#f4c95d');
         f.rect(cx - 10, base - 2, 20, 2, '#163152');
         f.rect(cx - 8, base, 16, 2, '#f4c95d');
       } else if (hat === 'flagellum') {
-        f.pxCapsule(cx, base - 5, cx + 2, base - 11, 1.2, '#70e000');
-        f.pxCapsule(cx + 2, base - 11, cx + 8, base - 9, 1.1, '#b5ff4d');
+        f.pxCapsule(cx, base - 4, cx + 2, base - 10, 1.2, '#70e000');
+        f.pxCapsule(cx + 2, base - 10, cx + 8, base - 8, 1.1, '#b5ff4d');
       } else if (hat === 'jauntyTophat') {
         f.rect(cx - 10, base - 10, 12, 9, '#1b1d24');
         f.rect(cx - 8, base - 9, 4, 4, '#343947');
@@ -1084,7 +1075,7 @@ function buildRobotParts(s) {
   parts.head = drawHead(false);
   parts.headBlink = drawHead(true);
 
-  parts.hat = makePart(34, 17, 17, 33, (f) => {
+  parts.hat = makePart(34, 17, 17, 15, (f) => {
     const cx = 17;
     if (isMoo) {
       f.pxCapsule(cx - 5, 14, cx - 7, 5, 1.8, earCol);
