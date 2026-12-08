@@ -1,8 +1,7 @@
 import {
   badgeKey,
-  evaluateSkeletonMatrices,
+  ensureReadableColor,
   isAllowedEmoteUrl,
-  isHexColor,
   type AdminAction,
   type AdminStateMessage,
   type AdminTarget,
@@ -14,29 +13,36 @@ import {
   type EmoteCatalogItem,
   type ManualAnimName,
   type MeMessage,
-  type SkinManifest,
 } from '@chatscene/shared';
 import type { BlacklistEntry } from './blacklist.js';
-import { createBadgeElement, resolveBadgeMeta, resolveDisplayBadges } from './chatBadges.js';
-import {
-  collectMessagePreviews,
-  extractLinksFromText,
-  type TelegramPostInfo,
-  type TweetLinkInfo,
-  type YouTubeLinkInfo,
-} from './linkPreview.js';
+import { createBadgeElement, resolveDisplayBadges } from './chatBadges.js';
+import { collectMessagePreviews, extractLinksFromText } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
-import { drawRoleOnPreview } from './roleBadges.js';
-import { loadSkeleton } from './skins.js';
+import { ActionsMenuController } from './ui/actionsMenu.js';
+import { ChatMediaClient, formatChatTime } from './ui/chatMedia.js';
+import { chatIcon, menuIcon, slidersIcon, smileyIcon, uiButton } from './ui/icons.js';
+import { renderModalContent, syncSceneUsersDatalist, type ModalKind, type SceneUserInfo } from './ui/modals.js';
+import {
+  BUILTIN_EMOJIS,
+  CHAT_HEIGHT_STORAGE_KEY,
+  CHAT_WIDTH_STORAGE_KEY,
+  clampChatHeight,
+  clampChatWidth,
+  clampPreviewMaxPx,
+  DEFAULT_PREVIEW_MAX_PX,
+  isPortraitChatLayout,
+  MAX_CLIENT_CHAT,
+  MAX_PREVIEW_MAX_PX,
+  MIN_PREVIEW_MAX_PX,
+  PREVIEW_MAX_STORAGE_KEY,
+  PREVIEW_PRESETS,
+  readInitialChatOpen,
+  readStoredNumber,
+  saveChatOpen,
+  writeStoredNumber,
+} from './ui/storage.js';
 
-export interface SceneUserInfo {
-  id: string;
-  name: string;
-  skin?: string;
-  color?: string;
-  role?: ChatRole;
-  badges?: ChatBadge[];
-}
+export type { SceneUserInfo };
 
 export interface UiHandlers {
   onLogin: (withChat: boolean) => void;
@@ -54,380 +60,6 @@ export interface UiHandlers {
 export interface UiOptions {
   httpBase?: string;
 }
-
-type ModalKind = 'login' | 'skins' | 'blacklist' | 'admin' | 'character' | 'image' | null;
-
-interface SkinThumb {
-  name: string;
-  frameWidth: number;
-  frameHeight: number;
-  anchorX: number;
-  anchorY: number;
-  width: number;
-  height: number;
-  src: HTMLCanvasElement;
-}
-
-const skinThumbCache = new Map<string, Promise<SkinThumb | null>>();
-
-const ANIM_MENU_ITEMS: ReadonlyArray<{ anim: ManualAnimName; emoji: string; label: string }> = [
-  { anim: 'wave', emoji: '👋', label: 'Помахать' },
-  { anim: 'dance', emoji: '💃', label: 'Танец' },
-  { anim: 'sad', emoji: '😢', label: 'Грусть' },
-  { anim: 'laugh', emoji: '😂', label: 'Смех' },
-  { anim: 'cheer', emoji: '🎉', label: 'Радость' },
-  { anim: 'angry', emoji: '😡', label: 'Злость' },
-  { anim: 'sleep', emoji: '😴', label: 'Сон' },
-  { anim: 'love', emoji: '❤️', label: 'Любовь' },
-  { anim: 'panic', emoji: '😱', label: 'Паника' },
-];
-
-function skinUrl(id: string, file: string): string {
-  return `${import.meta.env.BASE_URL}skins/${encodeURIComponent(id)}/${file}`;
-}
-
-/** Собирает позу покоя (idle t=0) из 2x пиксель-арт атласа и skeleton.json с кешированием. */
-function loadSkinThumb(id: string): Promise<SkinThumb | null> {
-  let p = skinThumbCache.get(id);
-  if (!p) {
-    p = (async () => {
-      try {
-        const [res, skel] = await Promise.all([fetch(skinUrl(id, 'manifest.json')), loadSkeleton()]);
-        if (!res.ok || !skel) return null;
-        const m = (await res.json()) as SkinManifest;
-        const img = new Image();
-        img.src = skinUrl(id, m.atlas);
-        await img.decode();
-
-        const hdScale = 2;
-        const frameWidth = 24;
-        const frameHeight = 34;
-        const anchorX = 12;
-        const anchorY = 31;
-
-        const c = document.createElement('canvas');
-        c.width = frameWidth * hdScale;
-        c.height = frameHeight * hdScale;
-        const ctx = c.getContext('2d');
-        if (!ctx) return null;
-        ctx.imageSmoothingEnabled = false;
-
-        const mats = evaluateSkeletonMatrices(skel, 'idle', 0);
-        const rigToCanvas = m.rigScale * hdScale;
-        for (const slot of skel.slots) {
-          const region = m.parts[slot.part];
-          if (!region || region.w <= 0 || region.h <= 0) continue;
-          const mat = mats[slot.bone];
-          ctx.save();
-          ctx.translate(anchorX * hdScale, anchorY * hdScale);
-          ctx.scale(rigToCanvas, rigToCanvas);
-          ctx.transform(mat.a, mat.b, mat.c, mat.d, mat.tx, mat.ty);
-          ctx.drawImage(img, region.x, region.y, region.w, region.h, -region.ax, -region.ay, region.w, region.h);
-          ctx.restore();
-        }
-
-        return {
-          name: m.name || id,
-          frameWidth,
-          frameHeight,
-          anchorX,
-          anchorY,
-          width: frameWidth * 2,
-          height: frameHeight * 2,
-          src: c,
-        };
-      } catch {
-        return null;
-      }
-    })();
-    skinThumbCache.set(id, p);
-  }
-  return p;
-}
-
-function makePreviewCanvas(thumb: SkinThumb): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = thumb.src.width;
-  c.height = thumb.src.height;
-  c.style.cssText = `width:${thumb.width}px;height:${thumb.height}px;image-rendering:pixelated`;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(thumb.src, 0, 0);
-  }
-  return c;
-}
-
-function readablePreviewColor(raw?: string): string {
-  if (!isHexColor(raw)) return '#f3f4f6';
-  const r = parseInt(raw.slice(1, 3), 16);
-  const g = parseInt(raw.slice(3, 5), 16);
-  const b = parseInt(raw.slice(5, 7), 16);
-  const lin = (c: number) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  if (lum >= 0.34) return raw;
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const max = Math.max(rn, gn, bn);
-  const min = Math.min(rn, gn, bn);
-  const d = max - min;
-  const l = (max + min) / 2;
-  const s = d === 0 ? 0 : l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (d !== 0) {
-    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
-    else if (max === gn) h = (bn - rn) / d + 2;
-    else h = (rn - gn) / d + 4;
-    h /= 6;
-  }
-  const hslToRgb = (hh: number, ss: number, ll: number): [number, number, number] => {
-    if (ss === 0) {
-      const v = Math.round(ll * 255);
-      return [v, v, v];
-    }
-    const hue2rgb = (p: number, q: number, t: number): number => {
-      let tt = t;
-      if (tt < 0) tt += 1;
-      if (tt > 1) tt -= 1;
-      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
-      if (tt < 1 / 2) return q;
-      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
-      return p;
-    };
-    const q = ll < 0.5 ? ll * (1 + ss) : ll + ss - ll * ss;
-    const p = 2 * ll - q;
-    return [
-      Math.round(hue2rgb(p, q, hh + 1 / 3) * 255),
-      Math.round(hue2rgb(p, q, hh) * 255),
-      Math.round(hue2rgb(p, q, hh - 1 / 3) * 255),
-    ];
-  };
-  let lo = l;
-  let hi = 0.96;
-  for (let i = 0; i < 12; i++) {
-    const mid = (lo + hi) / 2;
-    const [mr, mg, mb] = hslToRgb(h, s, mid);
-    if (0.2126 * lin(mr) + 0.7152 * lin(mg) + 0.0722 * lin(mb) >= 0.34) hi = mid;
-    else lo = mid;
-  }
-  const [fr, fg, fb] = hslToRgb(h, s, hi);
-  return `#${[fr, fg, fb].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-}
-
-function makeCharacterStageCanvas(thumb: SkinThumb, role?: ChatRole): HTMLCanvasElement {
-  const scale = 2;
-  const logicalW = 38;
-  const logicalH = 48;
-  const anchorX = 17;
-  const anchorY = 44;
-
-  const c = document.createElement('canvas');
-  c.width = logicalW * scale;
-  c.height = logicalH * scale;
-  c.style.cssText = `width:${logicalW * scale}px;height:${logicalH * scale}px;image-rendering:pixelated`;
-  const ctx = c.getContext('2d');
-  if (!ctx) return c;
-
-  ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(anchorX * scale, anchorY * scale + 1, 9 * scale, 2.5 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  const sx = Math.round((anchorX - thumb.anchorX) * scale);
-  const sy = Math.round((anchorY - thumb.anchorY) * scale);
-  ctx.drawImage(thumb.src, sx, sy, thumb.frameWidth * scale, thumb.frameHeight * scale);
-
-  if (role) {
-    drawRoleOnPreview(ctx, role, scale, anchorX, anchorY);
-  }
-  return c;
-}
-
-const ROLE_LABELS: Record<ChatRole, string> = {
-  broadcaster: 'Стример',
-  mod: 'Модератор',
-  vip: 'VIP',
-};
-
-const CHAT_OPEN_STORAGE_KEY = 'chatscene:chatOpen';
-const CHAT_WIDTH_STORAGE_KEY = 'chatscene:chatWidth';
-const CHAT_HEIGHT_STORAGE_KEY = 'chatscene:chatHeight';
-const PREVIEW_MAX_STORAGE_KEY = 'chatscene:previewMaxPx';
-const DEFAULT_PREVIEW_MAX_PX = 300;
-const MIN_PREVIEW_MAX_PX = 140;
-const MAX_PREVIEW_MAX_PX = 640;
-const PREVIEW_PRESETS = [200, 300, 420, 560] as const;
-const MAX_CLIENT_CHAT = 150;
-
-function readInitialChatOpen(): boolean {
-  try {
-    const raw = window.localStorage.getItem(CHAT_OPEN_STORAGE_KEY);
-    if (raw === '0') return false;
-    if (raw === '1') return true;
-  } catch {
-    /* ignore storage restrictions */
-  }
-  return true;
-}
-
-function saveChatOpen(open: boolean): void {
-  try {
-    window.localStorage.setItem(CHAT_OPEN_STORAGE_KEY, open ? '1' : '0');
-  } catch {
-    /* ignore storage restrictions */
-  }
-}
-
-function readStoredNumber(key: string): number | null {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredNumber(key: string, value: number | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, String(Math.round(value)));
-  } catch {
-    /* ignore storage restrictions */
-  }
-}
-
-function isPortraitChatLayout(): boolean {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(orientation: portrait), (max-width: 640px)').matches;
-}
-
-function clampChatWidth(w: number): number {
-  const maxW = Math.max(240, Math.min(640, window.innerWidth - 280));
-  return Math.round(Math.max(240, Math.min(maxW, w)));
-}
-
-function clampChatHeight(h: number): number {
-  const maxH = Math.max(180, window.innerHeight - 150);
-  return Math.round(Math.max(180, Math.min(maxH, h)));
-}
-
-function clampPreviewMaxPx(px: number): number {
-  return Math.round(Math.max(MIN_PREVIEW_MAX_PX, Math.min(MAX_PREVIEW_MAX_PX, px)));
-}
-
-function formatChatTime(ts: number): string {
-  try {
-    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
-
-interface TweetPreviewMeta {
-  id: string;
-  authorName: string;
-  authorHandle: string;
-  authorAvatar?: string;
-  text: string;
-  createdAt?: string;
-  images: string[];
-  hasVideo?: boolean;
-  replies?: number;
-  retweets?: number;
-  likes?: number;
-  quote?: {
-    authorName: string;
-    authorHandle: string;
-    text: string;
-  };
-}
-
-interface TelegramPreviewMeta {
-  channel: string;
-  postId: string;
-  authorName: string;
-  authorAvatar?: string;
-  text: string;
-  createdAt?: string;
-  views?: string;
-  images: string[];
-  hasVideo?: boolean;
-}
-
-function formatCompactCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(n);
-}
-
-function formatPostDate(raw?: string): string {
-  if (!raw) return '';
-  const ts = Date.parse(raw);
-  if (!Number.isFinite(ts)) return raw;
-  try {
-    const d = new Date(ts);
-    const sameYear = d.getFullYear() === new Date().getFullYear();
-    return d.toLocaleDateString('ru-RU', {
-      day: 'numeric',
-      month: 'short',
-      ...(sameYear ? {} : { year: 'numeric' }),
-    });
-  } catch {
-    return '';
-  }
-}
-
-interface EmojiChoice {
-  char: string;
-  label: string;
-  keywords: string;
-}
-
-const BUILTIN_EMOJIS: readonly EmojiChoice[] = [
-  { char: '😀', label: 'smile', keywords: 'улыбка радость smile grin' },
-  { char: '😂', label: 'joy', keywords: 'смех слезы lol kekw laugh joy' },
-  { char: '🤣', label: 'rofl', keywords: 'ржу смех rofl lmao' },
-  { char: '😊', label: 'blush', keywords: 'мило смущение blush cute' },
-  { char: '😍', label: 'heart_eyes', keywords: 'любовь восторг love heart' },
-  { char: '🥰', label: 'hearts', keywords: 'сердечки любовь love' },
-  { char: '🥳', label: 'party', keywords: 'праздник вечеринка party' },
-  { char: '😎', label: 'cool', keywords: 'круто очки cool ez' },
-  { char: '🤔', label: 'think', keywords: 'думаю hmm think' },
-  { char: '😮', label: 'wow', keywords: 'ого шок удивление wow pog' },
-  { char: '😢', label: 'cry', keywords: 'грусть плачу sad cry' },
-  { char: '😭', label: 'sob', keywords: 'рыдаю слезы sob biblethump' },
-  { char: '😡', label: 'angry', keywords: 'злость гнев angry mad rage' },
-  { char: '👍', label: 'like', keywords: 'лайк класс ок thumbsup' },
-  { char: '👎', label: 'dislike', keywords: 'дизлайк плохо thumbsdown' },
-  { char: '👏', label: 'clap', keywords: 'хлопки аплодисменты clap gg' },
-  { char: '🙏', label: 'pray', keywords: 'пожалуйста спасибо молюсь pray' },
-  { char: '🔥', label: 'fire', keywords: 'огонь топ жара fire lit' },
-  { char: '❤️', label: 'heart', keywords: 'сердце любовь heart' },
-  { char: '✨', label: 'sparkles', keywords: 'искры блеск магия sparkles' },
-  { char: '❄️', label: 'snowflake', keywords: 'снег снежинка зима snow winter' },
-  { char: '⛄', label: 'snowman', keywords: 'снеговик зима snowman' },
-  { char: '🎉', label: 'tada', keywords: 'салют поздравляю ура tada gz' },
-  { char: '👀', label: 'eyes', keywords: 'глаза смотрю палю eyes' },
-  { char: '💀', label: 'skull', keywords: 'череп умер смешно skull rip' },
-  { char: '🤡', label: 'clown', keywords: 'клоун clown' },
-  { char: '🫡', label: 'salute', keywords: 'честь салют уважение salute o7' },
-  { char: '🤝', label: 'handshake', keywords: 'рукопожатие договорились deal gg' },
-  { char: '✌️', label: 'peace', keywords: 'привет мир победа peace' },
-  { char: '💯', label: '100', keywords: 'сотка точно база 100' },
-  { char: '⭐', label: 'star', keywords: 'звезда star' },
-  { char: '⚡', label: 'zap', keywords: 'молния энергия zap' },
-  { char: '🍕', label: 'pizza', keywords: 'пицца еда pizza' },
-  { char: '☕', label: 'coffee', keywords: 'кофе чай coffee tea' },
-  { char: '🎮', label: 'game', keywords: 'игра геймпад game' },
-  { char: '👑', label: 'crown', keywords: 'корона стример король crown' },
-  { char: '💎', label: 'gem', keywords: 'алмаз вип gem vip diamond' },
-];
 
 type SuggestEntry =
   | { kind: 'mention'; userId: string; name: string; color?: string; role?: ChatRole; badges?: ChatBadge[]; online: boolean }
@@ -472,11 +104,8 @@ export class Panel {
   private readonly chatToggleBtn = document.createElement('button');
   private readonly chatUnreadEl = document.createElement('span');
 
-  private readonly httpBase: string;
-  private readonly ytMetaCache = new Map<string, Promise<{ title: string; author: string } | null>>();
-  private readonly tweetMetaCache = new Map<string, Promise<TweetPreviewMeta | null>>();
-  private readonly tgMetaCache = new Map<string, Promise<TelegramPreviewMeta | null>>();
-  private readonly imgProbeCache = new Map<string, Promise<{ isImage: boolean; url?: string }>>();
+  private readonly media: ChatMediaClient;
+  private readonly actionsMenu: ActionsMenuController;
 
   private drawerOpen = false;
   private chatOpen = readInitialChatOpen();
@@ -488,20 +117,7 @@ export class Panel {
   private lightboxUrl: string | null = null;
   private wantChat = false;
   private me: MeMessage | null = null;
-  private note = '';
-  private locationId = '';
-  private snowballMode = false;
-  private actionsMenuOpen = false;
-  private selfAnim: ManualAnimName | null = null;
-  private actionsToggleBtn: HTMLButtonElement | null = null;
-  private animStopBtn: HTMLButtonElement | null = null;
-  private animMenuBtns = new Map<ManualAnimName, HTMLButtonElement>();
-  private snowballChargeUntil = 0;
-  private snowballChargeTotalMs = 0;
-  private snowballChargeRaf: number | null = null;
-  private snowChargeWrapEl: HTMLDivElement | null = null;
-  private snowChargeStateEl: HTMLSpanElement | null = null;
-  private snowChargeFillEl: HTMLDivElement | null = null;
+  private noteTimer: number | null = null;
   private adminState: AdminStateMessage | null = null;
   private targetText = '';
   private targetId: string | null = null;
@@ -523,10 +139,29 @@ export class Panel {
   private unreadMention = false;
 
   constructor(private readonly h: UiHandlers, opts: UiOptions = {}) {
-    this.httpBase = (opts.httpBase ?? '').replace(/\/$/, '');
+    const httpBase = (opts.httpBase ?? '').replace(/\/$/, '');
+    this.media = new ChatMediaClient({
+      httpBase,
+      onImageClick: (url) => this.openImageModal(url),
+      onMediaLayout: () => {
+        if (this.stickToBottom) this.scrollChatToBottom();
+      },
+    });
+
     this.snowWrap.className = 'cs-snow-wrap';
     this.stopSceneEvents(this.snowWrap);
     document.body.appendChild(this.snowWrap);
+
+    this.actionsMenu = new ActionsMenuController({
+      root: this.snowWrap,
+      isAuthenticated: () => Boolean(this.me),
+      onRequireAuth: () => {
+        this.setNote('Войдите через Twitch, чтобы использовать действия');
+        this.openModal('login');
+      },
+      onToggleSnowballMode: (enabled) => this.h.onToggleSnowballMode(enabled),
+      onPlayAnim: (anim) => this.h.onPlayAnim(anim),
+    });
 
     this.hud.className = 'cs-hud';
     this.stopSceneEvents(this.hud);
@@ -567,10 +202,10 @@ export class Panel {
     this.chatSettingsBtn.title = 'Размер превью в чате';
     this.chatSettingsBtn.setAttribute('aria-label', 'Настройки превью в чате');
     this.chatSettingsBtn.setAttribute('aria-expanded', 'false');
-    this.chatSettingsBtn.appendChild(this.slidersIcon());
+    this.chatSettingsBtn.appendChild(slidersIcon());
     this.chatSettingsBtn.onclick = () => this.setChatSettingsOpen(!this.chatSettingsOpen);
 
-    const hideChatBtn = this.button('Скрыть', () => this.setChatOpen(false), 'ghost', true);
+    const hideChatBtn = uiButton('Скрыть', () => this.setChatOpen(false), 'ghost', true);
     hideChatBtn.setAttribute('aria-label', 'Скрыть чат');
     headerActions.append(this.chatSettingsBtn, hideChatBtn);
     chatHeader.append(chatTitleWrap, headerActions);
@@ -711,10 +346,10 @@ export class Panel {
     this.emoteToggleBtn.title = 'Выбрать смайлик';
     this.emoteToggleBtn.setAttribute('aria-label', 'Выбрать смайлик');
     this.emoteToggleBtn.setAttribute('aria-expanded', 'false');
-    this.emoteToggleBtn.appendChild(this.smileyIcon());
+    this.emoteToggleBtn.appendChild(smileyIcon());
     this.emoteToggleBtn.onclick = () => this.setEmotePickerOpen(!this.emotePickerOpen);
 
-    const sendBtn = this.button('Отправить', () => undefined, 'primary');
+    const sendBtn = uiButton('Отправить', () => undefined, 'primary');
     sendBtn.type = 'submit';
     this.chatRoot.append(this.chatInput, this.emoteToggleBtn, sendBtn);
     this.chatRoot.onsubmit = (e) => {
@@ -749,7 +384,7 @@ export class Panel {
     chatToggleLabel.textContent = 'Чат';
     this.chatUnreadEl.className = 'cs-chat-unread';
     this.chatUnreadEl.style.display = 'none';
-    this.chatToggleBtn.append(this.chatIcon(), chatToggleLabel, this.chatUnreadEl);
+    this.chatToggleBtn.append(chatIcon(), chatToggleLabel, this.chatUnreadEl);
     this.chatToggleBtn.onclick = () => this.setChatOpen(true);
     document.body.appendChild(this.chatToggleBtn);
 
@@ -774,18 +409,6 @@ export class Panel {
 
     window.addEventListener('resize', () => this.applySavedChatSize());
 
-    document.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (!this.actionsMenuOpen) return;
-        const target = e.target;
-        if (target instanceof Node && this.snowWrap.contains(target)) return;
-        this.actionsMenuOpen = false;
-        this.renderSnowToggle();
-      },
-      true,
-    );
-
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (this.activeSuggest) {
@@ -797,10 +420,9 @@ export class Panel {
       } else if (this.emotePickerOpen) {
         e.preventDefault();
         this.setEmotePickerOpen(false);
-      } else if (this.actionsMenuOpen) {
+      } else if (this.actionsMenu.isOpen) {
         e.preventDefault();
-        this.actionsMenuOpen = false;
-        this.renderSnowToggle();
+        this.actionsMenu.close();
       } else if (this.activeModal !== null) {
         e.preventDefault();
         this.closeModal();
@@ -934,12 +556,7 @@ export class Panel {
   }
 
   setLocation(locId: string): void {
-    this.locationId = locId;
-    if (locId !== 'winter' && this.snowballMode) {
-      this.snowballMode = false;
-      this.h.onToggleSnowballMode(false);
-    }
-    this.renderSnowToggle();
+    this.actionsMenu.setLocation(locId);
   }
 
   setMe(me: MeMessage | null): void {
@@ -949,16 +566,11 @@ export class Panel {
     if (!me?.canChat) {
       this.clearReply();
     }
+    this.actionsMenu.onAuthenticatedChange(Boolean(me));
     if (!me) {
       this.chatInput.value = '';
       this.unreadMention = false;
       this.syncUnreadBadge();
-      this.actionsMenuOpen = false;
-      this.selfAnim = null;
-      if (this.snowballMode) {
-        this.snowballMode = false;
-        this.h.onToggleSnowballMode(false);
-      }
       if (this.activeModal === 'skins' || this.activeModal === 'admin') {
         this.activeModal = null;
       }
@@ -1090,7 +702,7 @@ export class Panel {
     if (this.activeSuggest?.mode === 'mention') this.syncAutocomplete();
     // Перерисовываем только список подсказок ЧС, чтобы не сбивать фокус ввода.
     if (this.activeModal === 'blacklist') {
-      this.syncSceneUsersDatalist();
+      syncSceneUsersDatalist(this.sceneUsers, this.blacklist, this.me);
     }
   }
 
@@ -1111,20 +723,16 @@ export class Panel {
     this.render();
   }
 
-  private noteTimer: number | null = null;
-
   setNote(text: string): void {
     if (this.noteTimer !== null) {
       window.clearTimeout(this.noteTimer);
       this.noteTimer = null;
     }
-    this.note = text;
     if (text) {
       this.toast.textContent = text;
       this.toast.style.display = 'block';
       this.noteTimer = window.setTimeout(() => {
         this.toast.style.display = 'none';
-        this.note = '';
         this.noteTimer = null;
       }, 4500);
     } else {
@@ -1164,124 +772,6 @@ export class Panel {
     this.activeModal = this.activeModal === kind ? null : kind;
     this.renderDrawer();
     this.renderModal();
-  }
-
-  private button(
-    label: string,
-    onClick: () => void,
-    variant: 'default' | 'primary' | 'danger' | 'success' | 'ghost' = 'default',
-    small = false,
-  ): HTMLButtonElement {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = label;
-    const classes = ['cs-btn'];
-    if (variant !== 'default') classes.push(`cs-btn-${variant}`);
-    if (small) classes.push('cs-btn-sm');
-    b.className = classes.join(' ');
-    b.onclick = onClick;
-    return b;
-  }
-
-  private menuIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '15');
-    svg.setAttribute('height', '15');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const y of [3.5, 8, 12.5]) {
-      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      line.setAttribute('x1', '2');
-      line.setAttribute('y1', String(y));
-      line.setAttribute('x2', '14');
-      line.setAttribute('y2', String(y));
-      line.setAttribute('stroke', 'currentColor');
-      line.setAttribute('stroke-width', '1.7');
-      line.setAttribute('stroke-linecap', 'round');
-      svg.appendChild(line);
-    }
-    return svg;
-  }
-
-  private chatIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '15');
-    svg.setAttribute('height', '15');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.3l-2.9 2.2v-2.2H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.45');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
-    return svg;
-  }
-
-  private smileyIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    circle.setAttribute('cx', '8');
-    circle.setAttribute('cy', '8');
-    circle.setAttribute('r', '6.2');
-    circle.setAttribute('stroke', 'currentColor');
-    circle.setAttribute('stroke-width', '1.4');
-    const eye1 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    eye1.setAttribute('cx', '5.8');
-    eye1.setAttribute('cy', '6.6');
-    eye1.setAttribute('r', '0.9');
-    eye1.setAttribute('fill', 'currentColor');
-    const eye2 = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    eye2.setAttribute('cx', '10.2');
-    eye2.setAttribute('cy', '6.6');
-    eye2.setAttribute('r', '0.9');
-    eye2.setAttribute('fill', 'currentColor');
-    const smile = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    smile.setAttribute('d', 'M5.4 9.7c.6 1.1 1.6 1.6 2.6 1.6s2-.5 2.6-1.6');
-    smile.setAttribute('stroke', 'currentColor');
-    smile.setAttribute('stroke-width', '1.4');
-    smile.setAttribute('stroke-linecap', 'round');
-    svg.append(circle, eye1, eye2, smile);
-    return svg;
-  }
-
-  private slidersIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '15');
-    svg.setAttribute('height', '15');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const [y, cx] of [
-      [4.2, 5.2],
-      [8, 10.8],
-      [11.8, 6.4],
-    ] as const) {
-      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      line.setAttribute('x1', '2');
-      line.setAttribute('y1', String(y));
-      line.setAttribute('x2', '14');
-      line.setAttribute('y2', String(y));
-      line.setAttribute('stroke', 'currentColor');
-      line.setAttribute('stroke-width', '1.4');
-      line.setAttribute('stroke-linecap', 'round');
-      const knob = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      knob.setAttribute('cx', String(cx));
-      knob.setAttribute('cy', String(y));
-      knob.setAttribute('r', '1.7');
-      knob.setAttribute('fill', 'var(--cs-surface)');
-      knob.setAttribute('stroke', 'currentColor');
-      knob.setAttribute('stroke-width', '1.35');
-      svg.append(line, knob);
-    }
-    return svg;
   }
 
   private setChatOpen(open: boolean): void {
@@ -1364,132 +854,6 @@ export class Panel {
     }
   }
 
-  private fetchYouTubeMeta(id: string): Promise<{ title: string; author: string } | null> {
-    let p = this.ytMetaCache.get(id);
-    if (!p) {
-      p = (async () => {
-        try {
-          const res = await fetch(`${this.httpBase}/yt-meta?v=${encodeURIComponent(id)}`);
-          if (!res.ok) return null;
-          const data = (await res.json()) as { title?: unknown; author?: unknown };
-          const title = typeof data.title === 'string' ? data.title.trim() : '';
-          const author = typeof data.author === 'string' ? data.author.trim() : '';
-          return title ? { title, author } : null;
-        } catch {
-          return null;
-        }
-      })();
-      this.ytMetaCache.set(id, p);
-    }
-    return p;
-  }
-
-  private probeImageUrl(url: string): Promise<{ isImage: boolean; url?: string }> {
-    let p = this.imgProbeCache.get(url);
-    if (!p) {
-      p = (async () => {
-        try {
-          const res = await fetch(`${this.httpBase}/img-check?u=${encodeURIComponent(url)}`);
-          if (!res.ok) return { isImage: false };
-          const data = (await res.json()) as { isImage?: unknown; url?: unknown };
-          if (data.isImage !== true) return { isImage: false };
-          const finalUrl = typeof data.url === 'string' && /^https?:\/\//i.test(data.url) ? data.url : url;
-          return { isImage: true, url: finalUrl };
-        } catch {
-          return { isImage: false };
-        }
-      })();
-      this.imgProbeCache.set(url, p);
-    }
-    return p;
-  }
-
-  private fetchTweetMeta(tweet: TweetLinkInfo): Promise<TweetPreviewMeta | null> {
-    let p = this.tweetMetaCache.get(tweet.id);
-    if (!p) {
-      p = (async () => {
-        try {
-          const res = await fetch(
-            `${this.httpBase}/tweet-meta?u=${encodeURIComponent(tweet.user)}&id=${encodeURIComponent(tweet.id)}`,
-          );
-          if (!res.ok) return null;
-          const data = (await res.json()) as Partial<TweetPreviewMeta>;
-          const text = typeof data.text === 'string' ? data.text.trim() : '';
-          const images = Array.isArray(data.images)
-            ? data.images.filter((u): u is string => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 4)
-            : [];
-          if (!text && images.length === 0) return null;
-          return {
-            id: tweet.id,
-            authorName: typeof data.authorName === 'string' && data.authorName.trim() ? data.authorName.trim() : `@${tweet.user}`,
-            authorHandle: typeof data.authorHandle === 'string' ? data.authorHandle.trim() : tweet.user !== 'i' ? tweet.user : '',
-            ...(typeof data.authorAvatar === 'string' && /^https:\/\//i.test(data.authorAvatar)
-              ? { authorAvatar: data.authorAvatar }
-              : {}),
-            text,
-            ...(typeof data.createdAt === 'string' ? { createdAt: data.createdAt } : {}),
-            images,
-            ...(data.hasVideo ? { hasVideo: true } : {}),
-            ...(typeof data.replies === 'number' ? { replies: data.replies } : {}),
-            ...(typeof data.retweets === 'number' ? { retweets: data.retweets } : {}),
-            ...(typeof data.likes === 'number' ? { likes: data.likes } : {}),
-            ...(data.quote && typeof data.quote.text === 'string' && data.quote.text.trim()
-              ? {
-                  quote: {
-                    authorName: typeof data.quote.authorName === 'string' ? data.quote.authorName : '',
-                    authorHandle: typeof data.quote.authorHandle === 'string' ? data.quote.authorHandle : '',
-                    text: data.quote.text.trim(),
-                  },
-                }
-              : {}),
-          };
-        } catch {
-          return null;
-        }
-      })();
-      this.tweetMetaCache.set(tweet.id, p);
-    }
-    return p;
-  }
-
-  private fetchTelegramMeta(post: TelegramPostInfo): Promise<TelegramPreviewMeta | null> {
-    const key = `${post.channel.toLowerCase()}/${post.postId}`;
-    let p = this.tgMetaCache.get(key);
-    if (!p) {
-      p = (async () => {
-        try {
-          const res = await fetch(
-            `${this.httpBase}/tg-meta?c=${encodeURIComponent(post.channel)}&p=${encodeURIComponent(post.postId)}`,
-          );
-          if (!res.ok) return null;
-          const data = (await res.json()) as Partial<TelegramPreviewMeta>;
-          const text = typeof data.text === 'string' ? data.text.trim() : '';
-          const images = Array.isArray(data.images)
-            ? data.images.filter((u): u is string => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 4)
-            : [];
-          if (!text && images.length === 0 && !data.hasVideo) return null;
-          return {
-            channel: post.channel,
-            postId: post.postId,
-            authorName: typeof data.authorName === 'string' && data.authorName.trim() ? data.authorName.trim() : post.channel,
-            ...(typeof data.authorAvatar === 'string' && /^https:\/\//i.test(data.authorAvatar)
-              ? { authorAvatar: data.authorAvatar }
-              : {}),
-            text,
-            ...(typeof data.createdAt === 'string' ? { createdAt: data.createdAt } : {}),
-            ...(typeof data.views === 'string' && data.views.trim() ? { views: data.views.trim() } : {}),
-            images,
-            ...(data.hasVideo ? { hasVideo: true } : {}),
-          };
-        } catch {
-          return null;
-        }
-      })();
-      this.tgMetaCache.set(key, p);
-    }
-    return p;
-  }
-
   private startReply(item: ChatHistoryItem): void {
     if (!this.me?.canChat) return;
     this.replyingTo = {
@@ -1538,460 +902,6 @@ export class Panel {
     window.setTimeout(() => target?.classList.remove('is-reply-target'), 1500);
   }
 
-  private playSvgIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '18');
-    svg.setAttribute('height', '18');
-    svg.setAttribute('viewBox', '0 0 18 18');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    const tri = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    tri.setAttribute('d', 'M5 3.6l9.5 5.4L5 14.4V3.6z');
-    tri.setAttribute('fill', 'currentColor');
-    svg.appendChild(tri);
-    return svg;
-  }
-
-  private buildImagePreview(url: string, container: HTMLElement): HTMLElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'cs-img-preview';
-    btn.title = 'Увеличить изображение';
-    btn.setAttribute('aria-label', 'Открыть изображение');
-
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = 'Изображение из чата';
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.referrerPolicy = 'no-referrer';
-    img.onload = () => {
-      if (this.stickToBottom) this.scrollChatToBottom();
-    };
-    img.onerror = () => {
-      btn.remove();
-      if (container.childElementCount === 0) container.remove();
-    };
-
-    btn.appendChild(img);
-    btn.onclick = () => this.openImageModal(url);
-    return btn;
-  }
-
-  private buildYouTubePreview(video: YouTubeLinkInfo): HTMLElement {
-    const card = document.createElement('div');
-    card.className = 'cs-yt-card';
-
-    const mediaSlot = document.createElement('div');
-
-    const meta = document.createElement('div');
-    meta.className = 'cs-yt-meta';
-
-    const titleEl = document.createElement('div');
-    titleEl.className = 'cs-yt-title';
-    titleEl.textContent = 'YouTube видео';
-
-    const authorEl = document.createElement('div');
-    authorEl.className = 'cs-yt-author';
-    authorEl.style.display = 'none';
-
-    const actions = document.createElement('div');
-    actions.className = 'cs-yt-actions';
-
-    const extLink = document.createElement('a');
-    extLink.className = 'cs-yt-ext';
-    extLink.href = video.watchUrl;
-    extLink.target = '_blank';
-    extLink.rel = 'noopener noreferrer';
-    extLink.textContent = 'Открыть на YouTube';
-
-    const collapseBtn = document.createElement('button');
-    collapseBtn.type = 'button';
-    collapseBtn.className = 'cs-yt-collapse';
-    collapseBtn.textContent = 'Свернуть';
-    collapseBtn.style.display = 'none';
-
-    actions.append(extLink, collapseBtn);
-    meta.append(titleEl, authorEl, actions);
-
-    const showThumbnail = (): void => {
-      const thumbWrap = document.createElement('div');
-      thumbWrap.className = 'cs-yt-thumb-wrap';
-      thumbWrap.onclick = () => showPlayer();
-
-      const thumb = document.createElement('img');
-      thumb.className = 'cs-yt-thumb';
-      thumb.src = `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
-      thumb.alt = titleEl.textContent || 'YouTube превью';
-      thumb.loading = 'lazy';
-      thumb.decoding = 'async';
-      thumb.referrerPolicy = 'no-referrer';
-      thumb.onload = () => {
-        if (this.stickToBottom) this.scrollChatToBottom();
-      };
-
-      const badge = document.createElement('span');
-      badge.className = 'cs-yt-badge';
-      badge.textContent = 'YouTube';
-
-      const playBtn = document.createElement('button');
-      playBtn.type = 'button';
-      playBtn.className = 'cs-yt-play';
-      playBtn.setAttribute('aria-label', 'Воспроизвести видео');
-      playBtn.appendChild(this.playSvgIcon());
-
-      thumbWrap.append(thumb, badge, playBtn);
-      collapseBtn.style.display = 'none';
-      mediaSlot.replaceChildren(thumbWrap);
-    };
-
-    const showPlayer = (): void => {
-      const wrap = document.createElement('div');
-      wrap.className = 'cs-yt-player';
-      const frame = document.createElement('iframe');
-      frame.className = 'cs-yt-frame';
-      const startParam = video.startSec ? `&start=${video.startSec}` : '';
-      frame.src = `https://www.youtube-nocookie.com/embed/${video.id}?autoplay=1&rel=0${startParam}`;
-      frame.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
-      frame.allowFullscreen = true;
-      frame.referrerPolicy = 'strict-origin-when-cross-origin';
-      frame.title = titleEl.textContent || 'YouTube видео';
-      wrap.appendChild(frame);
-      collapseBtn.style.display = 'inline-block';
-      mediaSlot.replaceChildren(wrap);
-      if (this.stickToBottom) this.scrollChatToBottom();
-    };
-
-    collapseBtn.onclick = () => showThumbnail();
-    showThumbnail();
-
-    void this.fetchYouTubeMeta(video.id).then((info) => {
-      if (!info || !card.isConnected) return;
-      titleEl.textContent = info.title;
-      const thumbImg = card.querySelector('.cs-yt-thumb') as HTMLImageElement | null;
-      if (thumbImg) thumbImg.alt = info.title;
-      if (info.author) {
-        authorEl.textContent = info.author;
-        authorEl.style.display = 'block';
-      }
-    });
-
-    card.append(mediaSlot, meta);
-    return card;
-  }
-
-  private xSvgIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '14');
-    svg.setAttribute('height', '14');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'currentColor');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute(
-      'd',
-      'M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z',
-    );
-    svg.appendChild(path);
-    return svg;
-  }
-
-  private telegramSvgIcon(): SVGSVGElement {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '15');
-    svg.setAttribute('height', '15');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'currentColor');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute(
-      'd',
-      'M21.9 4.6c.3-1.2-.8-2.2-2-1.7L2.8 9.6c-1.2.5-1.1 2.2.1 2.6l4.4 1.4 1.7 5.4c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9L21.9 4.6zm-5.2 3.1-7.4 6.6-.3 3.2-1.1-3.6 8.8-6.2z',
-    );
-    svg.appendChild(path);
-    return svg;
-  }
-
-  private buildSocialCard(opts: {
-    platform: 'x' | 'tg';
-    url: string;
-    initialTitle: string;
-    initialSub: string;
-    linkLabel: string;
-  }): {
-    card: HTMLElement;
-    apply: (data: {
-      authorName: string;
-      authorSub: string;
-      authorAvatar?: string;
-      text: string;
-      images: string[];
-      hasVideo?: boolean;
-      dateText?: string;
-      statsText?: string;
-      quote?: { authorName: string; authorHandle: string; text: string };
-    }) => void;
-    markUnavailable: () => void;
-  } {
-    const card = document.createElement('div');
-    card.className = `cs-social-card ${opts.platform === 'x' ? 'is-x' : 'is-tg'}`;
-
-    const head = document.createElement('div');
-    head.className = 'cs-social-head';
-
-    const avatarSlot = document.createElement('div');
-    avatarSlot.className = 'cs-social-avatar-fallback';
-    avatarSlot.appendChild(opts.platform === 'x' ? this.xSvgIcon() : this.telegramSvgIcon());
-
-    const authorCol = document.createElement('div');
-    authorCol.className = 'cs-social-author-col';
-
-    const authorNameEl = document.createElement('div');
-    authorNameEl.className = 'cs-social-author-name';
-    authorNameEl.textContent = opts.initialTitle;
-
-    const authorSubEl = document.createElement('div');
-    authorSubEl.className = 'cs-social-author-sub';
-    authorSubEl.textContent = opts.initialSub;
-    authorSubEl.style.display = opts.initialSub ? 'block' : 'none';
-
-    authorCol.append(authorNameEl, authorSubEl);
-
-    const badgeEl = document.createElement('span');
-    badgeEl.className = 'cs-social-platform';
-    badgeEl.appendChild(opts.platform === 'x' ? this.xSvgIcon() : this.telegramSvgIcon());
-
-    head.append(avatarSlot, authorCol, badgeEl);
-
-    const textEl = document.createElement('div');
-    textEl.className = 'cs-social-text is-loading';
-    textEl.textContent = 'Загрузка предпросмотра...';
-
-    const extraSlot = document.createElement('div');
-    extraSlot.className = 'cs-social-extra';
-    extraSlot.style.display = 'none';
-
-    const foot = document.createElement('div');
-    foot.className = 'cs-social-foot';
-
-    const metaEl = document.createElement('span');
-    metaEl.className = 'cs-social-meta';
-    metaEl.style.display = 'none';
-
-    const extLink = document.createElement('a');
-    extLink.className = 'cs-social-ext';
-    extLink.href = opts.url;
-    extLink.target = '_blank';
-    extLink.rel = 'noopener noreferrer';
-    extLink.textContent = opts.linkLabel;
-
-    foot.append(metaEl, extLink);
-    card.append(head, textEl, extraSlot, foot);
-
-    const apply: ReturnType<Panel['buildSocialCard']>['apply'] = (data) => {
-      if (!card.isConnected) return;
-
-      authorNameEl.textContent = data.authorName || opts.initialTitle;
-      if (data.authorSub) {
-        authorSubEl.textContent = data.authorSub;
-        authorSubEl.style.display = 'block';
-      } else {
-        authorSubEl.style.display = 'none';
-      }
-
-      if (data.authorAvatar) {
-        const av = document.createElement('img');
-        av.className = 'cs-social-avatar';
-        av.src = data.authorAvatar;
-        av.alt = data.authorName || opts.initialTitle;
-        av.loading = 'lazy';
-        av.decoding = 'async';
-        av.referrerPolicy = 'no-referrer';
-        av.onerror = () => {
-          const fallback = document.createElement('div');
-          fallback.className = 'cs-social-avatar-fallback';
-          fallback.appendChild(opts.platform === 'x' ? this.xSvgIcon() : this.telegramSvgIcon());
-          av.replaceWith(fallback);
-        };
-        avatarSlot.replaceWith(av);
-      }
-
-      textEl.classList.remove('is-loading', 'is-muted');
-      const extraNodes: HTMLElement[] = [];
-
-      if (data.text) {
-        textEl.textContent = data.text;
-        textEl.style.display = 'block';
-        if (data.text.length > 260 || data.text.split('\n').length > 6) {
-          textEl.classList.add('is-clamped');
-          const expandBtn = document.createElement('button');
-          expandBtn.type = 'button';
-          expandBtn.className = 'cs-social-more';
-          expandBtn.textContent = 'Показать полностью';
-          expandBtn.onclick = () => {
-            const clamped = textEl.classList.toggle('is-clamped');
-            expandBtn.textContent = clamped ? 'Показать полностью' : 'Свернуть';
-            if (this.stickToBottom) this.scrollChatToBottom();
-          };
-          extraNodes.push(expandBtn);
-        }
-      } else {
-        textEl.style.display = 'none';
-      }
-
-      if (data.quote) {
-        const qBox = document.createElement('div');
-        qBox.className = 'cs-social-quote';
-        const qHead = document.createElement('div');
-        qHead.className = 'cs-social-quote-author';
-        const qAuthor = data.quote.authorHandle
-          ? `${data.quote.authorName || ''} @${data.quote.authorHandle}`.trim()
-          : data.quote.authorName;
-        qHead.textContent = qAuthor || 'Цитата';
-        const qText = document.createElement('div');
-        qText.className = 'cs-social-quote-text';
-        qText.textContent = data.quote.text;
-        qBox.append(qHead, qText);
-        extraNodes.push(qBox);
-      }
-
-      if (data.images.length > 0) {
-        const grid = document.createElement('div');
-        grid.className = 'cs-social-media';
-        grid.dataset.count = String(Math.min(data.images.length, 4));
-        for (let i = 0; i < data.images.length; i++) {
-          const imgUrl = data.images[i]!;
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'cs-social-media-btn';
-          btn.title = 'Увеличить изображение';
-          btn.setAttribute('aria-label', 'Открыть изображение');
-          btn.onclick = () => this.openImageModal(imgUrl);
-
-          const img = document.createElement('img');
-          img.src = imgUrl;
-          img.alt = 'Медиа из поста';
-          img.loading = 'lazy';
-          img.decoding = 'async';
-          img.referrerPolicy = 'no-referrer';
-          img.onload = () => {
-            if (this.stickToBottom) this.scrollChatToBottom();
-          };
-          img.onerror = () => {
-            btn.remove();
-            if (grid.childElementCount === 0) grid.remove();
-            else grid.dataset.count = String(grid.childElementCount);
-          };
-
-          btn.appendChild(img);
-          if (data.hasVideo && i === 0) {
-            const vBadge = document.createElement('span');
-            vBadge.className = 'cs-social-video-pill';
-            vBadge.textContent = '▶ Видео';
-            btn.appendChild(vBadge);
-          }
-          grid.appendChild(btn);
-        }
-        extraNodes.push(grid);
-      } else if (data.hasVideo) {
-        const vNote = document.createElement('div');
-        vNote.className = 'cs-social-video-note';
-        vNote.textContent = '▶ Видео в посте';
-        extraNodes.push(vNote);
-      }
-
-      if (extraNodes.length > 0) {
-        extraSlot.replaceChildren(...extraNodes);
-        extraSlot.style.display = 'flex';
-      } else {
-        extraSlot.style.display = 'none';
-      }
-
-      const metaParts = [data.dateText, data.statsText].filter((s): s is string => Boolean(s));
-      if (metaParts.length > 0) {
-        metaEl.textContent = metaParts.join(' · ');
-        metaEl.style.display = 'inline';
-      } else {
-        metaEl.style.display = 'none';
-      }
-
-      if (this.stickToBottom) this.scrollChatToBottom();
-    };
-
-    const markUnavailable = (): void => {
-      if (!card.isConnected) return;
-      textEl.classList.remove('is-loading');
-      textEl.classList.add('is-muted');
-      textEl.textContent = 'Не удалось загрузить содержимое поста';
-      extraSlot.style.display = 'none';
-    };
-
-    return { card, apply, markUnavailable };
-  }
-
-  private buildTweetPreview(tweet: TweetLinkInfo): HTMLElement {
-    const handle = tweet.user !== 'i' ? `@${tweet.user}` : '';
-    const view = this.buildSocialCard({
-      platform: 'x',
-      url: tweet.url,
-      initialTitle: handle || 'Пост на X',
-      initialSub: handle ? 'X / Twitter' : '',
-      linkLabel: 'Открыть на X',
-    });
-
-    void this.fetchTweetMeta(tweet).then((meta) => {
-      if (!meta) {
-        view.markUnavailable();
-        return;
-      }
-      const statParts: string[] = [];
-      if (typeof meta.likes === 'number' && meta.likes > 0) statParts.push(`♥ ${formatCompactCount(meta.likes)}`);
-      if (typeof meta.retweets === 'number' && meta.retweets > 0) statParts.push(`↻ ${formatCompactCount(meta.retweets)}`);
-      view.apply({
-        authorName: meta.authorName,
-        authorSub: meta.authorHandle ? `@${meta.authorHandle}` : '',
-        authorAvatar: meta.authorAvatar,
-        text: meta.text,
-        images: meta.images,
-        hasVideo: meta.hasVideo,
-        dateText: formatPostDate(meta.createdAt),
-        statsText: statParts.join('  '),
-        quote: meta.quote,
-      });
-    });
-
-    return view.card;
-  }
-
-  private buildTelegramPreview(post: TelegramPostInfo): HTMLElement {
-    const view = this.buildSocialCard({
-      platform: 'tg',
-      url: post.url,
-      initialTitle: post.channel,
-      initialSub: `t.me/${post.channel}/${post.postId}`,
-      linkLabel: 'Открыть в Telegram',
-    });
-
-    void this.fetchTelegramMeta(post).then((meta) => {
-      if (!meta) {
-        view.markUnavailable();
-        return;
-      }
-      view.apply({
-        authorName: meta.authorName,
-        authorSub: `@${meta.channel}`,
-        authorAvatar: meta.authorAvatar,
-        text: meta.text,
-        images: meta.images,
-        hasVideo: meta.hasVideo,
-        dateText: formatPostDate(meta.createdAt),
-        statsText: meta.views ? `👁 ${meta.views}` : '',
-      });
-    });
-
-    return view.card;
-  }
-
   private buildChatRow(item: ChatHistoryItem): HTMLElement {
     const row = document.createElement('div');
     const mentioned = isUserMentionedInMessage(item, this.me);
@@ -2035,7 +945,7 @@ export class Panel {
     authorBtn.type = 'button';
     authorBtn.className = 'cs-chat-author';
     authorBtn.textContent = item.name;
-    authorBtn.style.color = readablePreviewColor(item.color);
+    authorBtn.style.color = ensureReadableColor(item.color, '#f3f4f6');
     authorBtn.onclick = () => {
       const live = this.sceneUsers.find((u) => u.id === item.userId);
       const info: SceneUserInfo = live
@@ -2109,23 +1019,23 @@ export class Panel {
       };
       for (const p of previews) {
         if (p.kind === 'image') {
-          previewsEl.appendChild(this.buildImagePreview(p.url, previewsEl));
+          previewsEl.appendChild(this.media.buildImagePreview(p.url, previewsEl));
         } else if (p.kind === 'youtube') {
-          previewsEl.appendChild(this.buildYouTubePreview(p.video));
+          previewsEl.appendChild(this.media.buildYouTubePreview(p.video));
         } else if (p.kind === 'tweet') {
-          previewsEl.appendChild(this.buildTweetPreview(p.tweet));
+          previewsEl.appendChild(this.media.buildTweetPreview(p.tweet));
         } else if (p.kind === 'telegram') {
-          previewsEl.appendChild(this.buildTelegramPreview(p.post));
+          previewsEl.appendChild(this.media.buildTelegramPreview(p.post));
         } else {
           pendingProbes++;
           const slot = document.createElement('span');
           slot.style.display = 'none';
           previewsEl.appendChild(slot);
-          void this.probeImageUrl(p.url).then((res) => {
+          void this.media.probeImageUrl(p.url).then((res) => {
             pendingProbes--;
             if (!previewsEl.isConnected) return;
             if (res.isImage && res.url) {
-              slot.replaceWith(this.buildImagePreview(res.url, previewsEl));
+              slot.replaceWith(this.media.buildImagePreview(res.url, previewsEl));
               if (this.stickToBottom) this.scrollChatToBottom();
             } else {
               slot.remove();
@@ -2395,7 +1305,7 @@ export class Panel {
         const lbl = document.createElement('span');
         lbl.className = 'cs-suggest-label';
         lbl.textContent = `@${item.name}`;
-        lbl.style.color = readablePreviewColor(item.color);
+        lbl.style.color = ensureReadableColor(item.color, '#f3f4f6');
         main.appendChild(lbl);
         meta.textContent = item.online ? 'на сцене' : 'в чате';
       } else if (item.kind === 'emote') {
@@ -2487,11 +1397,11 @@ export class Panel {
     note.className = 'cs-chat-auth-note';
     if (this.me) {
       note.textContent = 'Отправка в чат отключена';
-      const enableBtn = this.button('Включить', () => this.h.onLogin(true), 'primary', true);
+      const enableBtn = uiButton('Включить', () => this.h.onLogin(true), 'primary', true);
       prompt.append(note, enableBtn);
     } else {
       note.textContent = 'Войдите, чтобы писать в чат';
-      const loginBtn = this.button('Войти', () => this.openModal('login'), 'primary', true);
+      const loginBtn = uiButton('Войти', () => this.openModal('login'), 'primary', true);
       prompt.append(note, loginBtn);
     }
     this.chatFooter.appendChild(prompt);
@@ -2499,189 +1409,15 @@ export class Panel {
 
   /** Запускает отображение перезарядки / лепки снежка на панели управления. */
   triggerSnowballCooldown(durationMs: number): void {
-    this.snowballChargeTotalMs = Math.max(1, durationMs);
-    this.snowballChargeUntil = performance.now() + this.snowballChargeTotalMs;
-    this.syncSnowChargeUi();
-    if (this.snowballChargeRaf === null) {
-      const step = (): void => {
-        this.snowballChargeRaf = null;
-        this.syncSnowChargeUi();
-        if (performance.now() < this.snowballChargeUntil) {
-          this.snowballChargeRaf = window.requestAnimationFrame(step);
-        }
-      };
-      this.snowballChargeRaf = window.requestAnimationFrame(step);
-    }
-  }
-
-  private syncSnowChargeUi(): void {
-    if (!this.snowChargeWrapEl || !this.snowChargeStateEl || !this.snowChargeFillEl) return;
-    const remMs = Math.max(0, this.snowballChargeUntil - performance.now());
-    const ready = remMs <= 0 || this.snowballChargeTotalMs <= 0;
-    const progress = ready ? 1 : Math.max(0, Math.min(1, 1 - remMs / this.snowballChargeTotalMs));
-    this.snowChargeWrapEl.classList.toggle('is-ready', ready);
-    this.snowChargeStateEl.textContent = ready ? 'Готов' : `${(remMs / 1000).toFixed(1)} с`;
-    this.snowChargeFillEl.style.transform = `scaleX(${progress.toFixed(4)})`;
+    this.actionsMenu.triggerSnowballCooldown(durationMs);
   }
 
   setSelfAnim(anim: ManualAnimName | null): void {
-    if (this.selfAnim === anim) return;
-    this.selfAnim = anim;
-    this.syncAnimMenuUi();
-  }
-
-  private syncAnimMenuUi(): void {
-    if (this.actionsToggleBtn) {
-      const hasAnimOrOpen = this.actionsMenuOpen || this.selfAnim !== null;
-      this.actionsToggleBtn.classList.toggle('is-snow', this.snowballMode);
-      this.actionsToggleBtn.classList.toggle('is-active', !this.snowballMode && hasAnimOrOpen);
-      this.actionsToggleBtn.setAttribute('aria-expanded', String(this.actionsMenuOpen));
-    }
-    if (this.animStopBtn) {
-      this.animStopBtn.style.display = this.selfAnim ? '' : 'none';
-    }
-    for (const [anim, btn] of this.animMenuBtns) {
-      const isActive = this.selfAnim === anim;
-      btn.classList.toggle('is-active', isActive);
-      btn.setAttribute('aria-pressed', String(isActive));
-    }
-  }
-
-  private renderSnowToggle(): void {
-    this.snowWrap.replaceChildren();
-    this.snowChargeWrapEl = null;
-    this.snowChargeStateEl = null;
-    this.snowChargeFillEl = null;
-    this.actionsToggleBtn = null;
-    this.animStopBtn = null;
-    this.animMenuBtns.clear();
-
-    const box = document.createElement('div');
-    box.className = 'cs-snow-box';
-
-    const actionsBtn = document.createElement('button');
-    actionsBtn.type = 'button';
-    actionsBtn.className = 'cs-btn cs-actions-btn';
-    actionsBtn.textContent = 'Действия';
-    actionsBtn.onclick = () => {
-      if (!this.me) {
-        this.setNote('Войдите через Twitch, чтобы использовать действия');
-        this.openModal('login');
-        return;
-      }
-      this.actionsMenuOpen = !this.actionsMenuOpen;
-      this.renderSnowToggle();
-    };
-    this.actionsToggleBtn = actionsBtn;
-    box.appendChild(actionsBtn);
-    this.snowWrap.appendChild(box);
-
-    if (this.actionsMenuOpen && this.me) {
-      const menu = document.createElement('div');
-      menu.className = 'cs-actions-menu';
-      menu.setAttribute('role', 'region');
-      menu.setAttribute('aria-label', 'Действия персонажа');
-
-      if (this.locationId === 'winter') {
-        const snowBtn = document.createElement('button');
-        snowBtn.type = 'button';
-        snowBtn.className = this.snowballMode
-          ? 'cs-btn cs-actions-snow-btn is-active'
-          : 'cs-btn cs-actions-snow-btn';
-        snowBtn.setAttribute('aria-pressed', String(this.snowballMode));
-        snowBtn.textContent = this.snowballMode ? '❄️ Выйти из снежков' : '❄️ Бросить снежок';
-        snowBtn.onclick = () => {
-          this.snowballMode = !this.snowballMode;
-          this.actionsMenuOpen = false;
-          this.h.onToggleSnowballMode(this.snowballMode);
-          this.renderSnowToggle();
-        };
-        menu.appendChild(snowBtn);
-
-        const divider = document.createElement('div');
-        divider.className = 'cs-actions-divider';
-        menu.appendChild(divider);
-      }
-
-      const head = document.createElement('div');
-      head.className = 'cs-anim-menu-head';
-      const title = document.createElement('span');
-      title.className = 'cs-anim-menu-title';
-      title.textContent = 'Анимации';
-
-      const stopBtn = this.button('Сбросить', () => {
-        this.actionsMenuOpen = false;
-        this.setSelfAnim(null);
-        this.h.onPlayAnim('idle');
-        this.renderSnowToggle();
-      }, 'ghost', true);
-      this.animStopBtn = stopBtn;
-      head.append(title, stopBtn);
-
-      const grid = document.createElement('div');
-      grid.className = 'cs-anim-grid';
-      for (const item of ANIM_MENU_ITEMS) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'cs-anim-item';
-        const em = document.createElement('span');
-        em.className = 'cs-anim-item-emoji';
-        em.setAttribute('aria-hidden', 'true');
-        em.textContent = item.emoji;
-        const lbl = document.createElement('span');
-        lbl.className = 'cs-anim-item-label';
-        lbl.textContent = item.label;
-        b.append(em, lbl);
-        b.onclick = () => {
-          const next = this.selfAnim === item.anim ? 'idle' : item.anim;
-          this.actionsMenuOpen = false;
-          this.setSelfAnim(next === 'idle' ? null : next);
-          this.h.onPlayAnim(next);
-          this.renderSnowToggle();
-        };
-        this.animMenuBtns.set(item.anim, b);
-        grid.appendChild(b);
-      }
-
-      menu.append(head, grid);
-      this.snowWrap.appendChild(menu);
-    }
-
-    this.syncAnimMenuUi();
-
-    if (this.locationId === 'winter' && this.snowballMode && this.me && !this.actionsMenuOpen) {
-      const charge = document.createElement('div');
-      charge.className = 'cs-snow-charge';
-      const head = document.createElement('div');
-      head.className = 'cs-snow-charge-head';
-      const lbl = document.createElement('span');
-      lbl.textContent = 'Снежок';
-      const state = document.createElement('span');
-      head.append(lbl, state);
-      const track = document.createElement('div');
-      track.className = 'cs-snow-charge-track';
-      const fill = document.createElement('div');
-      fill.className = 'cs-snow-charge-fill';
-      track.appendChild(fill);
-      charge.append(head, track);
-      this.snowWrap.appendChild(charge);
-      this.snowChargeWrapEl = charge;
-      this.snowChargeStateEl = state;
-      this.snowChargeFillEl = fill;
-      this.syncSnowChargeUi();
-
-      const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-      const hint = document.createElement('div');
-      hint.className = 'cs-snow-hint';
-      hint.textContent = isCoarse ? 'Тап — снежок · Удержание — идти' : 'ЛКМ — снежок · ПКМ или WASD — идти';
-      this.snowWrap.appendChild(hint);
-    }
-
-    this.snowWrap.style.display = 'flex';
+    this.actionsMenu.setSelfAnim(anim);
   }
 
   private render(): void {
-    this.renderSnowToggle();
+    this.actionsMenu.render();
     this.renderHud();
     this.renderDrawer();
     this.renderModal();
@@ -2713,7 +1449,7 @@ export class Panel {
     menuBtn.setAttribute('aria-label', 'Открыть меню');
     const lbl = document.createElement('span');
     lbl.textContent = 'Меню';
-    menuBtn.append(this.menuIcon(), lbl);
+    menuBtn.append(menuIcon(), lbl);
     menuBtn.onclick = () => this.toggleDrawer();
 
     this.hud.append(userEl, div, menuBtn);
@@ -2840,7 +1576,7 @@ export class Panel {
     if (this.me) {
       const footer = document.createElement('div');
       footer.className = 'cs-drawer-footer';
-      const logoutBtn = this.button(
+      const logoutBtn = uiButton(
         'Выйти из аккаунта',
         () => {
           this.closeDrawer();
@@ -2856,6 +1592,12 @@ export class Panel {
     backdrop.appendChild(drawer);
     this.drawerHost.appendChild(backdrop);
     this.drawerHost.style.display = 'block';
+  }
+
+  private currentTarget(): AdminTarget | null {
+    const text = this.targetText.trim().replace(/^@/, '').toLowerCase();
+    if (this.targetId !== null) return { userId: this.targetId };
+    return /^\w{1,25}$/.test(text) ? { login: text } : null;
   }
 
   private renderModal(): void {
@@ -2879,678 +1621,55 @@ export class Panel {
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
 
-    if (this.activeModal === 'login') this.buildLoginModal(modal);
-    else if (this.activeModal === 'skins') this.buildSkinsModal(modal);
-    else if (this.activeModal === 'blacklist') this.buildBlacklistModal(modal);
-    else if (this.activeModal === 'character') this.buildCharacterModal(modal);
-    else if (this.activeModal === 'admin') this.buildAdminModal(modal);
-    else if (this.activeModal === 'image') this.buildImageModal(modal);
+    renderModalContent(this.activeModal, modal, {
+      me: this.me,
+      wantChat: this.wantChat,
+      setWantChat: (v) => {
+        this.wantChat = v;
+      },
+      lightboxUrl: this.lightboxUrl,
+      blacklist: this.blacklist,
+      blacklistInputValue: this.blacklistInputValue,
+      setBlacklistInputValue: (v) => {
+        this.blacklistInputValue = v;
+      },
+      sceneUsers: this.sceneUsers,
+      pickedChar: this.pickedChar,
+      badgeCatalog: this.badgeCatalog,
+      adminState: this.adminState,
+      targetText: this.targetText,
+      setTargetText: (v) => {
+        this.targetText = v;
+        this.targetId = null;
+      },
+      targetId: this.targetId,
+      clearTarget: () => {
+        this.targetId = null;
+        this.targetText = '';
+      },
+      selectTarget: (id, name) => {
+        this.targetId = id;
+        this.targetText = name;
+      },
+      adminSkin: this.adminSkin,
+      setAdminSkin: (skin) => {
+        this.adminSkin = skin;
+      },
+      currentTarget: () => this.currentTarget(),
+      onLogin: (withChat) => this.h.onLogin(withChat),
+      onPickSkin: (skin) => this.h.onPickSkin(skin),
+      onAddBlacklist: (target) => this.h.onAddBlacklist(target),
+      onRemoveBlacklist: (key) => this.h.onRemoveBlacklist(key),
+      onClearBlacklist: () => this.h.onClearBlacklist(),
+      onAdmin: (target, action) => this.h.onAdmin(target, action),
+      onPickAdminTarget: (id, name) => this.pickTarget(id, name),
+      onNote: (text) => this.setNote(text),
+      onClose: () => this.closeModal(),
+      onRerender: () => this.renderModal(),
+    });
 
     backdrop.appendChild(modal);
     this.modalHost.appendChild(backdrop);
     this.modalHost.style.display = 'block';
-  }
-
-  private buildImageModal(modal: HTMLElement): void {
-    const url = this.lightboxUrl;
-    if (!url) {
-      this.closeModal();
-      return;
-    }
-    modal.appendChild(this.buildHeader('Изображение'));
-
-    const body = document.createElement('div');
-    body.className = 'cs-modal-body';
-    const wrap = document.createElement('div');
-    wrap.className = 'cs-lightbox-wrap';
-    const img = document.createElement('img');
-    img.className = 'cs-lightbox-img';
-    img.src = url;
-    img.alt = 'Просмотр изображения';
-    img.referrerPolicy = 'no-referrer';
-    wrap.appendChild(img);
-    body.appendChild(wrap);
-
-    const footer = document.createElement('div');
-    footer.className = 'cs-modal-footer';
-    const openLink = document.createElement('a');
-    openLink.className = 'cs-btn cs-btn-ghost';
-    openLink.href = url;
-    openLink.target = '_blank';
-    openLink.rel = 'noopener noreferrer';
-    openLink.textContent = 'Открыть оригинал';
-    footer.append(openLink, this.button('Закрыть', () => this.closeModal(), 'primary'));
-    modal.append(body, footer);
-  }
-
-  private buildHeader(title: string, meta?: string): HTMLElement {
-    const header = document.createElement('div');
-    header.className = 'cs-modal-header';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'cs-modal-title-wrap';
-    const h = document.createElement('h2');
-    h.className = 'cs-modal-title';
-    h.textContent = title;
-    titleWrap.appendChild(h);
-
-    if (meta) {
-      const m = document.createElement('span');
-      m.className = 'cs-modal-meta';
-      m.textContent = meta;
-      titleWrap.appendChild(m);
-    }
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'cs-icon-btn';
-    closeBtn.setAttribute('aria-label', 'Закрыть окно');
-    closeBtn.textContent = '×';
-    closeBtn.onclick = () => this.closeModal();
-
-    header.append(titleWrap, closeBtn);
-    return header;
-  }
-
-  private buildLoginModal(modal: HTMLElement): void {
-    modal.appendChild(this.buildHeader('Вход через Twitch'));
-
-    const body = document.createElement('div');
-    body.className = 'cs-modal-body';
-
-    const desc = document.createElement('p');
-    desc.className = 'cs-hint';
-    desc.textContent = 'Авторизуйтесь, чтобы выбирать скин, передвигать персонажа кликом и писать в чат прямо со сцены.';
-
-    const lbl = document.createElement('label');
-    lbl.className = 'cs-checkbox-row';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = this.wantChat;
-    cb.onchange = () => {
-      this.wantChat = cb.checked;
-    };
-    const txt = document.createElement('span');
-    txt.textContent = 'Разрешить отправку сообщений в чат Twitch с сайта';
-    lbl.append(cb, txt);
-
-    body.append(desc, lbl);
-
-    const footer = document.createElement('div');
-    footer.className = 'cs-modal-footer';
-    footer.append(
-      this.button('Отмена', () => this.closeModal(), 'ghost'),
-      this.button('Войти через Twitch', () => this.h.onLogin(this.wantChat), 'primary'),
-    );
-
-    modal.append(body, footer);
-  }
-
-  private buildSkinsModal(modal: HTMLElement): void {
-    const me = this.me;
-    if (!me) {
-      this.closeModal();
-      return;
-    }
-
-    modal.appendChild(this.buildHeader('Выбор скина', `${me.skins.length} доступно`));
-
-    const body = document.createElement('div');
-    body.className = 'cs-modal-body';
-
-    const grid = document.createElement('div');
-    grid.className = 'cs-skin-grid';
-    for (const id of me.skins) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = me.skin === id ? 'cs-skin-card is-active' : 'cs-skin-card';
-      card.title = id;
-
-      const label = document.createElement('span');
-      label.className = 'cs-skin-name';
-      label.textContent = id;
-
-      card.onclick = () => this.h.onPickSkin(id);
-      void loadSkinThumb(id).then((thumb) => {
-        if (thumb && card.isConnected) {
-          card.title = thumb.name;
-          card.prepend(makePreviewCanvas(thumb));
-        }
-      });
-      card.appendChild(label);
-      grid.appendChild(card);
-    }
-
-    body.appendChild(grid);
-
-    const footer = document.createElement('div');
-    footer.className = 'cs-modal-footer';
-    footer.append(this.button('Готово', () => this.closeModal(), 'primary'));
-    modal.append(body, footer);
-  }
-
-  private isEntryOnScene(entry: BlacklistEntry): boolean {
-    const norm = entry.name.trim().toLowerCase();
-    return this.sceneUsers.some((u) => (entry.id && u.id === entry.id) || u.name.trim().toLowerCase() === norm);
-  }
-
-  private syncSceneUsersDatalist(): void {
-    const dl = document.getElementById('cs-scene-users');
-    if (!dl) return;
-    dl.replaceChildren();
-    const blockedNames = new Set(this.blacklist.map((b) => b.name.trim().toLowerCase()));
-    const blockedIds = new Set(this.blacklist.map((b) => b.id).filter((id): id is string => Boolean(id)));
-    for (const u of this.sceneUsers) {
-      if (this.me && u.id === this.me.userId) continue;
-      if (blockedIds.has(u.id) || blockedNames.has(u.name.trim().toLowerCase())) continue;
-      const opt = document.createElement('option');
-      opt.value = u.name;
-      dl.appendChild(opt);
-    }
-  }
-
-  private buildBlacklistModal(modal: HTMLElement): void {
-    const countText = this.blacklist.length > 0 ? `${this.blacklist.length}` : 'пусто';
-    modal.appendChild(this.buildHeader('Чёрный список', countText));
-
-    const body = document.createElement('div');
-    body.className = 'cs-modal-body';
-
-    const addSection = document.createElement('div');
-    addSection.className = 'cs-section';
-
-    const form = document.createElement('form');
-    form.className = 'cs-form-row';
-
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'cs-input';
-    input.placeholder = 'Ник пользователя Twitch…';
-    input.maxLength = 40;
-    input.value = this.blacklistInputValue;
-    input.setAttribute('list', 'cs-scene-users');
-    input.oninput = () => {
-      this.blacklistInputValue = input.value;
-    };
-
-    const datalist = document.createElement('datalist');
-    datalist.id = 'cs-scene-users';
-
-    const addBtn = this.button('Добавить', () => undefined, 'primary');
-    addBtn.type = 'submit';
-
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const raw = input.value.trim().replace(/^@+/, '');
-      if (!raw) return;
-      this.blacklistInputValue = '';
-      input.value = '';
-      this.h.onAddBlacklist({ name: raw });
-    };
-
-    form.append(input, datalist, addBtn);
-
-    const hint = document.createElement('p');
-    hint.className = 'cs-hint';
-    hint.textContent = 'Персонажи и сообщения этих пользователей скрыты только для вас. Также можно нажать на любого персонажа прямо на сцене.';
-
-    addSection.append(form, hint);
-    body.appendChild(addSection);
-
-    const listSection = document.createElement('div');
-    listSection.className = 'cs-section';
-
-    if (this.blacklist.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'cs-empty';
-      empty.textContent = 'В чёрном списке пока никого нет.';
-      listSection.appendChild(empty);
-    } else {
-      const list = document.createElement('div');
-      list.className = 'cs-list';
-      for (const entry of this.blacklist) {
-        const row = document.createElement('div');
-        row.className = 'cs-list-item';
-
-        const left = document.createElement('div');
-        left.style.cssText = 'min-width:0;display:flex;align-items:baseline;gap:8px';
-
-        const nameEl = document.createElement('span');
-        nameEl.className = 'cs-list-name';
-        nameEl.textContent = entry.name;
-        left.appendChild(nameEl);
-
-        if (this.isEntryOnScene(entry)) {
-          const meta = document.createElement('span');
-          meta.className = 'cs-list-meta';
-          meta.textContent = '· сейчас в чате';
-          left.appendChild(meta);
-        }
-
-        const removeBtn = this.button('Убрать', () => this.h.onRemoveBlacklist(entry.key), 'ghost', true);
-        row.append(left, removeBtn);
-        list.appendChild(row);
-      }
-      listSection.appendChild(list);
-    }
-
-    body.appendChild(listSection);
-
-    const footer = document.createElement('div');
-    footer.className = 'cs-modal-footer';
-    if (this.blacklist.length > 0) {
-      footer.append(this.button('Очистить список', () => this.h.onClearBlacklist(), 'danger'));
-    }
-    footer.append(this.button('Закрыть', () => this.closeModal(), 'primary'));
-
-    modal.append(body, footer);
-    this.syncSceneUsersDatalist();
-  }
-
-  private buildCharacterModal(modal: HTMLElement): void {
-    const char = this.pickedChar;
-    if (!char) {
-      this.closeModal();
-      return;
-    }
-
-    const blockedEntry = this.blacklist.find(
-      (e) => e.id === char.id || e.name.trim().toLowerCase() === char.name.trim().toLowerCase(),
-    );
-
-    modal.appendChild(this.buildHeader('О пользователе', blockedEntry ? 'в чёрном списке' : 'на сцене'));
-
-    const body = document.createElement('div');
-    body.className = 'cs-modal-body';
-
-    // Превью персонажа точно как на сцене: скин, цвет ника и атрибуты роли
-    const preview = document.createElement('div');
-    preview.className = 'cs-char-preview';
-
-    const stage = document.createElement('div');
-    stage.className = 'cs-char-stage';
-
-    const info = document.createElement('div');
-    info.className = 'cs-char-info';
-
-    const nameEl = document.createElement('div');
-    nameEl.className = 'cs-char-name';
-    nameEl.textContent = char.name;
-    nameEl.style.color = readablePreviewColor(char.color);
-    info.appendChild(nameEl);
-
-    const badgesList = resolveDisplayBadges(char.badges, char.role);
-    if (badgesList.length > 0) {
-      const badgesWrap = document.createElement('div');
-      badgesWrap.className = 'cs-char-badges';
-      for (const b of badgesList) {
-        const meta = resolveBadgeMeta(b, this.badgeCatalog);
-        const chip = document.createElement('span');
-        chip.className = 'cs-char-badge-chip';
-        chip.title = meta.title;
-        const icon = createBadgeElement(b, this.badgeCatalog, 'cs-char-badge-icon');
-        const label = document.createElement('span');
-        label.className = 'cs-char-badge-title';
-        label.textContent = meta.title;
-        chip.append(icon, label);
-        badgesWrap.appendChild(chip);
-      }
-      info.appendChild(badgesWrap);
-    } else {
-      const roleEl = document.createElement('span');
-      roleEl.className = char.role ? `cs-role-tag is-${char.role}` : 'cs-role-tag';
-      roleEl.textContent = char.role ? ROLE_LABELS[char.role] : 'Чатер';
-      info.appendChild(roleEl);
-    }
-
-    const skinMeta = document.createElement('div');
-    skinMeta.className = 'cs-char-meta';
-    const skinId = char.skin || 'knight';
-    skinMeta.textContent = `Скин: ${skinId}`;
-
-    info.appendChild(skinMeta);
-    preview.append(stage, info);
-    body.appendChild(preview);
-
-    void loadSkinThumb(skinId).then((thumb) => {
-      if (!thumb || !stage.isConnected) return;
-      stage.replaceChildren(makeCharacterStageCanvas(thumb, char.role));
-      skinMeta.textContent = `Скин: ${thumb.name}`;
-    });
-
-    const blSection = document.createElement('div');
-    blSection.className = 'cs-section';
-
-    const desc = document.createElement('p');
-    desc.className = 'cs-hint';
-    desc.textContent = blockedEntry
-      ? 'Этот пользователь скрыт у вас на сцене.'
-      : 'Добавьте пользователя в чёрный список, чтобы скрыть его персонажа и сообщения у себя на сцене.';
-
-    const row = document.createElement('div');
-    row.className = 'cs-row';
-    if (blockedEntry) {
-      row.append(
-        this.button(
-          'Убрать из ЧС',
-          () => {
-            this.h.onRemoveBlacklist(blockedEntry.key);
-            this.closeModal();
-          },
-          'primary',
-        ),
-      );
-    } else {
-      row.append(
-        this.button(
-          'Добавить в ЧС',
-          () => {
-            this.h.onAddBlacklist({ id: char.id, name: char.name });
-            this.closeModal();
-          },
-          'danger',
-        ),
-      );
-    }
-    blSection.append(desc, row);
-    body.appendChild(blSection);
-
-    if (this.me?.admin && this.adminState) {
-      const adminSection = document.createElement('div');
-      adminSection.className = 'cs-section';
-
-      const lbl = document.createElement('div');
-      lbl.className = 'cs-label';
-      lbl.textContent = 'Администрирование';
-
-      const adminRow = document.createElement('div');
-      adminRow.className = 'cs-row';
-      adminRow.append(
-        this.button('Открыть в админ-панели', () => {
-          this.pickTarget(char.id, char.name);
-        }),
-      );
-      adminSection.append(lbl, adminRow);
-      body.appendChild(adminSection);
-    }
-
-    const footer = document.createElement('div');
-    footer.className = 'cs-modal-footer';
-    footer.append(this.button('Закрыть', () => this.closeModal(), 'ghost'));
-
-    modal.append(body, footer);
-  }
-
-  private currentTarget(): AdminTarget | null {
-    const text = this.targetText.trim().replace(/^@/, '').toLowerCase();
-    if (this.targetId !== null) return { userId: this.targetId };
-    return /^\w{1,25}$/.test(text) ? { login: text } : null;
-  }
-
-  private buildAdminModal(modal: HTMLElement): void {
-    const st = this.adminState;
-    if (!this.me?.admin || !st) {
-      this.closeModal();
-      return;
-    }
-
-    modal.appendChild(this.buildHeader('Администрирование'));
-
-    const body = document.createElement('div');
-    body.className = 'cs-modal-body';
-
-    // Секция: выбор пользователя
-    const targetSec = document.createElement('div');
-    targetSec.className = 'cs-section';
-    const targetLbl = document.createElement('div');
-    targetLbl.className = 'cs-label';
-    targetLbl.textContent = 'Пользователь';
-
-    const input = document.createElement('input');
-    input.className = 'cs-input';
-    input.placeholder = 'Логин Twitch или кликните по персонажу на сцене';
-    input.value = this.targetText;
-    input.oninput = () => {
-      this.targetText = input.value;
-      this.targetId = null;
-    };
-    targetSec.append(targetLbl, input);
-
-    if (this.targetId !== null) {
-      const tag = document.createElement('div');
-      tag.className = 'cs-target-tag';
-      const info = document.createElement('span');
-      info.textContent = `Выбран персонаж (ID ${this.targetId})`;
-      const clearBtn = this.button(
-        'Сбросить',
-        () => {
-          this.targetId = null;
-          this.targetText = '';
-          this.renderModal();
-        },
-        'ghost',
-        true,
-      );
-      tag.append(info, clearBtn);
-      targetSec.appendChild(tag);
-    }
-    body.appendChild(targetSec);
-
-    // Секция: локация
-    if (st.locations.length > 1) {
-      const locSec = document.createElement('div');
-      locSec.className = 'cs-section';
-      const locLbl = document.createElement('div');
-      locLbl.className = 'cs-label';
-      locLbl.textContent = 'Локация';
-      const locRow = document.createElement('div');
-      locRow.className = 'cs-row';
-      for (const id of st.locations) {
-        locRow.appendChild(
-          this.button(
-            id,
-            () => this.h.onAdmin({ login: 'x' }, { kind: 'setLocation', location: id }),
-            id === st.location ? 'success' : 'default',
-            true,
-          ),
-        );
-      }
-      locSec.append(locLbl, locRow);
-      body.appendChild(locSec);
-    }
-
-    // Секция: визуальный выбор скина и управление общим доступом
-    const skinSec = document.createElement('div');
-    skinSec.className = 'cs-section';
-
-    if (!this.adminSkin || !st.skins.includes(this.adminSkin)) {
-      this.adminSkin = st.skins[0] ?? '';
-    }
-
-    const skinLbl = document.createElement('div');
-    skinLbl.className = 'cs-label';
-    skinLbl.textContent = `Скины и доступ (${st.skins.length})`;
-
-    const hiddenSet = new Set(st.hiddenSkins);
-    const privateSet = new Set(st.privateSkins);
-    const cards = new Map<string, HTMLButtonElement>();
-
-    const scroll = document.createElement('div');
-    scroll.className = 'cs-skin-grid-scroll';
-    const grid = document.createElement('div');
-    grid.className = 'cs-skin-grid';
-
-    const toggleHideBtn = this.button(
-      '',
-      () => {
-        if (!this.adminSkin) return;
-        const nextHidden = !hiddenSet.has(this.adminSkin);
-        this.h.onAdmin({ login: 'x' }, { kind: 'hideSkin', skin: this.adminSkin, hidden: nextHidden });
-      },
-      'default',
-      true,
-    );
-
-    const grantBtn = this.button('Выдать доступ', () => runAction(() => ({ kind: 'grant', skin: this.adminSkin, grant: true })), 'default', true);
-    const revokeBtn = this.button('Отозвать доступ', () => runAction(() => ({ kind: 'grant', skin: this.adminSkin, grant: false })), 'ghost', true);
-
-    const syncSelectedSkinUi = (): void => {
-      for (const [id, card] of cards) {
-        card.classList.toggle('is-active', id === this.adminSkin);
-      }
-      const isHidden = hiddenSet.has(this.adminSkin);
-      const isPrivate = privateSet.has(this.adminSkin);
-      const isBot = this.adminSkin === 'bot';
-      toggleHideBtn.textContent = isHidden ? 'Открыть для всех' : 'Скрыть от всех';
-      toggleHideBtn.className = isHidden ? 'cs-btn cs-btn-success cs-btn-sm' : 'cs-btn cs-btn-danger cs-btn-sm';
-      toggleHideBtn.disabled = !this.adminSkin || isBot;
-      grantBtn.disabled = !isPrivate;
-      revokeBtn.disabled = !isPrivate;
-    };
-
-    for (const id of st.skins) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      const isHidden = hiddenSet.has(id);
-      const isPrivate = privateSet.has(id);
-      card.className = [
-        'cs-skin-card',
-        id === this.adminSkin ? 'is-active' : '',
-        isHidden ? 'is-hidden-public' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      card.title = id;
-
-      const label = document.createElement('span');
-      label.className = 'cs-skin-name';
-      label.textContent = id;
-      card.appendChild(label);
-
-      if (isHidden) {
-        const b = document.createElement('span');
-        b.className = 'cs-skin-badge is-hidden';
-        b.textContent = 'скрыт';
-        card.appendChild(b);
-      } else if (isPrivate) {
-        const b = document.createElement('span');
-        b.className = 'cs-skin-badge is-private';
-        b.textContent = 'закрытый';
-        card.appendChild(b);
-      }
-
-      card.onclick = () => {
-        this.adminSkin = id;
-        syncSelectedSkinUi();
-      };
-
-      void loadSkinThumb(id).then((thumb) => {
-        if (thumb && card.isConnected) {
-          card.title = `${thumb.name} (${id})`;
-          card.prepend(makePreviewCanvas(thumb));
-        }
-      });
-
-      cards.set(id, card);
-      grid.appendChild(card);
-    }
-    scroll.appendChild(grid);
-
-    const runAction = (make: () => AdminAction): void => {
-      const t = this.currentTarget();
-      if (!t) {
-        this.setNote('Укажите логин или выберите персонажа на сцене');
-        return;
-      }
-      this.h.onAdmin(t, make());
-    };
-
-    syncSelectedSkinUi();
-
-    const skinRow = document.createElement('div');
-    skinRow.className = 'cs-row';
-    skinRow.append(
-      this.button('Назначить скин', () => runAction(() => ({ kind: 'setSkin', skin: this.adminSkin })), 'primary', true),
-      this.button('Сбросить скин', () => runAction(() => ({ kind: 'resetSkin' })), 'default', true),
-      grantBtn,
-      revokeBtn,
-      toggleHideBtn,
-    );
-    skinSec.append(skinLbl, scroll, skinRow);
-    body.appendChild(skinSec);
-
-    // Секция: статус и видимость
-    const modSec = document.createElement('div');
-    modSec.className = 'cs-section';
-    const modLbl = document.createElement('div');
-    modLbl.className = 'cs-label';
-    modLbl.textContent = 'Статус и видимость на сцене';
-
-    const botRow = document.createElement('div');
-    botRow.className = 'cs-row';
-    botRow.append(
-      this.button('Бот', () => runAction(() => ({ kind: 'setBot', bot: true })), 'default', true),
-      this.button('Не бот', () => runAction(() => ({ kind: 'setBot', bot: false })), 'default', true),
-      this.button('Снять пометку', () => runAction(() => ({ kind: 'setBot', bot: null })), 'ghost', true),
-    );
-
-    const visRow = document.createElement('div');
-    visRow.className = 'cs-row';
-    visRow.append(
-      this.button('Скрыть', () => runAction(() => ({ kind: 'hide', hidden: true })), 'danger', true),
-      this.button('Показать', () => runAction(() => ({ kind: 'hide', hidden: false })), 'default', true),
-      this.button('Убрать со сцены', () => runAction(() => ({ kind: 'kick' })), 'danger', true),
-    );
-
-    modSec.append(modLbl, botRow, visRow);
-    body.appendChild(modSec);
-
-    // Секция: активные пометки
-    if (st.hidden.length > 0 || st.bots.length > 0) {
-      const listsSec = document.createElement('div');
-      listsSec.className = 'cs-section';
-      const addList = (title: string, items: { id: string; label: string; name: string }[]): void => {
-        if (items.length === 0) return;
-        const lbl = document.createElement('div');
-        lbl.className = 'cs-label';
-        lbl.textContent = title;
-        const row = document.createElement('div');
-        row.className = 'cs-inline-links';
-        for (const item of items) {
-          row.appendChild(
-            this.button(
-              item.label,
-              () => {
-                this.targetId = item.id;
-                this.targetText = item.name;
-                this.renderModal();
-              },
-              'ghost',
-              true,
-            ),
-          );
-        }
-        listsSec.append(lbl, row);
-      };
-      addList(
-        'Скрытые пользователи',
-        st.hidden.map((u) => ({ id: u.id, label: u.login || u.id, name: u.login || u.id })),
-      );
-      addList(
-        'Ручные пометки ботов',
-        st.bots.map((b) => ({
-          id: b.id,
-          label: `${b.login || b.id}${b.bot ? '' : ' (не бот)'}`,
-          name: b.login || b.id,
-        })),
-      );
-      body.appendChild(listsSec);
-    }
-
-    const footer = document.createElement('div');
-    footer.className = 'cs-modal-footer';
-    footer.append(this.button('Закрыть', () => this.closeModal(), 'primary'));
-
-    modal.append(body, footer);
   }
 }

@@ -1,5 +1,4 @@
 import {
-  SNOWBALL_MAX_RANGE,
   defaultSkinFor,
   detectEmoteAnimation,
   isHexColor,
@@ -32,6 +31,7 @@ import {
   type LinkMap,
 } from './groups.js';
 import { clampToWalkable, stepInDirection, stepToward } from './movement.js';
+import { SnowballSim } from './snowballs.js';
 import { resolveTagTargets } from './tags.js';
 
 const DIRECTION_TTL_MS = 2500;
@@ -133,28 +133,7 @@ interface Group {
   slots: Map<string, Vec2>;
 }
 
-interface Snowball {
-  id: string;
-  fromId: string;
-  sx: number;
-  sy: number;
-  tx: number;
-  ty: number;
-  startAt: number;
-  durationMs: number;
-  lastCheckU: number;
-}
-
-interface SnowSplash {
-  id: string;
-  x: number;
-  y: number;
-  hitId?: string;
-  endsAt: number;
-}
-
 const MAX_QUEUE = 3;
-const MAX_SNOWBALLS = 40;
 const EMOTE_ANIM_MIN_MS = 3500;
 const EMOTE_ANIM_MAX_WAIT_MS = 12_000;
 const MANUAL_ANIM_MS = 8000;
@@ -171,9 +150,7 @@ export class World {
   private lastGroupApply = Number.NEGATIVE_INFINITY;
   private groupCounter = 0;
   private chatMsgCounter = 0;
-  private snowballCounter = 0;
-  private snowballs: Snowball[] = [];
-  private splashes: SnowSplash[] = [];
+  private readonly snowballSim = new SnowballSim();
   private lastTick: number | null = null;
   private readonly hidden = new Set<string>();
   private readonly botOverrides = new Map<string, boolean>();
@@ -196,8 +173,7 @@ export class World {
   setLocation(loc: Location): void {
     this.opt.location = loc;
     this.groups = new Map();
-    this.snowballs = [];
-    this.splashes = [];
+    this.snowballSim.clear();
     this.lastGroupApply = Number.NEGATIVE_INFINITY;
     for (const c of this.chars.values()) {
       c.groupId = null;
@@ -387,45 +363,22 @@ export class World {
 
   /** Бросок снежка (работает только на зимней локации, дальность ограничена SNOWBALL_MAX_RANGE). */
   throwSnowball(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
-    if (this.opt.location.id !== 'winter' || this.hidden.has(input.userId)) return;
-    const login = input.login.toLowerCase();
-    let ch = this.chars.get(input.userId);
-    if (!ch || ch.leaving) {
-      if (ch) this.dropCharacter(ch.id);
-      ch = this.spawn({ userId: input.userId, login, displayName: input.displayName, text: '', now: input.now }, login);
-    }
+    if (this.opt.location.id !== 'winter') return;
+    const ch = this.characterForControl(input);
+    if (!ch) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
-
-    let dx = input.x - ch.pos.x;
-    let dy = input.y - ch.pos.y;
-    const rawDist = Math.hypot(dx, dy);
-    if (rawDist < 4) {
-      dx = ch.facing === 'l' ? -18 : 18;
-      dy = 0;
-    } else if (rawDist > SNOWBALL_MAX_RANGE) {
-      const k = SNOWBALL_MAX_RANGE / rawDist;
-      dx *= k;
-      dy *= k;
-    }
-    if (Math.abs(dx) > 1) ch.facing = dx < 0 ? 'l' : 'r';
-
-    const tx = Math.max(4, Math.min(this.opt.location.width - 4, ch.pos.x + dx));
-    const ty = Math.max(4, Math.min(this.opt.location.height - 4, ch.pos.y + dy));
-    const dist = Math.hypot(tx - ch.pos.x, ty - ch.pos.y);
-    const durationMs = Math.max(240, Math.min(760, Math.round((dist / 240) * 1000)));
-    if (this.snowballs.length >= MAX_SNOWBALLS) this.snowballs.shift();
-    this.snowballs.push({
-      id: `sb${++this.snowballCounter}`,
-      fromId: ch.id,
-      sx: ch.pos.x,
-      sy: ch.pos.y,
-      tx,
-      ty,
-      startAt: input.now,
-      durationMs,
-      lastCheckU: 0,
-    });
+    ch.facing = this.snowballSim.throwFrom(
+      ch.id,
+      ch.pos.x,
+      ch.pos.y,
+      ch.facing,
+      input.x,
+      input.y,
+      this.opt.location.width,
+      this.opt.location.height,
+      input.now,
+    );
   }
 
   moveCharacterInDirection(input: MoveInput): void {
@@ -496,42 +449,7 @@ export class World {
         this.dropCharacter(ch.id);
       }
     }
-    this.updateSnowballs(now);
-  }
-
-  private updateSnowballs(now: number): void {
-    this.splashes = this.splashes.filter((s) => s.endsAt > now);
-    if (this.snowballs.length === 0) return;
-    const remaining: Snowball[] = [];
-    for (const b of this.snowballs) {
-      const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
-      const uStart = Math.max(0.12, b.lastCheckU);
-      let hit: { c: Character; x: number; y: number } | null = null;
-      if (u >= 0.12 && u >= uStart) {
-        const steps = 4;
-        for (let s = 1; s <= steps && !hit; s++) {
-          const su = uStart + ((u - uStart) * s) / steps;
-          const bx = b.sx + (b.tx - b.sx) * su;
-          const by = b.sy + (b.ty - b.sy) * su;
-          for (const c of this.chars.values()) {
-            if (c.id === b.fromId || c.leaving) continue;
-            if (Math.hypot(bx - c.pos.x, by - c.pos.y) <= 13) {
-              hit = { c, x: bx, y: by };
-              break;
-            }
-          }
-        }
-      }
-      b.lastCheckU = u;
-      if (hit) {
-        this.splashes.push({ id: `sp${++this.snowballCounter}`, x: hit.x, y: hit.y, hitId: hit.c.id, endsAt: now + 380 });
-      } else if (u >= 1) {
-        this.splashes.push({ id: `sp${++this.snowballCounter}`, x: b.tx, y: b.ty, endsAt: now + 320 });
-      } else {
-        remaining.push(b);
-      }
-    }
-    this.snowballs = remaining;
+    this.snowballSim.update(now, this.chars.values());
   }
 
   snapshot(): CharacterView[] {
@@ -566,38 +484,9 @@ export class World {
   }
 
   snapshotFrame(now = this.lastTick ?? 0): { characters: CharacterView[]; snowballs?: SnowballView[]; splashes?: SnowSplashView[] } {
-    const characters = this.snapshotCharacters();
-    const snowballs: SnowballView[] = this.snowballs.map((b) => {
-      const elapsedMs = Math.max(0, Math.min(b.durationMs, now - b.startAt));
-      const u = elapsedMs / b.durationMs;
-      const dist = Math.hypot(b.tx - b.sx, b.ty - b.sy);
-      const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
-      return {
-        id: b.id,
-        fromId: b.fromId,
-        x: Math.round((b.sx + (b.tx - b.sx) * u) * 10) / 10,
-        y: Math.round((b.sy + (b.ty - b.sy) * u) * 10) / 10,
-        h: Math.round(h * 10) / 10,
-        sx: Math.round(b.sx * 10) / 10,
-        sy: Math.round(b.sy * 10) / 10,
-        tx: Math.round(b.tx * 10) / 10,
-        ty: Math.round(b.ty * 10) / 10,
-        durationMs: b.durationMs,
-        elapsedMs: Math.round(elapsedMs),
-      };
-    });
-    const splashes: SnowSplashView[] = this.splashes
-      .filter((s) => s.endsAt > now)
-      .map((s) => ({
-        id: s.id,
-        x: Math.round(s.x * 10) / 10,
-        y: Math.round(s.y * 10) / 10,
-        ...(s.hitId ? { hitId: s.hitId } : {}),
-      }));
     return {
-      characters,
-      ...(snowballs.length > 0 ? { snowballs } : {}),
-      ...(splashes.length > 0 ? { splashes } : {}),
+      characters: this.snapshotCharacters(),
+      ...this.snowballSim.snapshot(now),
     };
   }
 

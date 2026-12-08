@@ -4,4 +4,5 @@ export * from './skins.js';
 export * from './emotes.js';
 export * from './badges.js';
 export * from './emoteAnim.js';
+export * from './color.js';
 
