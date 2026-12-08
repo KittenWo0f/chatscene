@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   evaluateSkeletonMatrices,
@@ -13,13 +14,49 @@ import { makeWorld, winter } from './helpers.js';
 
 const SKINS_DIR = resolve(process.cwd(), 'client/public/skins');
 
-function readPngSize(filePath: string): { width: number; height: number } {
+function decodePngRgba(filePath: string): { width: number; height: number; data: Uint8Array } {
   const buf = readFileSync(filePath);
   expect(buf.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
-  return {
-    width: buf.readUInt32BE(16),
-    height: buf.readUInt32BE(20),
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  const idats: Buffer[] = [];
+  let off = 8;
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.subarray(off + 4, off + 8).toString('ascii');
+    const chunk = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IDAT') idats.push(chunk);
+    off += 12 + len;
+    if (type === 'IEND') break;
+  }
+  const raw = inflateSync(Buffer.concat(idats));
+  const stride = width * 4;
+  const out = new Uint8Array(height * stride);
+  const paeth = (a: number, b: number, c: number) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
   };
+  for (let y = 0; y < height; y++) {
+    const rowIn = y * (stride + 1);
+    const filter = raw[rowIn]!;
+    const rowOut = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const v = raw[rowIn + 1 + x]!;
+      const left = x >= 4 ? out[rowOut + x - 4]! : 0;
+      const up = y > 0 ? out[rowOut - stride + x]! : 0;
+      const upLeft = y > 0 && x >= 4 ? out[rowOut - stride + x - 4]! : 0;
+      let recon = v;
+      if (filter === 1) recon = (v + left) & 0xff;
+      else if (filter === 2) recon = (v + up) & 0xff;
+      else if (filter === 3) recon = (v + ((left + up) >> 1)) & 0xff;
+      else if (filter === 4) recon = (v + paeth(left, up, upLeft)) & 0xff;
+      out[rowOut + x] = recon;
+    }
+  }
+  return { width, height, data: out };
 }
 
 describe('скелетная математика', () => {
@@ -35,6 +72,21 @@ describe('скелетная математика', () => {
     expect(skel.bones.map((b) => b.name)).toContain('hat');
     expect(skel.slots[0]?.name).toBe('shadow');
     expect(skel.slots.at(-1)?.name).toBe('hat');
+  });
+
+  it('гарантирует правильный порядок наложения слотов (шляпы и очки поверх головы, спина позади)', () => {
+    const idx = (name: string) => skel.slots.findIndex((s) => s.name === name);
+    expect(idx('shadow')).toBeLessThan(idx('backAcc'));
+    expect(idx('backAcc')).toBeLessThan(idx('legL'));
+    expect(idx('backAcc')).toBeLessThan(idx('legR'));
+    expect(idx('legL')).toBeLessThan(idx('torso'));
+    expect(idx('legR')).toBeLessThan(idx('torso'));
+    expect(idx('torso')).toBeLessThan(idx('armL'));
+    expect(idx('torso')).toBeLessThan(idx('armR'));
+    expect(idx('armL')).toBeLessThan(idx('head'));
+    expect(idx('armR')).toBeLessThan(idx('head'));
+    expect(idx('head')).toBeLessThan(idx('faceAcc'));
+    expect(idx('faceAcc')).toBeLessThan(idx('hat'));
   });
 
   it('sampleBoneTrack интерполирует зацикленные и одноразовые треки корректно', () => {
@@ -75,7 +127,8 @@ describe('4x HD скелетные атласы скинов', () => {
       expect(m.rigScale).toBe(0.5);
       expect(m.height).toBeGreaterThanOrEqual(24);
       expect(m.atlas).toBe('atlas.png');
-      const { width, height } = readPngSize(join(SKINS_DIR, id, m.atlas));
+      const png = decodePngRgba(join(SKINS_DIR, id, m.atlas));
+      const { width, height } = png;
       expect(m.parts.torso).toBeDefined();
       expect(m.parts.head).toBeDefined();
       expect(m.parts.headBlink).toBeDefined();
@@ -88,6 +141,29 @@ describe('4x HD скелетные атласы скинов', () => {
         expect(reg!.h).toBeGreaterThan(0);
         expect(reg!.x + reg!.w, `${id}.${partName} width`).toBeLessThanOrEqual(width);
         expect(reg!.y + reg!.h, `${id}.${partName} height`).toBeLessThanOrEqual(height);
+      }
+
+      const countPixelsInEyeBox = (reg: { x: number; y: number; w: number; h: number; ax: number; ay: number }): number => {
+        let count = 0;
+        for (let py = 0; py < reg.h; py++) {
+          for (let px = 0; px < reg.w; px++) {
+            const idx = ((reg.y + py) * width + (reg.x + px)) * 4;
+            if (png.data[idx + 3]! <= 20) continue;
+            const lx = px - reg.ax;
+            const ly = py - reg.ay;
+            if (ly >= -11 && ly <= -8 && ((lx >= -5 && lx <= -2) || (lx >= 2 && lx <= 5))) {
+              count++;
+            }
+          }
+        }
+        return count;
+      };
+
+      if (m.parts.hat) {
+        expect(countPixelsInEyeBox(m.parts.hat), `${id}.hat перекрывает глаза`).toBe(0);
+      }
+      if (m.parts.faceAcc) {
+        expect(countPixelsInEyeBox(m.parts.faceAcc), `${id}.faceAcc не попадает на область глаз`).toBeGreaterThan(0);
       }
     }
   });

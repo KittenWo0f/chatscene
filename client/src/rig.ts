@@ -1,4 +1,4 @@
-import { Container, Sprite, Texture } from 'pixi.js';
+import { Container, Matrix, Sprite, Texture } from 'pixi.js';
 import {
   sampleBoneTrack,
   type AnimName,
@@ -8,6 +8,7 @@ import {
   type RigPartName,
   type RigSlotName,
   type SkeletonData,
+  type WorldBoneMatrix,
 } from '@chatscene/shared';
 import type { LoadedSkin } from './skins.js';
 
@@ -18,15 +19,18 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Скелетный рендерер персонажа на базе PixiJS Container-иерархии.
- * Строит дерево костей из `skeleton.json` и навешивает на них модульные части из атласа скина.
+ * Скелетный рендерер персонажа на базе PixiJS.
+ * Хранит слоты строго в порядке `skeleton.slots` напрямую внутри `root`,
+ * вычисляя мировые аффинные матрицы костей (чтобы порядок отрисовки никогда не нарушался иерархией костей).
  */
 export class SkeletalActor {
   readonly root = new Container();
 
-  private readonly bones = new Map<RigBoneName, Container>();
   private readonly boneDefs = new Map<RigBoneName, BoneDef>();
+  private readonly bonePoses = new Map<RigBoneName, BoneTransform>();
+  private readonly boneMatrices = new Map<RigBoneName, WorldBoneMatrix>();
   private readonly slots = new Map<RigSlotName, Sprite>();
+  private readonly tmpMatrix = new Matrix();
   private skeleton: SkeletonData | null = null;
   private skin: LoadedSkin | null = null;
 
@@ -51,36 +55,29 @@ export class SkeletalActor {
   setSkeleton(skeleton: SkeletonData): void {
     if (this.skeleton === skeleton) return;
     this.skeleton = skeleton;
-    this.bones.clear();
     this.boneDefs.clear();
+    this.bonePoses.clear();
+    this.boneMatrices.clear();
     this.slots.clear();
     this.root.removeChildren().forEach((c) => c.destroy({ children: true }));
 
     for (const b of skeleton.bones) {
-      const container = new Container();
-      container.position.set(b.x, b.y);
-      container.rotation = ((b.rot ?? 0) * Math.PI) / 180;
-      container.scale.set(b.sx ?? 1, b.sy ?? 1);
-      this.bones.set(b.name, container);
       this.boneDefs.set(b.name, b);
-
-      const parent = b.parent ? this.bones.get(b.parent) : undefined;
-      if (parent) parent.addChild(container);
-      else this.root.addChild(container);
     }
 
+    // Слоты добавляются напрямую в root в строгом порядке наложения снизу вверх.
     for (const s of skeleton.slots) {
-      const bone = this.bones.get(s.bone);
-      if (!bone) continue;
+      if (!this.boneDefs.has(s.bone)) continue;
       const sprite = new Sprite(Texture.EMPTY);
       sprite.visible = false;
       sprite.eventMode = 'none';
-      bone.addChild(sprite);
+      this.root.addChild(sprite);
       this.slots.set(s.name, sprite);
     }
 
     this.applyScale();
     this.applySkinSlots();
+    this.applyPoseTransforms();
   }
 
   setSkin(skin: LoadedSkin | null): void {
@@ -179,6 +176,12 @@ export class SkeletalActor {
       this.blinkTimer = this.blinkOpen ? 2.4 + Math.random() * 2.8 : 0.13;
     }
     this.applySkinSlots();
+    this.applyPoseTransforms();
+  }
+
+  private applyPoseTransforms(): void {
+    const skel = this.skeleton;
+    if (!skel) return;
 
     const activeAnim = this.oneShotAnim ?? this.baseAnim;
     const activeTime = this.oneShotAnim ? this.oneShotTime : this.baseTime;
@@ -188,9 +191,6 @@ export class SkeletalActor {
     const fromClip = fromAnim ? skel.animations[fromAnim] : undefined;
 
     for (const boneDef of skel.bones) {
-      const container = this.bones.get(boneDef.name);
-      if (!container) continue;
-
       // Снежки анимируют верх тела, не отрывая сидящего персонажа от скамейки.
       const supportBone = boneDef.name === 'hip' || boneDef.name === 'legL' || boneDef.name === 'legR';
       const seatClip = this.baseAnim === 'sit' && supportBone ? skel.animations.sit : undefined;
@@ -209,26 +209,63 @@ export class SkeletalActor {
         };
       }
 
-      container.position.set(pose.x, pose.y);
-      container.rotation = (pose.rot * Math.PI) / 180;
-      container.scale.set(pose.sx, pose.sy);
+      this.bonePoses.set(boneDef.name, pose);
+      const rad = (pose.rot * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const la = cos * pose.sx;
+      const lb = sin * pose.sx;
+      const lc = -sin * pose.sy;
+      const ld = cos * pose.sy;
+      const ltx = pose.x;
+      const lty = pose.y;
+
+      const p = boneDef.parent ? this.boneMatrices.get(boneDef.parent) : undefined;
+      const mat: WorldBoneMatrix = p
+        ? {
+            a: p.a * la + p.c * lb,
+            b: p.b * la + p.d * lb,
+            c: p.a * lc + p.c * ld,
+            d: p.b * lc + p.d * ld,
+            tx: p.a * ltx + p.c * lty + p.tx,
+            ty: p.b * ltx + p.d * lty + p.ty,
+          }
+        : { a: la, b: lb, c: lc, d: ld, tx: ltx, ty: lty };
+      this.boneMatrices.set(boneDef.name, mat);
     }
 
-    const hipContainer = this.bones.get('hip');
+    const hipPose = this.bonePoses.get('hip');
     const hipBase = this.boneDefs.get('hip');
-    const headContainer = this.bones.get('head');
+    const headPose = this.bonePoses.get('head');
     const headBase = this.boneDefs.get('head');
     const scale = this.skin?.manifest.rigScale ?? skel.rigScale ?? 0.5;
-    const hipDelta = hipContainer && hipBase ? hipContainer.y - hipBase.y : 0;
-    const headDelta = headContainer && headBase ? headContainer.y - headBase.y : 0;
+    const hipDelta = hipPose && hipBase ? hipPose.y - hipBase.y : 0;
+    const headDelta = headPose && headBase ? headPose.y - headBase.y : 0;
     this.headBobWorldY = (hipDelta + headDelta) * scale;
 
-    const shadow = this.slots.get('shadow');
-    if (shadow && shadow.visible) {
-      const lift = Math.max(0, -hipDelta);
-      const s = Math.max(0.76, 1 - lift * 0.018);
-      shadow.scale.set(s, s);
-      shadow.alpha = Math.max(0.6, 1 - lift * 0.02);
+    const shadowLift = Math.max(0, -hipDelta);
+    const shadowScale = Math.max(0.76, 1 - shadowLift * 0.018);
+
+    for (const s of skel.slots) {
+      const sprite = this.slots.get(s.name);
+      const mat = this.boneMatrices.get(s.bone);
+      if (!sprite || !mat) continue;
+
+      if (s.name === 'shadow') {
+        this.tmpMatrix.set(
+          mat.a * shadowScale,
+          mat.b * shadowScale,
+          mat.c * shadowScale,
+          mat.d * shadowScale,
+          mat.tx,
+          mat.ty,
+        );
+        sprite.setFromMatrix(this.tmpMatrix);
+        sprite.alpha = Math.max(0.6, 1 - shadowLift * 0.02);
+      } else {
+        this.tmpMatrix.set(mat.a, mat.b, mat.c, mat.d, mat.tx, mat.ty);
+        sprite.setFromMatrix(this.tmpMatrix);
+      }
     }
   }
 }

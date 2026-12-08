@@ -86,10 +86,10 @@ function loadSkinThumb(id: string): Promise<SkinThumb | null> {
         await img.decode();
 
         const hdScale = 2;
-        const frameWidth = 24;
-        const frameHeight = 34;
-        const anchorX = 12;
-        const anchorY = 31;
+        const frameWidth = 26;
+        const frameHeight = 38;
+        const anchorX = 13;
+        const anchorY = 35;
 
         const c = document.createElement('canvas');
         c.width = frameWidth * hdScale;
