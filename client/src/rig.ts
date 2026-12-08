@@ -1,4 +1,4 @@
-import { Container, Sprite, Texture } from 'pixi.js';
+import { Container, RenderLayer, Sprite, Texture } from 'pixi.js';
 import {
   sampleBoneTrack,
   type AnimName,
@@ -24,6 +24,8 @@ function lerp(a: number, b: number, t: number): number {
 export class SkeletalActor {
   readonly root = new Container();
 
+  private readonly boneTree = new Container();
+  private readonly slotLayer = new RenderLayer();
   private readonly bones = new Map<RigBoneName, Container>();
   private readonly boneDefs = new Map<RigBoneName, BoneDef>();
   private readonly slots = new Map<RigSlotName, Sprite>();
@@ -46,6 +48,7 @@ export class SkeletalActor {
 
   constructor() {
     this.root.eventMode = 'none';
+    this.root.addChild(this.boneTree, this.slotLayer);
   }
 
   setSkeleton(skeleton: SkeletonData): void {
@@ -54,7 +57,8 @@ export class SkeletalActor {
     this.bones.clear();
     this.boneDefs.clear();
     this.slots.clear();
-    this.root.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.slotLayer.detachAll();
+    this.boneTree.removeChildren().forEach((c) => c.destroy({ children: true }));
 
     for (const b of skeleton.bones) {
       const container = new Container();
@@ -66,9 +70,10 @@ export class SkeletalActor {
 
       const parent = b.parent ? this.bones.get(b.parent) : undefined;
       if (parent) parent.addChild(container);
-      else this.root.addChild(container);
+      else this.boneTree.addChild(container);
     }
 
+    // Кости наследуют трансформации, а слой рисует части в порядке slots.
     for (const s of skeleton.slots) {
       const bone = this.bones.get(s.bone);
       if (!bone) continue;
@@ -76,6 +81,7 @@ export class SkeletalActor {
       sprite.visible = false;
       sprite.eventMode = 'none';
       bone.addChild(sprite);
+      this.slotLayer.attach(sprite);
       this.slots.set(s.name, sprite);
     }
 

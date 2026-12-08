@@ -806,31 +806,34 @@ function buildPersonParts(s) {
     }
   });
 
+  const makeFacePart = (draw, withOutline = true) =>
+    makePart(32, 34, 16, 29, (f) => draw(f, 16, 19), withOutline);
+  const wearsFaceAccessory = ['monocle', 'shades', 'visor'].includes(s.accessory);
+
   const drawHead = (blink) =>
-    makePart(32, 34, 16, 29, (f) => {
-      const cx = 16;
-      const cy = 19;
+    makeFacePart((f, cx, cy) => {
       if (s.headStyle === 'monocle') {
         f.pxEllipse(cx, cy, 10.5, 10, s.skinShade);
         f.pxEllipse(cx, cy - 0.5, 9.5, 9, s.skin);
         f.rect(cx - 6, cy - 8, 4, 2, '#f6b873');
+        const eyeY = cy - 1;
         if (blink) {
-          f.pxEllipse(cx, cy, 7.5, 5.5, s.skin);
-          f.rect(cx - 6, cy, 12, 2, s.skinShade);
+          f.pxEllipse(cx, eyeY, 7.5, 5.5, s.skin);
+          f.rect(cx - 6, eyeY + 1, 12, 1, s.skinShade);
         } else {
-          f.pxEllipse(cx, cy - 0.5, 7.5, 5.5, '#d9e2ec');
-          f.pxEllipse(cx, cy, 7, 5, '#ffffff');
-          f.rect(cx - 7, cy - 6, 14, 2, s.skinShade);
-          f.rect(cx + 1, cy - 3, 4, 6, '#111216');
-          f.rect(cx + 1, cy - 2, 2, 2, '#ffffff');
-          f.px(cx + 1, cy + 2, '#ffffff');
+          f.pxEllipse(cx, eyeY - 0.5, 7.5, 5.5, '#d9e2ec');
+          f.pxEllipse(cx, eyeY, 7, 5, '#ffffff');
+          f.rect(cx - 7, eyeY - 6, 14, 2, s.skinShade);
+          f.rect(cx + 1, eyeY - 3, 4, 6, '#111216');
+          f.rect(cx + 1, eyeY - 2, 2, 2, '#ffffff');
+          f.px(cx + 1, eyeY + 2, '#ffffff');
         }
-        // Пышные пиксельные усы
-        f.pxCapsule(cx, cy + 4, cx - 7, cy + 7, 2, s.hair);
-        f.pxCapsule(cx, cy + 4, cx + 7, cy + 7, 2, s.hair);
-        f.rect(cx - 10, cy + 5, 3, 2, s.hairHi);
-        f.rect(cx + 7, cy + 5, 3, 2, s.hairHi);
-        f.rect(cx - 4, cy + 3, 8, 3, s.hairHi);
+        f.pxCapsule(cx - 1, cy + 5.5, cx - 7, cy + 7, 1.5, s.hair);
+        f.pxCapsule(cx + 1, cy + 5.5, cx + 7, cy + 7, 1.5, s.hair);
+        f.rect(cx - 8, cy + 6, 3, 1, s.hairHi);
+        f.rect(cx + 5, cy + 6, 3, 1, s.hairHi);
+        f.rect(cx - 3, cy + 5, 6, 1, s.hairHi);
+        f.rect(cx - 2, cy + 8, 4, 1, s.hairLo);
         return;
       }
 
@@ -860,6 +863,8 @@ function buildPersonParts(s) {
         f.px(cx + 2, cy - 1, '#ffffff');
       }
 
+      if (wearsFaceAccessory) f.rect(cx - 2, cy + 7, 4, 1, s.hairLo);
+
       // Волосы сверху и сбоку
       f.pxRoundRect(cx - 10, cy - 12, 21, 8, 4, s.hair);
       f.rect(cx - 8, cy - 13, 17, 4, s.hairHi);
@@ -887,14 +892,19 @@ function buildPersonParts(s) {
   parts.head = drawHead(false);
   parts.headBlink = drawHead(true);
 
-  if (s.accessory === 'monocle' || s.accessory === 'shades' || s.accessory === 'visor') {
-    parts.faceAcc = makePart(28, 20, 14, 11, (f) => {
-      const cx = 14;
-      const cy = 10;
+  if (wearsFaceAccessory) {
+    parts.faceAcc = makeFacePart((f, cx, cy) => {
       if (s.accessory === 'monocle') {
-        f.pxEllipse(cx + 4, cy + 0.5, 3.8, 3.8, '#f4c95d');
-        f.pxEllipse(cx + 4, cy + 0.5, 2.2, 2.2, '#9ce0fa');
-        f.px(cx + 3, cy - 1, '#ffffff');
+        const lensX = cx + 3.5;
+        const lensY = cy + 1;
+        f.pxEllipse(lensX, lensY, 3.5, 3.5, '#9ce0fa50');
+        for (let y = cy - 3; y < cy + 5; y++) {
+          for (let x = cx - 1; x < cx + 8; x++) {
+            const distance = Math.hypot(x + 0.5 - lensX, y + 0.5 - lensY);
+            if (distance >= 2.8 && distance <= 4) f.px(x, y, '#f4c95d');
+          }
+        }
+        f.px(cx + 2, cy - 1, '#ffffff');
         f.rect(cx - 3, cy + 5, 6, 2, s.hairLo);
       } else if (s.accessory === 'shades') {
         f.rect(cx - 8, cy - 1, 7, 4, '#111217');
@@ -907,14 +917,14 @@ function buildPersonParts(s) {
         f.rect(cx - 8, cy - 1, 16, 4, '#e63946');
         f.rect(cx - 6, cy, 3, 1, '#ffb3ba');
         f.rect(cx + 2, cy, 4, 1, '#ffb3ba');
-        f.pxRoundRect(cx - 5, cy + 5, 11, 3, 1, s.hairLo);
+        f.pxRoundRect(cx - 5, cy + 8, 10, 2, 1, s.hairLo);
       }
-    });
+    }, false);
   }
 
   const hat = s.hat ?? s.winterHat;
   if (hat) {
-    parts.hat = makePart(38, 28, 19, 26, (f) => {
+    parts.hat = makePart(38, hat === 'hood' ? 34 : 28, 19, 26, (f) => {
       const cx = 19;
       const base = 17;
       if (hat === 'santa') {
@@ -932,8 +942,12 @@ function buildPersonParts(s) {
         f.pxRoundRect(cx - 13, base + 2, 4, 8, 1.5, s.accent);
         f.pxRoundRect(cx + 9, base + 2, 4, 8, 1.5, s.accent);
       } else if (hat === 'hood') {
-        f.pxRoundRect(cx - 12, base - 6, 24, 15, 4, s.shirt);
-        f.rect(cx - 10, base - 4, 20, 3, s.accent);
+        f.pxCapsule(cx - 10, base, cx - 10, base + 12, 2.5, s.shirtLo);
+        f.pxCapsule(cx + 10, base, cx + 10, base + 12, 2.5, s.shirtLo);
+        f.pxRoundRect(cx - 12, base - 6, 24, 10, 5, s.shirt);
+        f.pxCapsule(cx - 8, base - 3, cx + 8, base - 3, 1, s.shirtHi);
+        f.rect(cx - 11, base + 4, 2, 8, s.shirt);
+        f.rect(cx + 9, base + 4, 2, 8, s.shirt);
       } else if (hat === 'headphones') {
         f.rect(cx - 11, base + 1, 22, 2, '#323642');
         f.pxRoundRect(cx - 13, base + 2, 4, 8, 1.5, s.accent);
@@ -983,10 +997,10 @@ function buildPersonParts(s) {
         f.pxCapsule(cx, base - 4, cx + 2, base - 10, 1.2, '#70e000');
         f.pxCapsule(cx + 2, base - 10, cx + 8, base - 8, 1.1, '#b5ff4d');
       } else if (hat === 'jauntyTophat') {
-        f.rect(cx - 10, base - 10, 12, 9, '#1b1d24');
-        f.rect(cx - 8, base - 9, 4, 4, '#343947');
-        f.rect(cx - 10, base - 3, 12, 2, s.accent);
-        f.rect(cx - 12, base - 1, 17, 2, '#121318');
+        f.pxRoundRect(cx - 8, base - 12, 14, 12, 2, '#1b1d24');
+        f.rect(cx - 6, base - 10, 3, 5, '#343947');
+        f.rect(cx - 8, base - 4, 14, 2, s.accent);
+        f.pxRoundRect(cx - 11, base - 2, 22, 3, 1.5, '#121318');
       }
     });
   }
@@ -1053,10 +1067,23 @@ function buildRobotParts(s) {
     }
   });
 
+  // Антенны крепятся к корпусу головы и не используют слот головного убора.
+  const crownSpace = 10;
   const drawHead = (blink) =>
-    makePart(34, 30, 17, 26, (f) => {
+    makePart(34, 30 + crownSpace, 17, 26 + crownSpace, (f) => {
       const cx = 17;
-      const cy = 16;
+      const cy = 16 + crownSpace;
+      const crown = cy - 9;
+      if (isMoo) {
+        f.pxCapsule(cx - 6, crown + 1, cx - 8, crown - 6, 1.8, earCol);
+        f.pxCapsule(cx + 6, crown + 1, cx + 8, crown - 6, 1.8, earCol);
+        f.px(cx - 8, crown - 7, '#fff0c4');
+        f.px(cx + 7, crown - 7, '#fff0c4');
+      } else {
+        f.rect(cx - 1, crown - 7, 3, 9, '#6c7a87');
+        f.pxEllipse(cx, crown - 8, 2.5, 2.5, '#f7b731');
+        f.px(cx - 1, crown - 9, '#fff5b8');
+      }
       f.rect(cx - 12, cy - 3, 3, 7, earCol);
       f.rect(cx + 9, cy - 3, 3, 7, shade(earCol, -24));
       f.pxRoundRect(cx - 10, cy - 9, 20, 18, 3, headCol);
@@ -1074,20 +1101,6 @@ function buildRobotParts(s) {
     });
   parts.head = drawHead(false);
   parts.headBlink = drawHead(true);
-
-  parts.hat = makePart(34, 17, 17, 15, (f) => {
-    const cx = 17;
-    if (isMoo) {
-      f.pxCapsule(cx - 5, 14, cx - 7, 5, 1.8, earCol);
-      f.pxCapsule(cx + 5, 14, cx + 7, 5, 1.8, earCol);
-      f.rect(cx - 8, 4, 2, 2, '#ffffff');
-      f.rect(cx + 6, 4, 2, 2, '#ffffff');
-    } else {
-      f.rect(cx - 1, 7, 3, 7, '#6c7a87');
-      f.pxEllipse(cx, 5, 2.5, 2.5, '#f7b731');
-      f.px(cx - 1, 4, '#fff5b8');
-    }
-  });
 
   return parts;
 }
@@ -1171,7 +1184,8 @@ function writeSkeletonJson() {
       { name: 'armR', parent: 'torso', x: 11, y: -15 },
       { name: 'head', parent: 'torso', x: 0, y: -17 },
       { name: 'faceAcc', parent: 'head', x: 0, y: 0 },
-      { name: 'hat', parent: 'head', x: 0, y: 0 },
+      // Общая высота головных уборов в координатах головы.
+      { name: 'hat', parent: 'head', x: 0, y: -8 },
     ],
     slots: [
       { name: 'shadow', bone: 'root', part: 'shadow' },
