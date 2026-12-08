@@ -148,6 +148,23 @@ export interface AdminResultMessage {
   message: string;
 }
 
+/** Сообщение обратной связи от пользователя. */
+export interface FeedbackItem {
+  id: string;
+  userId: string;
+  login: string;
+  name: string;
+  text: string;
+  ts: number;
+}
+
+/** Результат отправки обратной связи. */
+export interface FeedbackResultMessage {
+  type: 'feedbackResult';
+  ok: boolean;
+  message: string;
+}
+
 /** Состояние для админ-панели (только админам). */
 export interface AdminStateMessage {
   type: 'adminState';
@@ -162,6 +179,8 @@ export interface AdminStateMessage {
   location: string;
   /** Ручные пометки бота: bot=true — «бот», bot=false — «не бот» (поверх списка из конфига). */
   bots: { id: string; login: string; bot: boolean }[];
+  /** Сообщения обратной связи от пользователей. */
+  feedback: FeedbackItem[];
 }
 
 /** Краткие сведения о сообщении, на которое отвечают (reply). */
@@ -228,6 +247,7 @@ export type ServerMessage =
   | ErrorMessage
   | MeMessage
   | AdminResultMessage
+  | FeedbackResultMessage
   | AdminStateMessage
   | ChatHistoryMessage
   | ChatEntryMessage
@@ -245,13 +265,16 @@ export type AdminAction =
   | { kind: 'kick' }
   | { kind: 'grant'; skin: string; grant: boolean }
   | { kind: 'hideSkin'; skin: string; hidden: boolean }
-  | { kind: 'setLocation'; location: string };
+  | { kind: 'setLocation'; location: string }
+  | { kind: 'deleteFeedback'; id: string }
+  | { kind: 'clearFeedback' };
 
 /** Сообщения клиент → сервер. */
 export type ClientMessage =
   | { type: 'auth'; token: string }
   | { type: 'setSkin'; skin: string }
   | { type: 'chat'; text: string; reply?: ChatReplyTarget }
+  | { type: 'feedback'; text: string; name?: string }
   | { type: 'move'; x: number; y: number }
   | { type: 'moveDirection'; x: number; y: number }
   | { type: 'snowball'; x: number; y: number }
@@ -291,6 +314,17 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     const reply = rawReply !== undefined ? parseChatReplyTarget(rawReply) : undefined;
     if (rawReply !== undefined && !reply) return null;
     return reply ? { type: 'chat', text: m.text, reply } : { type: 'chat', text: m.text };
+  }
+  if (m.type === 'feedback' && typeof m.text === 'string' && m.text.length <= 1200) {
+    const text = m.text.trim();
+    if (text.length === 0 || text.length > 1000) return null;
+    const rawName = (data as { name?: unknown }).name;
+    if (rawName !== undefined) {
+      if (typeof rawName !== 'string' || rawName.length > 60) return null;
+      const trimmedName = rawName.trim().slice(0, 40);
+      return trimmedName ? { type: 'feedback', text, name: trimmedName } : { type: 'feedback', text };
+    }
+    return { type: 'feedback', text };
   }
   if (
     (m.type === 'move' || m.type === 'snowball') &&
@@ -358,12 +392,13 @@ function parseTarget(v: unknown): AdminTarget | null {
 
 function parseAction(v: unknown): AdminAction | null {
   if (typeof v !== 'object' || v === null) return null;
-  const a = v as { kind?: unknown; skin?: unknown; bot?: unknown; hidden?: unknown; grant?: unknown; location?: unknown };
+  const a = v as { id?: unknown; kind?: unknown; skin?: unknown; bot?: unknown; hidden?: unknown; grant?: unknown; location?: unknown };
   switch (a.kind) {
     case 'setSkin':
       return isSkinId(a.skin) ? { kind: 'setSkin', skin: a.skin } : null;
     case 'resetSkin':
     case 'kick':
+    case 'clearFeedback':
       return { kind: a.kind };
     case 'setBot':
       return typeof a.bot === 'boolean' || a.bot === null ? { kind: 'setBot', bot: a.bot } : null;
@@ -375,6 +410,8 @@ function parseAction(v: unknown): AdminAction | null {
       return isSkinId(a.skin) && typeof a.hidden === 'boolean' ? { kind: 'hideSkin', skin: a.skin, hidden: a.hidden } : null;
     case 'setLocation':
       return isSkinId(a.location) ? { kind: 'setLocation', location: a.location } : null;
+    case 'deleteFeedback':
+      return isSkinId(a.id) ? { kind: 'deleteFeedback', id: a.id } : null;
     default:
       return null;
   }
@@ -537,7 +574,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   }
   if (typeof data !== 'object' || data === null) return null;
   const m = data as { type?: unknown; messages?: unknown; message?: unknown; emotes?: unknown; badges?: unknown };
-  if (m.type === 'hello' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'adminState') {
+  if (m.type === 'hello' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'feedbackResult' || m.type === 'adminState') {
     return data as ServerMessage;
   }
   if (m.type === 'chatMessage') {

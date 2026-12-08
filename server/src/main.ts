@@ -358,6 +358,7 @@ async function main(): Promise<void> {
     onClientMessage: (conn, msg) => {
       void Promise.resolve(handler.handle(conn, msg)).catch((err: unknown) => console.error('[handler]', err));
     },
+    onClientDisconnect: (conn) => handler.onDisconnect(conn),
     currentSnapshot: () => ({ type: 'snapshot', t: Date.now(), ...world.snapshotFrame(Date.now()) }),
     currentChatHistory: () => ({ type: 'chatHistory', messages: [...chatHistory] }),
     currentEmoteCatalog: () => ({ type: 'emoteCatalog', emotes: buildEmoteCatalog() }),

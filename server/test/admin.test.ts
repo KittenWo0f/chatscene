@@ -181,5 +181,78 @@ describe('разбор админ-сообщений и снежков', () => {
     expect(ok({ type: 'admin', target: { login: 'a' }, action: { kind: 'format' } })).toBeNull();
     expect(ok({ type: 'admin', target: { login: 'a' }, action: { kind: 'setSkin', skin: '../x' } })).toBeNull();
     expect(ok({ type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: '../x', hidden: true } })).toBeNull();
+    expect(ok({ type: 'feedback', text: ' Отличный сайт! ', name: ' Алекс ' })).toEqual({
+      type: 'feedback',
+      text: 'Отличный сайт!',
+      name: 'Алекс',
+    });
+    expect(ok({ type: 'feedback', text: '   ' })).toBeNull();
+    expect(ok({ type: 'feedback', text: 'x'.repeat(1001) })).toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'x' }, action: { kind: 'deleteFeedback', id: 'fb1' } })).toEqual({
+      type: 'admin',
+      target: { login: 'x' },
+      action: { kind: 'deleteFeedback', id: 'fb1' },
+    });
+    expect(ok({ type: 'admin', target: { login: 'x' }, action: { kind: 'deleteFeedback', id: '../fb1' } })).toBeNull();
+    expect(ok({ type: 'admin', target: { login: 'x' }, action: { kind: 'clearFeedback' } })).toEqual({
+      type: 'admin',
+      target: { login: 'x' },
+      action: { kind: 'clearFeedback' },
+    });
   });
 });
+
+describe('обратная связь и просмотр в админке', () => {
+  it('гость и авторизованный пользователь могут отправить отзыв, админ видит и удаляет/очищает', async () => {
+    const { h, mk, store } = setup();
+    const admin = mk('1');
+
+    // Гость (без auth)
+    const guestOut: ServerMessage[] = [];
+    const guestConn: Conn = { send: (m) => guestOut.push(m), session: null };
+    await h.handle(guestConn, { type: 'feedback', text: 'Поправьте мобильную сцену', name: 'Зритель' });
+    expect(guestOut.at(-1)).toMatchObject({ type: 'feedbackResult', ok: true });
+
+    // Авторизованный пользователь
+    const user = mk('2');
+    await h.handle(user.conn, { type: 'feedback', text: 'Добавьте новые шляпы' });
+    expect(user.out.at(-1)).toMatchObject({ type: 'feedbackResult', ok: true });
+
+    // Админ получил актуальный список в adminState
+    const lastAdminState = admin.out.filter((m) => m.type === 'adminState').at(-1) as {
+      feedback: { id: string; userId: string; name: string; text: string }[];
+    };
+    expect(lastAdminState.feedback).toHaveLength(2);
+    expect(lastAdminState.feedback[0]).toMatchObject({ userId: '2', name: 'U2', text: 'Добавьте новые шляпы' });
+    expect(lastAdminState.feedback[1]).toMatchObject({ userId: 'guest', name: 'Зритель', text: 'Поправьте мобильную сцену' });
+
+    // Обычному пользователю удаление/очистка запрещены
+    await h.handle(user.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'clearFeedback' } });
+    expect(user.out.at(-1)).toMatchObject({ type: 'error', code: 'forbidden' });
+    expect(store.listFeedback()).toHaveLength(2);
+
+    // Админ удаляет одну запись
+    const targetId = lastAdminState.feedback[0]!.id;
+    await h.handle(admin.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'deleteFeedback', id: targetId } });
+    expect(result(admin.out).ok).toBe(true);
+    expect(store.listFeedback()).toHaveLength(1);
+
+    // Админ очищает весь список
+    await h.handle(admin.conn, { type: 'admin', target: { login: 'x' }, action: { kind: 'clearFeedback' } });
+    expect(result(admin.out).ok).toBe(true);
+    expect(store.listFeedback()).toHaveLength(0);
+  });
+
+  it('ограничивает частоту отправки обратной связи', async () => {
+    const { h } = setup();
+    const guestOut: ServerMessage[] = [];
+    const guestConn: Conn = { send: (m) => guestOut.push(m), session: null };
+
+    await h.handle(guestConn, { type: 'feedback', text: 'Первое' });
+    await h.handle(guestConn, { type: 'feedback', text: 'Второе' });
+    await h.handle(guestConn, { type: 'feedback', text: 'Третье (лимит)' });
+
+    expect(guestOut.map((m) => (m as { ok?: boolean }).ok)).toEqual([true, true, false]);
+  });
+});
+

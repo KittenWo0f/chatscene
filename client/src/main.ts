@@ -4,6 +4,7 @@ import { BlacklistStore, normalizeHandle } from './blacklist.js';
 import { connect, type ConnState } from './net.js';
 import { Scene } from './scene.js';
 import { Panel, type SceneUserInfo } from './ui.js';
+import { keepScreenAwake } from './wakeLock.js';
 
 const locations = Object.fromEntries(
   Object.values(import.meta.glob<Location>('../../shared/locations/*.json', { eager: true, import: 'default' })).map((l) => [l.id, l]),
@@ -37,6 +38,7 @@ function toUserInfo(c: CharacterView): SceneUserInfo {
 }
 
 async function main(): Promise<void> {
+  keepScreenAwake();
   const url = serverUrl();
   const authError = consumeAuthHash();
   const scene = await Scene.create(document.getElementById('app')!, httpBase(url));
@@ -108,6 +110,7 @@ async function main(): Promise<void> {
         showNote('Чёрный список очищен', 3000);
       }
     },
+    onSendFeedback: (text, name) => conn?.send({ type: 'feedback', text, ...(name ? { name } : {}) }),
   }, { httpBase: httpBase(url) });
 
   const showNote = (text: string, ms = 5000): void => {
@@ -198,6 +201,8 @@ async function main(): Promise<void> {
         panel.setAdminState(msg);
       } else if (msg.type === 'adminResult') {
         showNote(msg.message, 6000);
+      } else if (msg.type === 'feedbackResult') {
+        panel.onFeedbackResult(msg.ok, msg.message);
       } else if (msg.type === 'error') {
         if (msg.code === 'auth') {
           clearToken(); // токен просрочен или недействителен

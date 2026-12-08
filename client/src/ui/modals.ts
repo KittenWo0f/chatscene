@@ -23,7 +23,7 @@ export interface SceneUserInfo {
   badges?: ChatBadge[];
 }
 
-export type ModalKind = 'login' | 'skins' | 'blacklist' | 'admin' | 'character' | 'image' | null;
+export type ModalKind = 'login' | 'skins' | 'blacklist' | 'feedback' | 'admin' | 'character' | 'image' | null;
 
 export interface ModalContext {
   me: MeMessage | null;
@@ -33,10 +33,17 @@ export interface ModalContext {
   blacklist: readonly BlacklistEntry[];
   blacklistInputValue: string;
   setBlacklistInputValue: (v: string) => void;
+  feedbackName: string;
+  setFeedbackName: (v: string) => void;
+  feedbackText: string;
+  setFeedbackText: (v: string) => void;
+  onSendFeedback: (text: string, name?: string) => void;
   sceneUsers: readonly SceneUserInfo[];
   pickedChar: SceneUserInfo | null;
   badgeCatalog: ReadonlyMap<string, BadgeCatalogEntry>;
   adminState: AdminStateMessage | null;
+  adminTab: 'manage' | 'feedback';
+  setAdminTab: (tab: 'manage' | 'feedback') => void;
   targetText: string;
   setTargetText: (v: string) => void;
   targetId: string | null;
@@ -451,6 +458,105 @@ function buildCharacterModal(modal: HTMLElement, ctx: ModalContext): void {
   modal.append(body, footer);
 }
 
+function formatFeedbackTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function buildFeedbackModal(modal: HTMLElement, ctx: ModalContext): void {
+  modal.appendChild(buildModalHeader('Обратная связь', ctx.onClose));
+
+  const body = document.createElement('div');
+  body.className = 'cs-modal-body';
+
+  const desc = document.createElement('p');
+  desc.className = 'cs-hint';
+  desc.textContent = 'Напишите отзыв, идею или сообщение об ошибке — оно попадёт администратору сайта.';
+  body.appendChild(desc);
+
+  if (ctx.me) {
+    const sender = document.createElement('div');
+    sender.className = 'cs-label';
+    sender.textContent = `Отправитель: ${ctx.me.name} (@${ctx.me.login})`;
+    body.appendChild(sender);
+  } else {
+    const nameSec = document.createElement('div');
+    nameSec.className = 'cs-section';
+    const nameLbl = document.createElement('label');
+    nameLbl.className = 'cs-label';
+    nameLbl.textContent = 'Ваше имя (необязательно)';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'cs-input';
+    nameInput.placeholder = 'Например, ник на Twitch';
+    nameInput.maxLength = 40;
+    nameInput.value = ctx.feedbackName;
+    nameInput.oninput = () => ctx.setFeedbackName(nameInput.value);
+    nameSec.append(nameLbl, nameInput);
+    body.appendChild(nameSec);
+  }
+
+  const msgSec = document.createElement('div');
+  msgSec.className = 'cs-section';
+  const msgLbl = document.createElement('label');
+  msgLbl.className = 'cs-label';
+  msgLbl.textContent = 'Сообщение';
+
+  const textarea = document.createElement('textarea');
+  textarea.className = 'cs-textarea';
+  textarea.placeholder = 'Опишите идею, проблему или пожелание…';
+  textarea.maxLength = 1000;
+  textarea.rows = 5;
+  textarea.value = ctx.feedbackText;
+
+  const counter = document.createElement('div');
+  counter.className = 'cs-char-counter';
+
+  const sendBtn = uiButton('Отправить', () => submit(), 'primary');
+
+  const syncState = (): void => {
+    const len = textarea.value.length;
+    counter.textContent = `${len} / 1000`;
+    sendBtn.disabled = textarea.value.trim().length === 0;
+  };
+
+  const submit = (): void => {
+    const text = textarea.value.trim();
+    if (!text) return;
+    const guestName = ctx.me ? undefined : ctx.feedbackName.trim() || undefined;
+    ctx.onSendFeedback(text, guestName);
+  };
+
+  textarea.oninput = () => {
+    ctx.setFeedbackText(textarea.value);
+    syncState();
+  };
+  textarea.onkeydown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      submit();
+    }
+  };
+  syncState();
+
+  msgSec.append(msgLbl, textarea, counter);
+  body.appendChild(msgSec);
+
+  const footer = document.createElement('div');
+  footer.className = 'cs-modal-footer';
+  footer.append(uiButton('Отмена', ctx.onClose, 'ghost'), sendBtn);
+
+  modal.append(body, footer);
+}
+
 function buildAdminModal(modal: HTMLElement, ctx: ModalContext): void {
   const st = ctx.adminState;
   if (!ctx.me?.admin || !st) {
@@ -462,6 +568,116 @@ function buildAdminModal(modal: HTMLElement, ctx: ModalContext): void {
 
   const body = document.createElement('div');
   body.className = 'cs-modal-body';
+
+  const tabs = document.createElement('div');
+  tabs.className = 'cs-tabs';
+  tabs.setAttribute('role', 'tablist');
+
+  const manageTab = document.createElement('button');
+  manageTab.type = 'button';
+  manageTab.className = ctx.adminTab === 'manage' ? 'cs-tab is-active' : 'cs-tab';
+  manageTab.setAttribute('role', 'tab');
+  manageTab.setAttribute('aria-selected', String(ctx.adminTab === 'manage'));
+  manageTab.textContent = 'Управление';
+  manageTab.onclick = () => {
+    if (ctx.adminTab !== 'manage') {
+      ctx.setAdminTab('manage');
+      ctx.onRerender();
+    }
+  };
+
+  const feedbackTab = document.createElement('button');
+  feedbackTab.type = 'button';
+  feedbackTab.className = ctx.adminTab === 'feedback' ? 'cs-tab is-active' : 'cs-tab';
+  feedbackTab.setAttribute('role', 'tab');
+  feedbackTab.setAttribute('aria-selected', String(ctx.adminTab === 'feedback'));
+  const fbLabel = document.createElement('span');
+  fbLabel.textContent = 'Обратная связь';
+  feedbackTab.appendChild(fbLabel);
+  if (st.feedback.length > 0) {
+    const fbBadge = document.createElement('span');
+    fbBadge.className = 'cs-tab-badge';
+    fbBadge.textContent = String(st.feedback.length);
+    feedbackTab.appendChild(fbBadge);
+  }
+  feedbackTab.onclick = () => {
+    if (ctx.adminTab !== 'feedback') {
+      ctx.setAdminTab('feedback');
+      ctx.onRerender();
+    }
+  };
+
+  tabs.append(manageTab, feedbackTab);
+  body.appendChild(tabs);
+
+  if (ctx.adminTab === 'feedback') {
+    const toolbar = document.createElement('div');
+    toolbar.className = 'cs-feedback-toolbar';
+    const info = document.createElement('span');
+    info.className = 'cs-label';
+    info.textContent = st.feedback.length > 0 ? `Всего обращений: ${st.feedback.length}` : 'Обратная связь';
+    toolbar.appendChild(info);
+    if (st.feedback.length > 0) {
+      toolbar.appendChild(
+        uiButton('Очистить всё', () => ctx.onAdmin({ login: 'x' }, { kind: 'clearFeedback' }), 'danger', true),
+      );
+    }
+    body.appendChild(toolbar);
+
+    if (st.feedback.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cs-empty';
+      empty.textContent = 'Обращений пока нет.';
+      body.appendChild(empty);
+    } else {
+      const list = document.createElement('div');
+      list.className = 'cs-feedback-list';
+      for (const item of st.feedback) {
+        const card = document.createElement('div');
+        card.className = 'cs-feedback-item';
+
+        const head = document.createElement('div');
+        head.className = 'cs-feedback-head';
+
+        const authorWrap = document.createElement('div');
+        authorWrap.style.cssText = 'display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-width:0';
+
+        const authorEl = document.createElement('span');
+        authorEl.className = 'cs-feedback-author';
+        authorEl.textContent = item.name || 'Гость';
+        authorWrap.appendChild(authorEl);
+
+        const subEl = document.createElement('span');
+        subEl.className = 'cs-feedback-meta';
+        const loginPart = item.login ? `@${item.login}` : 'гость';
+        const timePart = formatFeedbackTime(item.ts);
+        subEl.textContent = timePart ? `${loginPart} · ${timePart}` : loginPart;
+        authorWrap.appendChild(subEl);
+
+        const delBtn = uiButton(
+          'Удалить',
+          () => ctx.onAdmin({ login: 'x' }, { kind: 'deleteFeedback', id: item.id }),
+          'ghost',
+          true,
+        );
+        head.append(authorWrap, delBtn);
+
+        const textEl = document.createElement('p');
+        textEl.className = 'cs-feedback-text';
+        textEl.textContent = item.text;
+
+        card.append(head, textEl);
+        list.appendChild(card);
+      }
+      body.appendChild(list);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'cs-modal-footer';
+    footer.append(uiButton('Закрыть', ctx.onClose, 'primary'));
+    modal.append(body, footer);
+    return;
+  }
 
   // Секция: выбор пользователя
   const targetSec = document.createElement('div');
@@ -722,6 +938,7 @@ export function renderModalContent(kind: Exclude<ModalKind, null>, modal: HTMLEl
   if (kind === 'login') buildLoginModal(modal, ctx);
   else if (kind === 'skins') buildSkinsModal(modal, ctx);
   else if (kind === 'blacklist') buildBlacklistModal(modal, ctx);
+  else if (kind === 'feedback') buildFeedbackModal(modal, ctx);
   else if (kind === 'character') buildCharacterModal(modal, ctx);
   else if (kind === 'admin') buildAdminModal(modal, ctx);
   else if (kind === 'image') buildImageModal(modal, ctx);

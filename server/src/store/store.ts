@@ -1,4 +1,4 @@
-import type { ChatBadge, ChatRole } from '@chatscene/shared';
+import type { ChatBadge, ChatRole, FeedbackItem } from '@chatscene/shared';
 
 interface UserRecord {
   userId: string;
@@ -32,6 +32,8 @@ export class Store {
   private readonly userRoles = new Map<string, ChatRole>();
   private readonly userBadges = new Map<string, ChatBadge[]>();
   private readonly hiddenSkinsSet = new Set<string>();
+  private readonly feedbackItems: FeedbackItem[] = [];
+  private feedbackCounter = 0;
 
   constructor(file: string) {
     if (file !== ':memory:') {
@@ -187,6 +189,28 @@ export class Store {
   setSkinHidden(skinId: string, hidden: boolean): void {
     if (hidden) this.hiddenSkinsSet.add(skinId);
     else this.hiddenSkinsSet.delete(skinId);
+  }
+
+  addFeedback(entry: Omit<FeedbackItem, 'id'>): FeedbackItem {
+    const item: FeedbackItem = { id: `fb${++this.feedbackCounter}`, ...entry };
+    this.feedbackItems.unshift(item);
+    while (this.feedbackItems.length > 200) this.feedbackItems.pop();
+    return item;
+  }
+
+  listFeedback(): FeedbackItem[] {
+    return this.feedbackItems.map((item) => ({ ...item }));
+  }
+
+  deleteFeedback(id: string): boolean {
+    const idx = this.feedbackItems.findIndex((item) => item.id === id);
+    if (idx < 0) return false;
+    this.feedbackItems.splice(idx, 1);
+    return true;
+  }
+
+  clearFeedback(): void {
+    this.feedbackItems.length = 0;
   }
 
   close(): void {

@@ -23,6 +23,8 @@ export interface WsServerOptions {
   httpHandler?: (req: IncomingMessage, res: import('node:http').ServerResponse) => boolean;
   /** Обработка разобранных сообщений клиента. */
   onClientMessage?: (conn: Conn, msg: ClientMessage) => void;
+  /** Уведомление об отключении клиента. */
+  onClientDisconnect?: (conn: Conn) => void;
 }
 
 /** Соединение: отправка и сессия (заполняется после `auth`). */
@@ -162,6 +164,7 @@ export class SceneServer {
       const n = (this.perIp.get(ip) ?? 1) - 1;
       if (n <= 0) this.perIp.delete(ip);
       else this.perIp.set(ip, n);
+      this.opt.onClientDisconnect?.(conn);
     });
     ws.on('error', () => ws.terminate());
 

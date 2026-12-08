@@ -55,6 +55,7 @@ export interface UiHandlers {
   onAddBlacklist: (target: { id?: string; name: string }) => void;
   onRemoveBlacklist: (key: string) => void;
   onClearBlacklist: () => void;
+  onSendFeedback: (text: string, name?: string) => void;
 }
 
 export interface UiOptions {
@@ -126,6 +127,9 @@ export class Panel {
   private blacklist: readonly BlacklistEntry[] = [];
   private sceneUsers: readonly SceneUserInfo[] = [];
   private blacklistInputValue = '';
+  private feedbackName = '';
+  private feedbackText = '';
+  private adminTab: 'manage' | 'feedback' = 'manage';
   private chatMessages: ChatHistoryItem[] = [];
   private replyingTo: ChatReplyTarget | null = null;
   private serverEmotes: EmoteCatalogItem[] = [];
@@ -737,6 +741,14 @@ export class Panel {
       }, 4500);
     } else {
       this.toast.style.display = 'none';
+    }
+  }
+
+  onFeedbackResult(ok: boolean, message: string): void {
+    this.setNote(message);
+    if (ok) {
+      this.feedbackText = '';
+      if (this.activeModal === 'feedback') this.closeModal();
     }
   }
 
@@ -1556,6 +1568,7 @@ export class Panel {
         meta: this.blacklist.length > 0 ? String(this.blacklist.length) : undefined,
       }),
     );
+    list.appendChild(this.menuItem('Обратная связь', () => this.openModal('feedback')));
     if (this.me && !this.me.canChat) {
       list.appendChild(
         this.menuItem('Включить чат Twitch', () => {
@@ -1565,7 +1578,11 @@ export class Panel {
       );
     }
     if (this.me?.admin && this.adminState) {
-      list.appendChild(this.menuItem('Администрирование', () => this.openModal('admin')));
+      list.appendChild(
+        this.menuItem('Администрирование', () => this.openModal('admin'), {
+          meta: this.adminState.feedback.length > 0 ? String(this.adminState.feedback.length) : undefined,
+        }),
+      );
     }
 
     navSec.append(navLabel, list);
@@ -1633,10 +1650,23 @@ export class Panel {
       setBlacklistInputValue: (v) => {
         this.blacklistInputValue = v;
       },
+      feedbackName: this.feedbackName,
+      setFeedbackName: (v) => {
+        this.feedbackName = v;
+      },
+      feedbackText: this.feedbackText,
+      setFeedbackText: (v) => {
+        this.feedbackText = v;
+      },
+      onSendFeedback: (text, name) => this.h.onSendFeedback(text, name),
       sceneUsers: this.sceneUsers,
       pickedChar: this.pickedChar,
       badgeCatalog: this.badgeCatalog,
       adminState: this.adminState,
+      adminTab: this.adminTab,
+      setAdminTab: (tab) => {
+        this.adminTab = tab;
+      },
       targetText: this.targetText,
       setTargetText: (v) => {
         this.targetText = v;

@@ -56,8 +56,15 @@ export class ClientHandler {
   private readonly snowballBuckets = new Map<string, Bucket>();
   private readonly animBuckets = new Map<string, Bucket>();
   private readonly chatBuckets = new Map<string, Bucket>();
+  private readonly userFeedbackBuckets = new Map<string, Bucket>();
+  private readonly guestFeedbackBuckets = new WeakMap<Conn, Bucket>();
+  private readonly adminConns = new Set<Conn>();
 
   constructor(private readonly d: ClientHandlerDeps) {}
+
+  onDisconnect(c: Conn): void {
+    this.adminConns.delete(c);
+  }
 
   private catalog(): SkinCatalog {
     return effectiveCatalog(this.d.catalog, this.d.store.hiddenSkins());
@@ -89,7 +96,20 @@ export class ClientHandler {
       location: this.d.locations?.current() ?? '',
       hidden: this.d.store.hiddenUsers(),
       bots: this.d.store.botOverrides(),
+      feedback: this.d.store.listFeedback(),
     };
+  }
+
+  private broadcastAdminState(): void {
+    if (this.adminConns.size === 0) return;
+    const st = this.adminState();
+    for (const ac of this.adminConns) {
+      if (ac.session && this.d.adminIds.has(ac.session.userId)) {
+        ac.send(st);
+      } else {
+        this.adminConns.delete(ac);
+      }
+    }
   }
 
   private async resolveTarget(t: AdminTarget): Promise<{ id: string; login: string; name: string } | null> {
@@ -119,6 +139,20 @@ export class ClientHandler {
       }
       this.d.store.setSkinHidden(action.skin, action.hidden);
       return reply(true, action.hidden ? `Скин ${action.skin} скрыт из общего доступа` : `Скин ${action.skin} снова доступен всем`);
+    }
+    if (action.kind === 'deleteFeedback') {
+      const deleted = this.d.store.deleteFeedback(action.id);
+      c.send({ type: 'adminResult', ok: deleted, message: deleted ? 'Обращение удалено' : 'Обращение не найдено' });
+      this.broadcastAdminState();
+      if (!this.adminConns.has(c)) c.send(this.adminState());
+      return;
+    }
+    if (action.kind === 'clearFeedback') {
+      this.d.store.clearFeedback();
+      c.send({ type: 'adminResult', ok: true, message: 'Обратная связь очищена' });
+      this.broadcastAdminState();
+      if (!this.adminConns.has(c)) c.send(this.adminState());
+      return;
     }
     let u: { id: string; login: string; name: string } | null;
     try {
@@ -169,11 +203,49 @@ export class ClientHandler {
       this.d.store.upsertUser(p.uid, p.login, p.name, now);
       this.d.onAuthenticated?.(p.uid);
       c.send(this.me(c));
-      if (this.d.adminIds.has(p.uid)) c.send(this.adminState());
+      if (this.d.adminIds.has(p.uid)) {
+        this.adminConns.add(c);
+        c.send(this.adminState());
+      } else {
+        this.adminConns.delete(c);
+      }
+      return;
+    }
+    if (msg.type === 'feedback') {
+      let b: Bucket | undefined;
+      if (c.session) {
+        b = this.userFeedbackBuckets.get(c.session.userId);
+        if (!b) {
+          b = createBucket(2, 1 / 20, now);
+          this.userFeedbackBuckets.set(c.session.userId, b);
+        }
+      } else {
+        b = this.guestFeedbackBuckets.get(c);
+        if (!b) {
+          b = createBucket(2, 1 / 20, now);
+          this.guestFeedbackBuckets.set(c, b);
+        }
+      }
+      if (!tryConsume(b, now)) {
+        c.send({ type: 'feedbackResult', ok: false, message: 'Слишком часто — подождите немного перед повторной отправкой' });
+        return;
+      }
+      const text = msg.text.trim().slice(0, 1000);
+      if (!text) {
+        c.send({ type: 'feedbackResult', ok: false, message: 'Введите текст обращения' });
+        return;
+      }
+      const entry = c.session
+        ? { userId: c.session.userId, login: c.session.login, name: c.session.name, text, ts: now }
+        : { userId: 'guest', login: '', name: msg.name?.trim().slice(0, 40) || 'Гость', text, ts: now };
+      this.d.store.addFeedback(entry);
+      c.send({ type: 'feedbackResult', ok: true, message: 'Спасибо! Обращение отправлено' });
+      this.broadcastAdminState();
       return;
     }
     if (!c.session) return c.send({ type: 'error', code: 'auth', message: 'Требуется вход' });
     if (msg.type === 'logout') {
+      this.adminConns.delete(c);
       this.d.store.deleteChatToken(c.session.userId);
       c.session = null;
       return;
