@@ -2,7 +2,7 @@ name: Deploy server to VPS
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ['server/**', 'shared/**', 'package*.json', '.github/workflows/deploy-server.yml']
   workflow_dispatch:
 
