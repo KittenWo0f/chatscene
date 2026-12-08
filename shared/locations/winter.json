@@ -5,6 +5,7 @@
   "height": 360,
   "background": "locations/winter/bg.png",
   "christmasTree": { "x": 320, "y": 256 },
+  "snowman": { "x": 432, "y": 348 },
   "walkable": [{ "x": 0, "y": 160, "w": 640, "h": 200 }],
   "obstacles": [
     { "x": 284, "y": 244, "w": 72, "h": 18 },

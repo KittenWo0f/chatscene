@@ -8,6 +8,7 @@ import {
   type Location,
   type SkeletonData,
   type SnowSplashView,
+  type SnowmanView,
   type SnowballView,
 } from '@chatscene/shared';
 import { SkeletalActor } from './rig.js';
@@ -15,6 +16,7 @@ import { getRoleTextures } from './roleBadges.js';
 import { BubbleView } from './scene/bubble.js';
 import { setEmoteProxyBase } from './scene/emotes.js';
 import { SnowballController } from './scene/snowballs.js';
+import { SnowmanActor } from './scene/snowman.js';
 import { WinterAmbienceController } from './scene/winterFx.js';
 import { loadSkeleton, loadSkin, type LoadedSkin } from './skins.js';
 
@@ -125,6 +127,8 @@ export class Scene {
   private readonly overlay = new Container();
   private readonly nodes = new Map<string, CharacterNode>();
   private readonly snowballs: SnowballController;
+  private snowman: SnowmanActor | null = null;
+  private snowmanView: SnowmanView | undefined;
   private readonly winterFx: WinterAmbienceController;
 
   private location: Location | null = null;
@@ -457,15 +461,19 @@ export class Scene {
     for (const n of this.nodes.values()) n.destroy();
     this.nodes.clear();
     this.snowballs.clear();
+    this.snowman?.destroy();
+    this.snowman = null;
+    this.snowmanView = undefined;
     this.winterFx.clear();
     this.bg?.destroy();
     this.bg = null;
 
     const loadTexture = (path: string): Promise<Texture> =>
       Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}${path}`, data: { scaleMode: 'nearest' } });
-    const [tex, treeTexture] = await Promise.all([
+    const [tex, treeTexture, snowmanTexture] = await Promise.all([
       loadTexture(loc.background),
       loc.christmasTree ? loadTexture('locations/winter/tree.png') : null,
+      loc.snowman ? loadTexture('locations/winter/snowman.png') : null,
     ]);
     if (this.location !== loc) return;
 
@@ -493,6 +501,10 @@ export class Scene {
     this.syncBgInteraction();
     this.syncNodeInteraction();
     this.world.addChild(this.bg);
+    if (loc.snowman && snowmanTexture) {
+      this.snowman = new SnowmanActor(this.world, loc.snowman, snowmanTexture);
+      if (this.snowmanView) this.snowman.sync(this.snowmanView);
+    }
     if (loc.id === 'winter') {
       this.winterFx.init(loc, treeTexture);
     }
@@ -534,7 +546,14 @@ export class Scene {
   }
 
   /** Применяет снимок сервера: создаёт, обновляет и удаляет узлы персонажей, снежков и всплесков. */
-  applySnapshot(chars: CharacterView[], snowballs: SnowballView[] = [], splashes: SnowSplashView[] = []): void {
+  applySnapshot(
+    chars: CharacterView[],
+    snowballs: SnowballView[] = [],
+    splashes: SnowSplashView[] = [],
+    snowman = this.snowmanView,
+  ): void {
+    this.snowmanView = snowman;
+    if (snowman) this.snowman?.sync(snowman);
     this.lastSnapshot = chars;
     const visible = this.filter ? chars.filter(this.filter) : chars;
     const alive = new Set<string>();
@@ -659,6 +678,7 @@ export class Scene {
 
     const selfNode = this.selfId ? this.nodes.get(this.selfId) : null;
     const showSnowAim = this.snowballMode && this.location?.id === 'winter' && selfNode !== null;
+    this.snowman?.update(dt);
     this.snowballs.update(dt, showSnowAim, selfNode ? { x: selfNode.x, y: selfNode.y, facing: selfNode.facing } : null);
     this.winterFx.update(this.location, dt);
   }

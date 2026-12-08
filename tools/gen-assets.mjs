@@ -2760,7 +2760,7 @@ function genWinter() {
   }
 
   // Круглая каменная площадка вокруг главной ёлки
-  const [, pineL, pineR, snowman, bench] = loc.obstacles;
+  const [, pineL, pineR, , bench] = loc.obstacles;
   const { x: tcx, y: treeBaseY } = loc.christmasTree;
   const tcy = treeBaseY - 16;
   for (let y = tcy - 44; y <= tcy + 44; y++) {
@@ -2827,7 +2827,9 @@ function genWinter() {
 
   // Праздничные сани с подарками в левом углу, снеговик и заснеженная скамейка
   drawFestiveSleigh(c, 36, 348);
-  drawSnowman(c, snowman.x + snowman.w / 2, snowman.y + snowman.h);
+  const snowman = new Canvas(24, 31);
+  drawSnowman(snowman, 12, 26);
+  snowman.save(path.join(pub, 'locations/winter/snowman.png'));
   drawBench(c, bench.x, bench.y, bench.w, bench.h);
   c.rect(bench.x, bench.y - 10, bench.w, 2, '#eef6ff');
   drawCandyCane(c, bench.x - 10, bench.y + bench.h);

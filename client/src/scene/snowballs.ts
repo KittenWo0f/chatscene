@@ -1,5 +1,5 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
-import { SNOWBALL_COOLDOWN_MS, SNOWBALL_MAX_RANGE, type SnowSplashView, type SnowballView } from '@chatscene/shared';
+import { SNOWBALL_COOLDOWN_MS, SNOWBALL_MAX_RANGE, SNOWBALL_LANDING_HEIGHT, snowballHeight, type SnowSplashView, type SnowballView } from '@chatscene/shared';
 
 interface SnowballNode {
   box: Container;
@@ -214,11 +214,11 @@ export class SnowballController {
     const bx = node.sx + (node.tx - node.sx) * u;
     const by = node.sy + (node.ty - node.sy) * u;
     const dist = Math.hypot(node.tx - node.sx, node.ty - node.sy);
-    const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
+    const h = snowballHeight(u, dist);
     node.box.position.set(bx, by);
     node.box.zIndex = by + 4;
     node.ball.position.set(0, -h);
-    const s = Math.max(0.55, 1 - (h - 10) / 52);
+    const s = Math.max(0.55, 1 - (h - SNOWBALL_LANDING_HEIGHT) / 52);
     node.shadow.scale.set(s);
     node.shadow.alpha = 0.65 + 0.35 * s;
   }
