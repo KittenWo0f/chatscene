@@ -91,6 +91,10 @@ const EMOTE_RULES: readonly EmoteRule[] = [
       'giggle',
       'chuckle',
       '4head',
+      'xddd',
+      'xdd',
+      'dxd',
+      'xdx',
     ],
     tokens: ['lul', 'kek', 'lol', 'xd', 'icant'],
   },
@@ -214,6 +218,13 @@ const TEXT_SMILEY_MAP: ReadonlyMap<string, AnimName> = (() => {
   return map;
 })();
 
+const TEXT_SMILEY_LOWER_MAP: ReadonlyMap<string, AnimName> = new Map([
+  ['xdd', 'laugh'],
+  ['xddd', 'laugh'],
+  ['dxd', 'laugh'],
+  ['xdx', 'laugh'],
+]);
+
 /** Разбивает имя эмоута на слова в нижнем регистре по границам CamelCase, цифр и разделителей. */
 function splitEmoteTokens(name: string): string[] {
   return name
@@ -230,7 +241,7 @@ export function matchEmoteNameToAnim(name: string): AnimName | null {
   const trimmed = name.trim();
   if (!trimmed) return null;
 
-  const exact = TEXT_SMILEY_MAP.get(trimmed);
+  const exact = TEXT_SMILEY_MAP.get(trimmed) ?? TEXT_SMILEY_LOWER_MAP.get(trimmed.toLowerCase());
   if (exact) return exact;
 
   const lower = trimmed.toLowerCase();
@@ -257,7 +268,8 @@ function detectEmojiOrSmileyInText(text: string): AnimName | null {
 
   let cursor = 0;
   for (const part of text.split(/(\s+)/)) {
-    const direct = TEXT_SMILEY_MAP.get(part);
+    const cleanLower = part.toLowerCase().replace(/^[.,!?;:()[\]{}"'«»~]+|[.,!?;:()[\]{}"'«»~]+$/g, '');
+    const direct = TEXT_SMILEY_MAP.get(part) ?? TEXT_SMILEY_LOWER_MAP.get(part.toLowerCase()) ?? TEXT_SMILEY_LOWER_MAP.get(cleanLower);
     if (direct) matches.push({ index: cursor, anim: direct });
     cursor += part.length;
   }

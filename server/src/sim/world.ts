@@ -14,6 +14,7 @@ import {
   type ChatRole,
   type Facing,
   type Location,
+  type ManualAnimName,
   type ReplyParent,
   type SnowSplashView,
   type SnowballView,
@@ -92,6 +93,8 @@ export interface ChatInput {
 }
 
 type MoveInput = Pick<ChatInput, 'userId' | 'login' | 'displayName' | 'now'> & Vec2;
+type ControlInput = Pick<ChatInput, 'userId' | 'login' | 'displayName' | 'now'>;
+type AnimInput = ControlInput & { anim: ManualAnimName | 'idle' };
 
 interface Bubble {
   text: string;
@@ -154,6 +157,7 @@ const MAX_QUEUE = 3;
 const MAX_SNOWBALLS = 40;
 const EMOTE_ANIM_MIN_MS = 3500;
 const EMOTE_ANIM_MAX_WAIT_MS = 12_000;
+const MANUAL_ANIM_MS = 8000;
 
 /**
  * Состояние сцены. Не знает про сеть и реальное время: время передаётся аргументами,
@@ -441,7 +445,19 @@ export class World {
     ch.manualUntil = input.now + DIRECTION_TTL_MS;
   }
 
-  private characterForControl(input: MoveInput): Character | null {
+  playAnimation(input: AnimInput): void {
+    const ch = this.characterForControl(input);
+    if (!ch) return;
+    ch.lastSeen = input.now;
+    ch.name = input.displayName;
+    if (input.anim === 'idle') {
+      ch.emoteAnim = null;
+      return;
+    }
+    this.startEmoteAnim(ch, input.anim, MANUAL_ANIM_MS, input.now);
+  }
+
+  private characterForControl(input: ControlInput): Character | null {
     if (this.hidden.has(input.userId)) return null;
     const login = input.login.toLowerCase();
     let ch = this.chars.get(input.userId);

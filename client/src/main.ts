@@ -1,4 +1,4 @@
-import { SNOWBALL_COOLDOWN_MS, type CharacterView, type Location } from '@chatscene/shared';
+import { SNOWBALL_COOLDOWN_MS, isManualAnim, type CharacterView, type Location } from '@chatscene/shared';
 import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
 import { BlacklistStore, normalizeHandle } from './blacklist.js';
 import { connect, type ConnState } from './net.js';
@@ -60,6 +60,7 @@ async function main(): Promise<void> {
       conn?.send({ type: 'logout' });
       clearToken();
       selfUser = null;
+      panel.setSelfAnim(null);
       panel.setMe(null);
       scene.setSelfId(null);
       scene.setSnowballHandler(null);
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
     onSendChat: (text, reply) => conn?.send({ type: 'chat', text, ...(reply ? { reply } : {}) }),
     onToggleSnowballMode: (enabled) => scene.setSnowballMode(enabled),
+    onPlayAnim: (anim) => conn?.send({ type: 'playAnim', anim }),
     onAddBlacklist: (target) => {
       const norm = normalizeHandle(target.name);
       if (
@@ -130,6 +132,7 @@ async function main(): Promise<void> {
         if (token) conn?.send({ type: 'auth', token });
       } else {
         selfUser = null;
+        panel.setSelfAnim(null);
         panel.setMe(null);
         panel.setAdminState(null);
         scene.setSelfId(null);
@@ -154,6 +157,15 @@ async function main(): Promise<void> {
           latestById.set(c.id, info);
           return info;
         });
+        const selfChar = selfUser ? msg.characters.find((c) => c.id === selfUser!.userId) : undefined;
+        const selfAnim = selfChar
+          ? selfChar.ea && isManualAnim(selfChar.ea)
+            ? selfChar.ea
+            : isManualAnim(selfChar.a)
+              ? selfChar.a
+              : null
+          : null;
+        panel.setSelfAnim(selfAnim);
         panel.setSceneUsers(latestSceneUsers);
         scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes);
       } else if (msg.type === 'me') {
@@ -190,6 +202,7 @@ async function main(): Promise<void> {
         if (msg.code === 'auth') {
           clearToken(); // токен просрочен или недействителен
           selfUser = null;
+          panel.setSelfAnim(null);
           panel.setMe(null);
           scene.setSelfId(null);
           scene.setMoveHandler(null);

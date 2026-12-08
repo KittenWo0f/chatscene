@@ -30,6 +30,14 @@ export type AnimName =
   | 'love'
   | 'panic';
 
+/** Анимации, доступные для запуска вручную из меню анимаций. */
+export const MANUAL_ANIMS = ['wave', 'dance', 'sad', 'laugh', 'cheer', 'angry', 'sleep', 'love', 'panic'] as const;
+export type ManualAnimName = (typeof MANUAL_ANIMS)[number];
+
+export function isManualAnim(v: unknown): v is ManualAnimName {
+  return typeof v === 'string' && (MANUAL_ANIMS as readonly string[]).includes(v);
+}
+
 /** Максимальная дальность броска снежка в координатах локации. */
 export const SNOWBALL_MAX_RANGE = 180;
 
@@ -247,6 +255,7 @@ export type ClientMessage =
   | { type: 'move'; x: number; y: number }
   | { type: 'moveDirection'; x: number; y: number }
   | { type: 'snowball'; x: number; y: number }
+  | { type: 'playAnim'; anim: ManualAnimName | 'idle' }
   | { type: 'logout' }
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
 
@@ -302,6 +311,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     (m.y === -1 || m.y === 0 || m.y === 1)
   ) {
     return { type: 'moveDirection', x: m.x, y: m.y };
+  }
+  if (m.type === 'playAnim') {
+    const anim = (data as { anim?: unknown }).anim;
+    if (anim === 'idle' || isManualAnim(anim)) return { type: 'playAnim', anim };
   }
   if (m.type === 'logout') return { type: 'logout' };
   if (m.type === 'admin') {

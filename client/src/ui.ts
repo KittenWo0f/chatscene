@@ -12,6 +12,7 @@ import {
   type ChatReplyTarget,
   type ChatRole,
   type EmoteCatalogItem,
+  type ManualAnimName,
   type MeMessage,
   type SkinManifest,
 } from '@chatscene/shared';
@@ -44,6 +45,7 @@ export interface UiHandlers {
   onAdmin: (target: AdminTarget, action: AdminAction) => void;
   onSendChat: (text: string, reply?: ChatReplyTarget) => void;
   onToggleSnowballMode: (enabled: boolean) => void;
+  onPlayAnim: (anim: ManualAnimName | 'idle') => void;
   onAddBlacklist: (target: { id?: string; name: string }) => void;
   onRemoveBlacklist: (key: string) => void;
   onClearBlacklist: () => void;
@@ -67,6 +69,18 @@ interface SkinThumb {
 }
 
 const skinThumbCache = new Map<string, Promise<SkinThumb | null>>();
+
+const ANIM_MENU_ITEMS: ReadonlyArray<{ anim: ManualAnimName; emoji: string; label: string }> = [
+  { anim: 'wave', emoji: '👋', label: 'Помахать' },
+  { anim: 'dance', emoji: '💃', label: 'Танец' },
+  { anim: 'sad', emoji: '😢', label: 'Грусть' },
+  { anim: 'laugh', emoji: '😂', label: 'Смех' },
+  { anim: 'cheer', emoji: '🎉', label: 'Радость' },
+  { anim: 'angry', emoji: '😡', label: 'Злость' },
+  { anim: 'sleep', emoji: '😴', label: 'Сон' },
+  { anim: 'love', emoji: '❤️', label: 'Любовь' },
+  { anim: 'panic', emoji: '😱', label: 'Паника' },
+];
 
 function skinUrl(id: string, file: string): string {
   return `${import.meta.env.BASE_URL}skins/${encodeURIComponent(id)}/${file}`;
@@ -477,6 +491,11 @@ export class Panel {
   private note = '';
   private locationId = '';
   private snowballMode = false;
+  private actionsMenuOpen = false;
+  private selfAnim: ManualAnimName | null = null;
+  private actionsToggleBtn: HTMLButtonElement | null = null;
+  private animStopBtn: HTMLButtonElement | null = null;
+  private animMenuBtns = new Map<ManualAnimName, HTMLButtonElement>();
   private snowballChargeUntil = 0;
   private snowballChargeTotalMs = 0;
   private snowballChargeRaf: number | null = null;
@@ -755,6 +774,18 @@ export class Panel {
 
     window.addEventListener('resize', () => this.applySavedChatSize());
 
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.actionsMenuOpen) return;
+        const target = e.target;
+        if (target instanceof Node && this.snowWrap.contains(target)) return;
+        this.actionsMenuOpen = false;
+        this.renderSnowToggle();
+      },
+      true,
+    );
+
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (this.activeSuggest) {
@@ -766,6 +797,10 @@ export class Panel {
       } else if (this.emotePickerOpen) {
         e.preventDefault();
         this.setEmotePickerOpen(false);
+      } else if (this.actionsMenuOpen) {
+        e.preventDefault();
+        this.actionsMenuOpen = false;
+        this.renderSnowToggle();
       } else if (this.activeModal !== null) {
         e.preventDefault();
         this.closeModal();
@@ -918,6 +953,8 @@ export class Panel {
       this.chatInput.value = '';
       this.unreadMention = false;
       this.syncUnreadBadge();
+      this.actionsMenuOpen = false;
+      this.selfAnim = null;
       if (this.snowballMode) {
         this.snowballMode = false;
         this.h.onToggleSnowballMode(false);
@@ -2487,38 +2524,128 @@ export class Panel {
     this.snowChargeFillEl.style.transform = `scaleX(${progress.toFixed(4)})`;
   }
 
+  setSelfAnim(anim: ManualAnimName | null): void {
+    if (this.selfAnim === anim) return;
+    this.selfAnim = anim;
+    this.syncAnimMenuUi();
+  }
+
+  private syncAnimMenuUi(): void {
+    if (this.actionsToggleBtn) {
+      const hasAnimOrOpen = this.actionsMenuOpen || this.selfAnim !== null;
+      this.actionsToggleBtn.classList.toggle('is-snow', this.snowballMode);
+      this.actionsToggleBtn.classList.toggle('is-active', !this.snowballMode && hasAnimOrOpen);
+      this.actionsToggleBtn.setAttribute('aria-expanded', String(this.actionsMenuOpen));
+    }
+    if (this.animStopBtn) {
+      this.animStopBtn.style.display = this.selfAnim ? '' : 'none';
+    }
+    for (const [anim, btn] of this.animMenuBtns) {
+      const isActive = this.selfAnim === anim;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    }
+  }
+
   private renderSnowToggle(): void {
     this.snowWrap.replaceChildren();
     this.snowChargeWrapEl = null;
     this.snowChargeStateEl = null;
     this.snowChargeFillEl = null;
-    if (this.locationId !== 'winter') {
-      this.snowWrap.style.display = 'none';
-      return;
-    }
+    this.actionsToggleBtn = null;
+    this.animStopBtn = null;
+    this.animMenuBtns.clear();
 
     const box = document.createElement('div');
     box.className = 'cs-snow-box';
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = this.snowballMode ? 'cs-btn cs-snow-btn is-active' : 'cs-btn cs-snow-btn';
-    btn.setAttribute('aria-pressed', String(this.snowballMode));
-    btn.textContent = this.snowballMode ? 'Выйти из снежков' : 'Бросить снежок';
-    btn.onclick = () => {
+    const actionsBtn = document.createElement('button');
+    actionsBtn.type = 'button';
+    actionsBtn.className = 'cs-btn cs-actions-btn';
+    actionsBtn.textContent = 'Действия';
+    actionsBtn.onclick = () => {
       if (!this.me) {
-        this.setNote('Войдите через Twitch, чтобы бросать снежки');
+        this.setNote('Войдите через Twitch, чтобы использовать действия');
         this.openModal('login');
         return;
       }
-      this.snowballMode = !this.snowballMode;
-      this.h.onToggleSnowballMode(this.snowballMode);
+      this.actionsMenuOpen = !this.actionsMenuOpen;
       this.renderSnowToggle();
     };
-    box.appendChild(btn);
+    this.actionsToggleBtn = actionsBtn;
+    box.appendChild(actionsBtn);
     this.snowWrap.appendChild(box);
 
-    if (this.snowballMode && this.me) {
+    if (this.actionsMenuOpen && this.me) {
+      const menu = document.createElement('div');
+      menu.className = 'cs-actions-menu';
+      menu.setAttribute('role', 'region');
+      menu.setAttribute('aria-label', 'Действия персонажа');
+
+      if (this.locationId === 'winter') {
+        const snowBtn = document.createElement('button');
+        snowBtn.type = 'button';
+        snowBtn.className = this.snowballMode
+          ? 'cs-btn cs-actions-snow-btn is-active'
+          : 'cs-btn cs-actions-snow-btn';
+        snowBtn.setAttribute('aria-pressed', String(this.snowballMode));
+        snowBtn.textContent = this.snowballMode ? '❄️ Выйти из снежков' : '❄️ Бросить снежок';
+        snowBtn.onclick = () => {
+          this.snowballMode = !this.snowballMode;
+          if (this.snowballMode) this.actionsMenuOpen = false;
+          this.h.onToggleSnowballMode(this.snowballMode);
+          this.renderSnowToggle();
+        };
+        menu.appendChild(snowBtn);
+
+        const divider = document.createElement('div');
+        divider.className = 'cs-actions-divider';
+        menu.appendChild(divider);
+      }
+
+      const head = document.createElement('div');
+      head.className = 'cs-anim-menu-head';
+      const title = document.createElement('span');
+      title.className = 'cs-anim-menu-title';
+      title.textContent = 'Анимации';
+
+      const stopBtn = this.button('Сбросить', () => {
+        this.setSelfAnim(null);
+        this.h.onPlayAnim('idle');
+      }, 'ghost', true);
+      this.animStopBtn = stopBtn;
+      head.append(title, stopBtn);
+
+      const grid = document.createElement('div');
+      grid.className = 'cs-anim-grid';
+      for (const item of ANIM_MENU_ITEMS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cs-anim-item';
+        const em = document.createElement('span');
+        em.className = 'cs-anim-item-emoji';
+        em.setAttribute('aria-hidden', 'true');
+        em.textContent = item.emoji;
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-anim-item-label';
+        lbl.textContent = item.label;
+        b.append(em, lbl);
+        b.onclick = () => {
+          const next = this.selfAnim === item.anim ? 'idle' : item.anim;
+          this.setSelfAnim(next === 'idle' ? null : next);
+          this.h.onPlayAnim(next);
+        };
+        this.animMenuBtns.set(item.anim, b);
+        grid.appendChild(b);
+      }
+
+      menu.append(head, grid);
+      this.snowWrap.appendChild(menu);
+    }
+
+    this.syncAnimMenuUi();
+
+    if (this.locationId === 'winter' && this.snowballMode && this.me && !this.actionsMenuOpen) {
       const charge = document.createElement('div');
       charge.className = 'cs-snow-charge';
       const head = document.createElement('div');

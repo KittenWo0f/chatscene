@@ -1,4 +1,4 @@
-import { SNOWBALL_COOLDOWN_MS, personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type ChatReplyTarget, type ClientMessage, type MeMessage, type ServerMessage } from '@chatscene/shared';
+import { SNOWBALL_COOLDOWN_MS, personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -26,6 +26,8 @@ export interface ClientHandlerDeps {
   moveDirection?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Бросок снежка на зимней локации. */
   throwSnowball?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
+  /** Ручной запуск или остановка анимации персонажа. */
+  playAnim?: (user: { userId: string; login: string; name: string }, anim: ManualAnimName | 'idle') => void;
   /** Отправка сообщения в чат Twitch от имени пользователя. */
   sendChat?: (
     user: { userId: string; login: string; name: string },
@@ -52,6 +54,7 @@ export interface ClientHandlerDeps {
 export class ClientHandler {
   private readonly moveBuckets = new Map<string, Bucket>();
   private readonly snowballBuckets = new Map<string, Bucket>();
+  private readonly animBuckets = new Map<string, Bucket>();
   private readonly chatBuckets = new Map<string, Bucket>();
 
   constructor(private readonly d: ClientHandlerDeps) {}
@@ -213,6 +216,17 @@ export class ClientHandler {
       }
       if (!tryConsume(b, now)) return;
       this.d.throwSnowball?.(c.session, msg.x, msg.y);
+      return;
+    }
+    if (msg.type === 'playAnim') {
+      const uid = c.session.userId;
+      let b = this.animBuckets.get(uid);
+      if (!b) {
+        b = createBucket(6, 3, now);
+        this.animBuckets.set(uid, b);
+      }
+      if (!tryConsume(b, now)) return;
+      this.d.playAnim?.(c.session, msg.anim);
       return;
     }
     if (msg.type === 'chat') {

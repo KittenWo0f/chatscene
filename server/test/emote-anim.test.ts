@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { detectEmoteAnimation, matchEmoteNameToAnim } from '@chatscene/shared';
+import { detectEmoteAnimation, matchEmoteNameToAnim, parseClientMessage, type ServerMessage } from '@chatscene/shared';
+import { createSessionToken } from '../src/auth/token.js';
+import { ClientHandler, type Conn } from '../src/net/clientHandler.js';
+import type { SkinCatalog } from '../src/skins.js';
+import { Store } from '../src/store/store.js';
 import { makeWorld, run, winter } from './helpers.js';
 
 describe('распознавание анимации по смайликам', () => {
@@ -61,6 +65,16 @@ describe('распознавание анимации по смайликам', 
 
     // Простые слова без эмоута не запускают анимацию
     expect(detectEmoteAnimation('today i am sad and want to dance pls', [])).toBeNull();
+  });
+
+  it('распознаёт xdd, dxd, xdx, xddd без учёта регистра как смех', () => {
+    for (const token of ['xdd', 'XDD', 'xDd', 'dxd', 'DXD', 'xdx', 'xDx', 'xddd', 'XDDD']) {
+      expect(matchEmoteNameToAnim(token)).toBe('laugh');
+      expect(detectEmoteNameOrText(`хаха ${token}!`)).toBe('laugh');
+      expect(detectEmoteNameOrText(token)).toBe('laugh');
+    }
+    expect(matchEmoteNameToAnim('catXdd')).toBe('laugh');
+    expect(matchEmoteNameToAnim('peepoXddd')).toBe('laugh');
   });
 });
 
@@ -150,5 +164,78 @@ describe('интеграция эмоут-анимаций в World', () => {
     w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 100, y: 200, now: t });
     t = run(w, t, 200);
     expect(w.snapshot()[0]!.a).toBe('walk');
+  });
+
+  it('запускает и сбрасывает анимации вручную через playAnimation (включая сидя на скамейке)', () => {
+    const w = makeWorld({ location: winter, presenceTtlMs: 60_000, manualMoveTtlMs: 30_000 });
+    w.onChat({ userId: '1', login: 'u1', displayName: 'U1', text: 'привет', now: 0 });
+    let t = run(w, 0, 15_000);
+    expect(w.snapshot()[0]!.a).toBe('idle');
+
+    w.playAnimation({ userId: '1', login: 'u1', displayName: 'U1', anim: 'dance', now: t });
+    w.tick(t);
+    expect(w.snapshot()[0]!.a).toBe('dance');
+
+    // Через 4 секунды всё ещё активна, через 9 секунд возвращается в idle
+    t = run(w, t, 4000);
+    expect(w.snapshot()[0]!.a).toBe('dance');
+    t = run(w, t, 5000);
+    expect(w.snapshot()[0]!.a).toBe('idle');
+
+    // Сброс командой idle
+    w.playAnimation({ userId: '1', login: 'u1', displayName: 'U1', anim: 'laugh', now: t });
+    w.tick(t);
+    expect(w.snapshot()[0]!.a).toBe('laugh');
+    w.playAnimation({ userId: '1', login: 'u1', displayName: 'U1', anim: 'idle', now: t });
+    w.tick(t);
+    expect(w.snapshot()[0]!.a).toBe('idle');
+
+    // Сидя на скамейке передаёт ea
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 210, y: 330, now: t });
+    t = run(w, t, 20_000);
+    w.playAnimation({ userId: '1', login: 'u1', displayName: 'U1', anim: 'wave', now: t });
+    w.tick(t);
+    expect(w.snapshot()[0]).toMatchObject({ a: 'sit', ea: 'wave' });
+  });
+});
+
+describe('протокол и обработчик ручных анимаций', () => {
+  it('валидирует сообщения playAnim в parseClientMessage', () => {
+    expect(parseClientMessage('{"type":"playAnim","anim":"dance"}')).toEqual({ type: 'playAnim', anim: 'dance' });
+    expect(parseClientMessage('{"type":"playAnim","anim":"laugh"}')).toEqual({ type: 'playAnim', anim: 'laugh' });
+    expect(parseClientMessage('{"type":"playAnim","anim":"idle"}')).toEqual({ type: 'playAnim', anim: 'idle' });
+    expect(parseClientMessage('{"type":"playAnim","anim":"walk"}')).toBeNull();
+    expect(parseClientMessage('{"type":"playAnim","anim":"sit"}')).toBeNull();
+    expect(parseClientMessage('{"type":"playAnim","anim":"unknown"}')).toBeNull();
+  });
+
+  it('требует авторизацию и передаёт playAnim из ClientHandler', () => {
+    const store = new Store(':memory:');
+    const cat: SkinCatalog = { defaults: ['p1'], selectable: ['p1'], private: [], bot: 'robot' };
+    const secret = 'x'.repeat(32);
+    const played: string[] = [];
+    const h = new ClientHandler({
+      store,
+      catalog: cat,
+      adminIds: new Set(),
+      sessionSecret: secret,
+      applySkin: () => undefined,
+      playAnim: (u, anim) => played.push(`${u.userId}:${anim}`),
+      now: () => 1000,
+    });
+    const out: ServerMessage[] = [];
+    const conn: Conn = { send: (m) => out.push(m), session: null };
+
+    h.handle(conn, { type: 'playAnim', anim: 'dance' });
+    expect(played).toEqual([]);
+    expect(out.at(-1)).toMatchObject({ type: 'error', code: 'auth' });
+
+    h.handle(conn, {
+      type: 'auth',
+      token: createSessionToken({ uid: '42', login: 'u42', name: 'U42' }, secret, 1000, 60_000),
+    });
+    h.handle(conn, { type: 'playAnim', anim: 'laugh' });
+    h.handle(conn, { type: 'playAnim', anim: 'idle' });
+    expect(played).toEqual(['42:laugh', '42:idle']);
   });
 });
