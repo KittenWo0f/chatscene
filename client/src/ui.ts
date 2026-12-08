@@ -2592,7 +2592,7 @@ export class Panel {
         snowBtn.textContent = this.snowballMode ? '❄️ Выйти из снежков' : '❄️ Бросить снежок';
         snowBtn.onclick = () => {
           this.snowballMode = !this.snowballMode;
-          if (this.snowballMode) this.actionsMenuOpen = false;
+          this.actionsMenuOpen = false;
           this.h.onToggleSnowballMode(this.snowballMode);
           this.renderSnowToggle();
         };
@@ -2610,8 +2610,10 @@ export class Panel {
       title.textContent = 'Анимации';
 
       const stopBtn = this.button('Сбросить', () => {
+        this.actionsMenuOpen = false;
         this.setSelfAnim(null);
         this.h.onPlayAnim('idle');
+        this.renderSnowToggle();
       }, 'ghost', true);
       this.animStopBtn = stopBtn;
       head.append(title, stopBtn);
@@ -2632,8 +2634,10 @@ export class Panel {
         b.append(em, lbl);
         b.onclick = () => {
           const next = this.selfAnim === item.anim ? 'idle' : item.anim;
+          this.actionsMenuOpen = false;
           this.setSelfAnim(next === 'idle' ? null : next);
           this.h.onPlayAnim(next);
+          this.renderSnowToggle();
         };
         this.animMenuBtns.set(item.anim, b);
         grid.appendChild(b);
