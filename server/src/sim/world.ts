@@ -1,10 +1,12 @@
 import {
   SNOWBALL_MAX_RANGE,
   defaultSkinFor,
+  detectEmoteAnimation,
   isHexColor,
   isWalkable,
   pointInRect,
   personalSkinFor,
+  type AnimName,
   type BubbleEmote,
   type CharacterView,
   type ChatBadge,
@@ -17,7 +19,7 @@ import {
   type SnowballView,
   type Vec2,
 } from '@chatscene/shared';
-import { bubbleDurationMs, buildBubble, type BubbleDurationConfig, type EmoteRange } from './bubbles.js';
+import { bubbleDurationMs, buildBubbleDetails, type BubbleDurationConfig, type EmoteRange } from './bubbles.js';
 import {
   addLink,
   assignGroupIds,
@@ -95,6 +97,7 @@ interface Bubble {
   text: string;
   emotes: BubbleEmote[];
   durationMs: number;
+  emoteAnim: AnimName | null;
 }
 
 interface Character {
@@ -118,6 +121,7 @@ interface Character {
   groupId: string | null;
   bubble: { text: string; emotes: BubbleEmote[]; endsAt: number } | null;
   queue: Bubble[];
+  emoteAnim: { anim: AnimName; remainingMs: number; maxAt: number } | null;
 }
 
 interface Group {
@@ -148,6 +152,8 @@ interface SnowSplash {
 
 const MAX_QUEUE = 3;
 const MAX_SNOWBALLS = 40;
+const EMOTE_ANIM_MIN_MS = 3500;
+const EMOTE_ANIM_MAX_WAIT_MS = 12_000;
 
 /**
  * Состояние сцены. Не знает про сеть и реальное время: время передаётся аргументами,
@@ -305,11 +311,16 @@ export class World {
     else if (this.isBroadcasterLogin(login)) ch.role = 'broadcaster';
     if (msg.badges !== undefined) ch.badges = msg.badges ? msg.badges.map((b) => ({ id: b.id, version: b.version })) : [];
 
-    const built = buildBubble(msg.text, msg.emotes ?? [], this.opt.bubbleMaxChars, this.opt.wordEmotes?.());
+    const built = buildBubbleDetails(msg.text, msg.emotes ?? [], this.opt.bubbleMaxChars, this.opt.wordEmotes?.());
     const text = built.text;
+    const emoteAnim = detectEmoteAnimation(msg.text, built.emoteTokens);
     if (text.length > 0) {
-      ch.queue.push({ text, emotes: built.emotes, durationMs: bubbleDurationMs(text, this.opt.bubble) });
+      const durationMs = bubbleDurationMs(text, this.opt.bubble);
+      ch.queue.push({ text, emotes: built.emotes, durationMs, emoteAnim });
       while (ch.queue.length > MAX_QUEUE) ch.queue.shift();
+      if (!ch.bubble && ch.queue.length === 1 && emoteAnim) {
+        this.startEmoteAnim(ch, emoteAnim, durationMs, msg.now);
+      }
       const replyName = (msg.replyToName ?? msg.replyToLogin)?.trim();
       const replyParent: ReplyParent | undefined = replyName
         ? {
@@ -351,6 +362,7 @@ export class World {
     const ch = this.characterForControl(input);
     if (!ch) return;
     ch.direction = null;
+    ch.emoteAnim = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     const point = { x: input.x, y: input.y };
@@ -421,6 +433,7 @@ export class World {
     }
     const ch = this.characterForControl(input);
     if (!ch) return;
+    ch.emoteAnim = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     ch.manualTarget = null;
@@ -462,6 +475,7 @@ export class World {
       if (ch.direction && now >= ch.manualUntil) this.stopDirection(ch, now);
       this.move(ch, dt);
       this.updateBubble(ch, now);
+      this.updateEmoteAnim(ch, dt, now);
       if (ch.leaving && Math.hypot(ch.pos.x - this.opt.location.exit.x, ch.pos.y - this.opt.location.exit.y) < 2) {
         this.dropCharacter(ch.id);
       }
@@ -511,21 +525,28 @@ export class World {
   private snapshotCharacters(): CharacterView[] {
     return [...this.chars.values()]
       .sort((a, b) => (a.id < b.id ? -1 : 1))
-      .map((c) => ({
-        id: c.id,
-        name: c.name,
-        skin: c.skin,
-        x: Math.round(c.pos.x * 10) / 10,
-        y: Math.round(c.pos.y * 10) / 10,
-        f: c.facing,
-        a: this.isSeated(c) ? 'sit' : c.moving ? 'walk' : 'idle',
-        g: c.groupId,
-        b: c.bubble?.text ?? null,
-        ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
-        ...(c.color ? { c: c.color } : {}),
-        ...(c.role ? { role: c.role } : {}),
-        ...(c.badges.length > 0 ? { badges: c.badges } : {}),
-      }));
+      .map((c) => {
+        const seated = this.isSeated(c);
+        const emote = !c.leaving && !c.moving ? (c.emoteAnim?.anim ?? null) : null;
+        const a: AnimName = seated ? 'sit' : c.moving ? 'walk' : (emote ?? 'idle');
+        const ea = seated && emote ? emote : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          skin: c.skin,
+          x: Math.round(c.pos.x * 10) / 10,
+          y: Math.round(c.pos.y * 10) / 10,
+          f: c.facing,
+          a,
+          ...(ea ? { ea } : {}),
+          g: c.groupId,
+          b: c.bubble?.text ?? null,
+          ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
+          ...(c.color ? { c: c.color } : {}),
+          ...(c.role ? { role: c.role } : {}),
+          ...(c.badges.length > 0 ? { badges: c.badges } : {}),
+        };
+      });
   }
 
   snapshotFrame(now = this.lastTick ?? 0): { characters: CharacterView[]; snowballs?: SnowballView[]; splashes?: SnowSplashView[] } {
@@ -609,6 +630,7 @@ export class World {
       groupId: null,
       bubble: null,
       queue: [],
+      emoteAnim: null,
     };
     this.chars.set(ch.id, ch);
     this.loginIndex.set(login, ch.id);
@@ -660,6 +682,7 @@ export class World {
     ch.direction = null;
     ch.groupId = null;
     ch.queue = [];
+    ch.emoteAnim = null;
     removeLinksOf(this.links, ch.id);
     for (const g of this.groups.values()) {
       g.members = g.members.filter((m) => m !== ch.id);
@@ -814,11 +837,33 @@ export class World {
     }
   }
 
+  private startEmoteAnim(ch: Character, anim: AnimName, durationMs: number, now: number): void {
+    const playMs = Math.max(EMOTE_ANIM_MIN_MS, durationMs);
+    ch.emoteAnim = {
+      anim,
+      remainingMs: playMs,
+      maxAt: now + Math.max(EMOTE_ANIM_MAX_WAIT_MS, playMs * 2),
+    };
+  }
+
+  private updateEmoteAnim(ch: Character, dt: number, now: number): void {
+    if (!ch.emoteAnim) return;
+    if (ch.leaving || now >= ch.emoteAnim.maxAt) {
+      ch.emoteAnim = null;
+      return;
+    }
+    if (!ch.moving) {
+      ch.emoteAnim.remainingMs -= dt * 1000;
+      if (ch.emoteAnim.remainingMs <= 0) ch.emoteAnim = null;
+    }
+  }
+
   private updateBubble(ch: Character, now: number): void {
     if (ch.bubble && now >= ch.bubble.endsAt) ch.bubble = null;
     if (!ch.bubble && ch.queue.length > 0) {
       const b = ch.queue.shift()!;
       ch.bubble = { text: b.text, emotes: b.emotes, endsAt: now + b.durationMs };
+      if (b.emoteAnim) this.startEmoteAnim(ch, b.emoteAnim, b.durationMs, now);
     }
   }
 }

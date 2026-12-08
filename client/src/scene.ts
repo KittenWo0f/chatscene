@@ -492,6 +492,7 @@ class CharacterNode {
   ty = 0;
   facing: 'l' | 'r' = 'r';
   anim: AnimName = 'idle';
+  emoteAnim: AnimName | null = null;
   clock = Math.random() * 10;
   hitFlash = 0;
   initialized = false;
@@ -1283,6 +1284,7 @@ export class Scene {
       n.ty = c.y;
       n.facing = c.f;
       n.anim = c.a;
+      n.emoteAnim = c.ea ?? null;
       n.bubble.setContent(c.b, c.be ?? []);
       if (!n.initialized) {
         n.x = c.x;
@@ -1472,7 +1474,7 @@ export class Scene {
       }
 
       const skin = n.skin;
-      n.actor.update(n.anim, dt);
+      n.actor.update(n.anim, dt, n.emoteAnim);
       n.body.scale.x = n.facing === 'l' ? -1 : 1;
       n.hitBox.cursor = canPick && n.id !== this.selfId ? 'pointer' : 'default';
       n.body.position.set(n.x, n.y);

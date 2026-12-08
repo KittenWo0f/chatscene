@@ -26,9 +26,27 @@ describe('скелетная математика', () => {
   const skel = JSON.parse(readFileSync(join(SKINS_DIR, 'skeleton.json'), 'utf8')) as SkeletonData;
 
   it('содержит базовые клипы анимации, кости и слоты', () => {
-    const expectedAnims: AnimName[] = ['idle', 'walk', 'throw', 'hit', 'wave', 'dance', 'sit'];
+    const expectedAnims: AnimName[] = [
+      'idle',
+      'walk',
+      'throw',
+      'hit',
+      'wave',
+      'dance',
+      'sit',
+      'sad',
+      'laugh',
+      'cheer',
+      'angry',
+      'sleep',
+      'love',
+      'panic',
+    ];
     for (const anim of expectedAnims) {
-      expect(skel.animations[anim]?.duration ?? 0).toBeGreaterThan(0);
+      expect(skel.animations[anim]?.duration ?? 0, anim).toBeGreaterThan(0);
+      const mats = evaluateSkeletonMatrices(skel, anim, 0.15);
+      expect(Number.isFinite(mats.head.tx)).toBe(true);
+      expect(Number.isFinite(mats.torso.ty)).toBe(true);
     }
     expect(skel.bones.map((b) => b.name)).toContain('hip');
     expect(skel.bones.map((b) => b.name)).toContain('head');

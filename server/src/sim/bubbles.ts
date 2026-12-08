@@ -35,19 +35,21 @@ export interface BuiltBubble {
   emotes: BubbleEmote[];
 }
 
+export interface BuiltBubbleDetails extends BuiltBubble {
+  emoteTokens: string[];
+}
+
 const CONTROL_OR_SPACE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\s]/;
 
 /**
- * Строит текст облачка и позиции эмоутов: чистит текст (как sanitizeBubbleText), пересчитывая позиции,
- * находит сторонние эмоуты по словам (`words`: имя → URL) и при положительном maxChars обрезает по лимиту, не разрезая эмоут.
- * Некорректные и пересекающиеся диапазоны, а также URL вне списка разрешённых хостов отбрасываются.
+ * Строит текст облачка, позиции эмоутов и список распознанных токенов эмоутов (для анимаций).
  */
-export function buildBubble(
+export function buildBubbleDetails(
   text: string,
   ranges: readonly EmoteRange[],
   maxChars?: number,
   words?: ReadonlyMap<string, string>,
-): BuiltBubble {
+): BuiltBubbleDetails {
   const cps = Array.from(text);
   const n = cps.length;
   const clean: EmoteRange[] = [];
@@ -78,6 +80,8 @@ export function buildBubble(
     clean.sort((a, b) => a.start - b.start);
   }
 
+  const emoteTokens = clean.map((r) => cps.slice(r.start, r.end + 1).join('').trim()).filter(Boolean);
+
   const out: string[] = [];
   const emotes: BubbleEmote[] = [];
   let ri = 0;
@@ -101,9 +105,24 @@ export function buildBubble(
   }
   while (out.length > 0 && out[out.length - 1] === ' ') out.pop();
 
-  if (maxChars === undefined || maxChars <= 0 || out.length <= maxChars) return { text: out.join(''), emotes };
+  if (maxChars === undefined || maxChars <= 0 || out.length <= maxChars) return { text: out.join(''), emotes, emoteTokens };
   let cut = Math.max(1, maxChars - 1);
   for (const e of emotes) if (e.s < cut && e.s + e.l > cut) cut = e.s;
   const kept = emotes.filter((e) => e.s + e.l <= cut);
-  return { text: out.slice(0, cut).join('').trimEnd() + '…', emotes: kept };
+  return { text: out.slice(0, cut).join('').trimEnd() + '…', emotes: kept, emoteTokens };
+}
+
+/**
+ * Строит текст облачка и позиции эмоутов: чистит текст (как sanitizeBubbleText), пересчитывая позиции,
+ * находит сторонние эмоуты по словам (`words`: имя → URL) и при положительном maxChars обрезает по лимиту, не разрезая эмоут.
+ * Некорректные и пересекающиеся диапазоны, а также URL вне списка разрешённых хостов отбрасываются.
+ */
+export function buildBubble(
+  text: string,
+  ranges: readonly EmoteRange[],
+  maxChars?: number,
+  words?: ReadonlyMap<string, string>,
+): BuiltBubble {
+  const { text: builtText, emotes } = buildBubbleDetails(text, ranges, maxChars, words);
+  return { text: builtText, emotes };
 }

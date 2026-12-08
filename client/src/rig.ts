@@ -34,6 +34,8 @@ export class SkeletalActor {
 
   private baseAnim: AnimName = 'idle';
   private baseTime = Math.random() * 10;
+  private seatMode = false;
+  private prevSeatMode = false;
   private blendFromAnim: AnimName | null = null;
   private blendFromTime = 0;
   private blendAlpha = 1;
@@ -123,7 +125,8 @@ export class SkeletalActor {
   private applySkinSlots(): void {
     if (!this.skeleton) return;
     const isHitWince = this.oneShotAnim === 'hit' && this.oneShotTime < 0.26;
-    const showBlink = !this.blinkOpen || isHitWince;
+    const isSleeping = !this.oneShotAnim && this.baseAnim === 'sleep';
+    const showBlink = !this.blinkOpen || isHitWince || isSleeping;
 
     for (const s of this.skeleton.slots) {
       const sprite = this.slots.get(s.name);
@@ -146,16 +149,20 @@ export class SkeletalActor {
     }
   }
 
-  update(nextBaseAnim: AnimName, rawDt: number): void {
+  update(nextBaseAnim: AnimName, rawDt: number, nextEmoteAnim: AnimName | null = null): void {
     const skel = this.skeleton;
     if (!skel) return;
     const dt = Math.min(Math.max(rawDt, 0), 0.1);
 
-    if (nextBaseAnim !== this.baseAnim) {
+    const isSeated = nextBaseAnim === 'sit';
+    const targetAnim: AnimName = isSeated && nextEmoteAnim ? nextEmoteAnim : nextBaseAnim;
+    if (targetAnim !== this.baseAnim || isSeated !== this.seatMode) {
+      this.prevSeatMode = this.seatMode;
+      this.seatMode = isSeated;
       this.blendFromAnim = this.baseAnim;
       this.blendFromTime = this.baseTime;
       this.blendAlpha = 0;
-      this.baseAnim = nextBaseAnim;
+      this.baseAnim = targetAnim;
       this.baseTime = 0;
     } else {
       this.baseTime += dt;
@@ -164,13 +171,17 @@ export class SkeletalActor {
     if (this.blendAlpha < 1) {
       this.blendAlpha = Math.min(1, this.blendAlpha + dt / BLEND_DURATION_SEC);
       this.blendFromTime += dt;
-      if (this.blendAlpha >= 1) this.blendFromAnim = null;
+      if (this.blendAlpha >= 1) {
+        this.blendFromAnim = null;
+        this.prevSeatMode = this.seatMode;
+      }
     }
 
     if (this.oneShotAnim) {
       const clip = skel.animations[this.oneShotAnim];
       this.oneShotTime += dt;
       if (!clip || this.oneShotTime >= clip.duration) {
+        this.prevSeatMode = this.seatMode;
         this.blendFromAnim = this.oneShotAnim;
         this.blendFromTime = clip ? clip.duration : 0;
         this.blendAlpha = 0;
@@ -197,14 +208,16 @@ export class SkeletalActor {
       const container = this.bones.get(boneDef.name);
       if (!container) continue;
 
-      // Снежки анимируют верх тела, не отрывая сидящего персонажа от скамейки.
+      // Снежки и эмоуты на скамейке анимируют верх тела, не отрывая сидящего персонажа от скамейки.
       const supportBone = boneDef.name === 'hip' || boneDef.name === 'legL' || boneDef.name === 'legR';
-      const seatClip = this.baseAnim === 'sit' && supportBone ? skel.animations.sit : undefined;
+      const seatClip = this.seatMode && supportBone ? skel.animations.sit : undefined;
       const clip = seatClip ?? activeClip;
       let pose: BoneTransform = sampleBoneTrack(boneDef, clip.tracks[boneDef.name], clip, activeTime);
-      const enteringSeat = fromAnim === 'walk' || fromAnim === 'idle';
-      if (fromClip && (!seatClip || enteringSeat)) {
-        const prevPose = sampleBoneTrack(boneDef, fromClip.tracks[boneDef.name], fromClip, this.blendFromTime);
+      const enteringSeat = this.seatMode && !this.prevSeatMode;
+      const leavingSeat = !this.seatMode && this.prevSeatMode;
+      const prevClip = leavingSeat && supportBone && skel.animations.sit ? skel.animations.sit : fromClip;
+      if (prevClip && (!seatClip || enteringSeat)) {
+        const prevPose = sampleBoneTrack(boneDef, prevClip.tracks[boneDef.name], prevClip, this.blendFromTime);
         const w = this.blendAlpha;
         pose = {
           x: lerp(prevPose.x, pose.x, w),

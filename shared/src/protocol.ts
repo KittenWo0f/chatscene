@@ -14,7 +14,21 @@ export const PROTOCOL_VERSION = 1;
 export type Facing = 'l' | 'r';
 
 /** Состояние скелетной анимации персонажа. */
-export type AnimName = 'idle' | 'walk' | 'sit' | 'throw' | 'hit' | 'wave' | 'dance';
+export type AnimName =
+  | 'idle'
+  | 'walk'
+  | 'sit'
+  | 'throw'
+  | 'hit'
+  | 'wave'
+  | 'dance'
+  | 'sad'
+  | 'laugh'
+  | 'cheer'
+  | 'angry'
+  | 'sleep'
+  | 'love'
+  | 'panic';
 
 /** Максимальная дальность броска снежка в координатах локации. */
 export const SNOWBALL_MAX_RANGE = 180;
@@ -38,6 +52,8 @@ export interface CharacterView {
   y: number;
   f: Facing;
   a: AnimName;
+  /** Эмоут-анимация для верхней части тела (например, когда персонаж сидит на скамейке). */
+  ea?: AnimName;
   /** Идентификатор группы или null. */
   g: string | null;
   /** Текст активного облачка или null. */
