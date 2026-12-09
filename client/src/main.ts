@@ -1,4 +1,4 @@
-import { SNOWBALL_COOLDOWN_MS, isManualAnim, type CharacterView, type Location } from '@chatscene/shared';
+import { BEER_TOAST_RANGE, SNOWBALL_COOLDOWN_MS, isManualAnim, type CharacterView, type Location } from '@chatscene/shared';
 import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
 import { BlacklistStore, normalizeHandle } from './blacklist.js';
 import { connect, type ConnState } from './net.js';
@@ -48,6 +48,7 @@ async function main(): Promise<void> {
   let noteTimer: number | null = null;
   let selfUser: { userId: string; login: string; name: string } | null = null;
   let latestSceneUsers: SceneUserInfo[] = [];
+  let latestCharacters: CharacterView[] = [];
   const latestById = new Map<string, SceneUserInfo>();
 
   const syncBlacklist = (): void => {
@@ -74,6 +75,10 @@ async function main(): Promise<void> {
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
     onSendChat: (text, reply) => conn?.send({ type: 'chat', text, ...(reply ? { reply } : {}) }),
     onToggleSnowballMode: (enabled) => scene.setSnowballMode(enabled),
+    onHoldBeer: (hold) => {
+      conn?.send({ type: 'beer', action: { kind: 'hold', hold } });
+      if (hold) showNote('Подойди к персонажу с кружкой и кликни по нему, чтобы чокнуться', 4500);
+    },
     onPlayAnim: (anim) => conn?.send({ type: 'playAnim', anim }),
     onAddBlacklist: (target) => {
       const norm = normalizeHandle(target.name);
@@ -122,6 +127,16 @@ async function main(): Promise<void> {
 
   syncBlacklist();
   scene.setPickHandler((id, name) => {
+    const self = latestCharacters.find((c) => c.id === selfUser?.userId);
+    const other = latestCharacters.find((c) => c.id === id);
+    if (self?.beer === 'held' && other?.beer === 'held') {
+      if (Math.hypot(self.x - other.x, self.y - other.y) <= BEER_TOAST_RANGE) {
+        conn?.send({ type: 'beer', action: { kind: 'toast', targetId: id } });
+      } else {
+        showNote('Подойди ближе, чтобы чокнуться', 2500);
+      }
+      return;
+    }
     panel.pickCharacter(latestById.get(id) ?? { id, name });
   });
   scene.setSnowballCooldownHandler((ms) => panel.triggerSnowballCooldown(ms));
@@ -154,6 +169,7 @@ async function main(): Promise<void> {
           void scene.setLocation(loc);
         }
       } else if (msg.type === 'snapshot') {
+        latestCharacters = msg.characters;
         latestById.clear();
         latestSceneUsers = msg.characters.map((c) => {
           const info = toUserInfo(c);
@@ -169,6 +185,7 @@ async function main(): Promise<void> {
               : null
           : null;
         panel.setSelfAnim(selfAnim);
+        panel.setSelfBeer(selfChar?.beer !== undefined, typeof selfChar?.beer === 'object');
         panel.setSceneUsers(latestSceneUsers);
         scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes);
       } else if (msg.type === 'me') {

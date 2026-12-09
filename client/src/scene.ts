@@ -564,6 +564,7 @@ export class Scene {
       n.ty = c.y;
       n.facing = c.f;
       n.anim = c.a;
+      n.actor.setBeer(c.beer);
       n.emoteAnim = c.ea ?? null;
       n.bubble.setContent(c.b, c.be ?? []);
       if (!n.initialized) {

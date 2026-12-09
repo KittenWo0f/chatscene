@@ -18,6 +18,7 @@ export interface ActionsMenuOptions {
   isAuthenticated: () => boolean;
   onRequireAuth: () => void;
   onToggleSnowballMode: (enabled: boolean) => void;
+  onHoldBeer: (hold: boolean) => void;
   onPlayAnim: (anim: ManualAnimName | 'idle') => void;
 }
 
@@ -25,6 +26,9 @@ export class ActionsMenuController {
   private locationId = '';
   private snowballMode = false;
   private actionsMenuOpen = false;
+  private beerHeld = false;
+  private beerBusy = false;
+  private beerBtn: HTMLButtonElement | null = null;
   private selfAnim: ManualAnimName | null = null;
   private actionsToggleBtn: HTMLButtonElement | null = null;
   private animStopBtn: HTMLButtonElement | null = null;
@@ -73,11 +77,20 @@ export class ActionsMenuController {
     if (!authed) {
       this.actionsMenuOpen = false;
       this.selfAnim = null;
+      this.beerHeld = false;
+      this.beerBusy = false;
       if (this.snowballMode) {
         this.snowballMode = false;
         this.opt.onToggleSnowballMode(false);
       }
     }
+  }
+
+  setBeer(held: boolean, busy: boolean): void {
+    if (this.beerHeld === held && this.beerBusy === busy) return;
+    this.beerHeld = held;
+    this.beerBusy = busy;
+    this.syncUi();
   }
 
   setSelfAnim(anim: ManualAnimName | null): void {
@@ -119,6 +132,11 @@ export class ActionsMenuController {
       this.actionsToggleBtn.classList.toggle('is-active', !this.snowballMode && hasAnimOrOpen);
       this.actionsToggleBtn.setAttribute('aria-expanded', String(this.actionsMenuOpen));
     }
+    if (this.beerBtn) {
+      this.beerBtn.disabled = this.beerBusy;
+      this.beerBtn.textContent = this.beerHeld ? '🍺 Убрать пиво' : '🍺 Достать пиво';
+      this.beerBtn.setAttribute('aria-pressed', String(this.beerHeld));
+    }
     if (this.animStopBtn) {
       this.animStopBtn.style.display = this.selfAnim ? '' : 'none';
     }
@@ -138,6 +156,7 @@ export class ActionsMenuController {
     this.actionsToggleBtn = null;
     this.animStopBtn = null;
     this.animMenuBtns.clear();
+    this.beerBtn = null;
 
     const box = document.createElement('div');
     box.className = 'cs-snow-box';
@@ -184,6 +203,20 @@ export class ActionsMenuController {
         divider.className = 'cs-actions-divider';
         menu.appendChild(divider);
       }
+
+      const beer = uiButton('🍺 Достать пиво', () => {
+        if (this.beerBusy) return;
+        this.actionsMenuOpen = false;
+        if (!this.beerHeld && this.snowballMode) {
+          this.snowballMode = false;
+          this.opt.onToggleSnowballMode(false);
+        }
+        this.opt.onHoldBeer(!this.beerHeld);
+        this.render();
+      }, 'ghost');
+      beer.classList.add('cs-actions-snow-btn');
+      this.beerBtn = beer;
+      menu.append(beer);
 
       const head = document.createElement('div');
       head.className = 'cs-anim-menu-head';

@@ -51,6 +51,7 @@ export interface UiHandlers {
   onAdmin: (target: AdminTarget, action: AdminAction) => void;
   onSendChat: (text: string, reply?: ChatReplyTarget) => void;
   onToggleSnowballMode: (enabled: boolean) => void;
+  onHoldBeer: (hold: boolean) => void;
   onPlayAnim: (anim: ManualAnimName | 'idle') => void;
   onAddBlacklist: (target: { id?: string; name: string }) => void;
   onRemoveBlacklist: (key: string) => void;
@@ -164,6 +165,7 @@ export class Panel {
         this.openModal('login');
       },
       onToggleSnowballMode: (enabled) => this.h.onToggleSnowballMode(enabled),
+      onHoldBeer: (hold) => this.h.onHoldBeer(hold),
       onPlayAnim: (anim) => this.h.onPlayAnim(anim),
     });
 
@@ -1422,6 +1424,10 @@ export class Panel {
   /** Запускает отображение перезарядки / лепки снежка на панели управления. */
   triggerSnowballCooldown(durationMs: number): void {
     this.actionsMenu.triggerSnowballCooldown(durationMs);
+  }
+
+  setSelfBeer(held: boolean, busy: boolean): void {
+    this.actionsMenu.setBeer(held, busy);
   }
 
   setSelfAnim(anim: ManualAnimName | null): void {

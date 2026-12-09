@@ -47,6 +47,15 @@ export const SNOWBALL_COOLDOWN_MS = 1200;
 /** Роль пользователя в чате Twitch для визуального значка на сцене. */
 export type ChatRole = 'broadcaster' | 'mod' | 'vip';
 
+export const BEER_TOAST_RANGE = 34;
+export const BEER_CLINK_MS = 580;
+export const BEER_THROW_MS = 2050;
+export const BEER_SHATTER_MS = 2490;
+export const BEER_TOAST_MS = 2990;
+
+export type BeerAction = { kind: 'hold'; hold: boolean } | { kind: 'toast'; targetId: string };
+export type BeerView = 'held' | { startedAt: number; elapsedMs: number; spark: boolean };
+
 /** Персонаж на сцене, как его видит клиент. */
 export interface CharacterView {
   /** Twitch user id (строка). */
@@ -62,6 +71,7 @@ export interface CharacterView {
   a: AnimName;
   /** Эмоут-анимация для верхней части тела (например, когда персонаж сидит на скамейке). */
   ea?: AnimName;
+  beer?: BeerView;
   /** Идентификатор группы или null. */
   g: string | null;
   /** Текст активного облачка или null. */
@@ -279,6 +289,7 @@ export type ClientMessage =
   | { type: 'moveDirection'; x: number; y: number }
   | { type: 'snowball'; x: number; y: number }
   | { type: 'playAnim'; anim: ManualAnimName | 'idle' }
+  | { type: 'beer'; action: BeerAction }
   | { type: 'logout' }
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
 
@@ -349,6 +360,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (m.type === 'playAnim') {
     const anim = (data as { anim?: unknown }).anim;
     if (anim === 'idle' || isManualAnim(anim)) return { type: 'playAnim', anim };
+  }
+  if (m.type === 'beer') {
+    const action = (data as { action?: unknown }).action;
+    if (typeof action !== 'object' || action === null) return null;
+    const a = action as { kind?: unknown; hold?: unknown; targetId?: unknown };
+    if (a.kind === 'hold' && typeof a.hold === 'boolean') return { type: 'beer', action: { kind: 'hold', hold: a.hold } };
+    if (a.kind === 'toast' && isSkinId(a.targetId)) return { type: 'beer', action: { kind: 'toast', targetId: a.targetId } };
   }
   if (m.type === 'logout') return { type: 'logout' };
   if (m.type === 'admin') {

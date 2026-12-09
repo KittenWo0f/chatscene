@@ -2,6 +2,7 @@ import { Container, RenderLayer, Sprite, Texture } from 'pixi.js';
 import {
   sampleBoneTrack,
   type AnimName,
+  type BeerView,
   type BoneDef,
   type BoneTransform,
   type RigBoneName,
@@ -10,6 +11,7 @@ import {
   type SkeletonData,
 } from '@chatscene/shared';
 import type { LoadedSkin } from './skins.js';
+import { BeerProp } from './scene/beer.js';
 
 const BLEND_DURATION_SEC = 0.09;
 
@@ -43,6 +45,7 @@ export class SkeletalActor {
   private oneShotAnim: AnimName | null = null;
   private oneShotTime = 0;
 
+  private readonly beer = new BeerProp();
   private blinkTimer = 1.2 + Math.random() * 3.0;
   private blinkOpen = true;
   private tintColor = 0xffffff;
@@ -60,6 +63,7 @@ export class SkeletalActor {
     this.boneDefs.clear();
     this.slots.clear();
     this.slotLayer.detachAll();
+    this.beer.root.removeFromParent();
     this.boneTree.removeChildren().forEach((c) => c.destroy({ children: true }));
 
     for (const b of skeleton.bones) {
@@ -87,6 +91,12 @@ export class SkeletalActor {
       this.slots.set(s.name, sprite);
     }
 
+    const hand = this.bones.get('armR');
+    if (hand) {
+      hand.addChild(this.beer.root);
+      this.slotLayer.attach(this.beer.root);
+      this.root.addChild(this.beer.flightRoot);
+    }
     this.applyScale();
     this.applySkinSlots();
   }
@@ -96,6 +106,10 @@ export class SkeletalActor {
     this.skin = skin;
     this.applyScale();
     this.applySkinSlots();
+  }
+
+  setBeer(beer: BeerView | undefined): void {
+    this.beer.sync(beer);
   }
 
   setTint(color: number): void {
@@ -204,6 +218,7 @@ export class SkeletalActor {
     const fromAnim = !this.oneShotAnim && this.blendAlpha < 1 ? this.blendFromAnim : null;
     const fromClip = fromAnim ? skel.animations[fromAnim] : undefined;
 
+    const beerArm = this.beer.update(dt);
     for (const boneDef of skel.bones) {
       const container = this.bones.get(boneDef.name);
       if (!container) continue;
@@ -228,8 +243,12 @@ export class SkeletalActor {
         };
       }
 
+      if (boneDef.name === 'armR' && beerArm !== undefined && (!this.oneShotAnim || this.beer.toasting)) {
+        pose = { ...pose, x: boneDef.x, y: boneDef.y, rot: beerArm };
+      }
       container.position.set(pose.x, pose.y);
       container.rotation = (pose.rot * Math.PI) / 180;
+      if (boneDef.name === 'armR') this.beer.align(container);
       container.scale.set(pose.sx, pose.sy);
     }
 
