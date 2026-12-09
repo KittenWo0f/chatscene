@@ -170,7 +170,7 @@ async function main(): Promise<void> {
           : null;
         panel.setSelfAnim(selfAnim);
         panel.setSceneUsers(latestSceneUsers);
-        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes);
+        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman);
       } else if (msg.type === 'me') {
         selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
         panel.setMe(msg);

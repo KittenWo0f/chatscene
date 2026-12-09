@@ -1,8 +1,14 @@
 import {
+  SNOWBALL_LANDING_HEIGHT,
   SNOWBALL_MAX_RANGE,
+  SNOWMAN_HITS_TO_BREAK,
+  SNOWMAN_RESET_MS,
+  hitsSnowman,
+  snowballHeight,
   type Facing,
   type SnowSplashView,
   type SnowballView,
+  type SnowmanView,
   type Vec2,
 } from '@chatscene/shared';
 
@@ -32,6 +38,12 @@ export interface SnowballCharacterTarget {
   leaving: boolean;
 }
 
+interface Snowman {
+  pos: Vec2;
+  hits: number;
+  breakingAt: number | null;
+}
+
 const MAX_SNOWBALLS = 40;
 
 /** Изолированная симуляция полёта снежков и всплесков при попадании/приземлении. */
@@ -40,9 +52,16 @@ export class SnowballSim {
   private snowballs: Snowball[] = [];
   private splashes: SnowSplash[] = [];
 
-  clear(): void {
+  private snowman: Snowman | null = null;
+
+  constructor(snowman?: Vec2) {
+    this.clear(snowman);
+  }
+
+  clear(snowman?: Vec2): void {
     this.snowballs = [];
     this.splashes = [];
+    this.snowman = snowman ? { pos: snowman, hits: 0, breakingAt: null } : null;
   }
 
   throwFrom(
@@ -57,7 +76,9 @@ export class SnowballSim {
     now: number,
   ): Facing {
     let dx = targetX - sx;
-    let dy = targetY - sy;
+    const aimedAtSnowman = this.snowman?.breakingAt === null &&
+      hitsSnowman(this.snowman.pos, this.snowman.hits, targetX, targetY);
+    let dy = targetY - sy + (aimedAtSnowman ? SNOWBALL_LANDING_HEIGHT : 0);
     const rawDist = Math.hypot(dx, dy);
     if (rawDist < 4) {
       dx = facing === 'l' ? -18 : 18;
@@ -90,6 +111,11 @@ export class SnowballSim {
 
   update(now: number, chars: Iterable<SnowballCharacterTarget>): void {
     this.splashes = this.splashes.filter((s) => s.endsAt > now);
+    const snowman = this.snowman;
+    if (snowman?.breakingAt != null && now - snowman.breakingAt >= SNOWMAN_RESET_MS) {
+      snowman.hits = 0;
+      snowman.breakingAt = null;
+    }
     if (this.snowballs.length === 0) return;
 
     const targets = [...chars];
@@ -97,10 +123,13 @@ export class SnowballSim {
     for (const b of this.snowballs) {
       const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
       const uStart = Math.max(0.12, b.lastCheckU);
+      let snowmanHit = false;
       let hit: { c: SnowballCharacterTarget; x: number; y: number } | null = null;
       if (u >= 0.12 && u >= uStart) {
-        const steps = 4;
-        for (let s = 1; s <= steps && !hit; s++) {
+        const distance = Math.hypot(b.tx - b.sx, b.ty - b.sy);
+        // Проверяем всю проекцию дуги, даже если за один тик снежок пролетел далеко.
+        const steps = Math.max(4, Math.ceil(((u - uStart) * (distance + 88)) / 5));
+        for (let s = 1; s <= steps && !hit && !snowmanHit; s++) {
           const su = uStart + ((u - uStart) * s) / steps;
           const bx = b.sx + (b.tx - b.sx) * su;
           const by = b.sy + (b.ty - b.sy) * su;
@@ -111,9 +140,16 @@ export class SnowballSim {
               break;
             }
           }
+          if (!hit && snowman?.breakingAt === null &&
+            hitsSnowman(snowman.pos, snowman.hits, bx, by - snowballHeight(su, distance), 2)) {
+            snowmanHit = true;
+            snowman.hits++;
+            if (snowman.hits === SNOWMAN_HITS_TO_BREAK) snowman.breakingAt = now;
+          }
         }
       }
       b.lastCheckU = u;
+      if (snowmanHit) continue;
       if (hit) {
         this.splashes.push({ id: `sp${++this.counter}`, x: hit.x, y: hit.y, hitId: hit.c.id, endsAt: now + 380 });
       } else if (u >= 1) {
@@ -125,12 +161,12 @@ export class SnowballSim {
     this.snowballs = remaining;
   }
 
-  snapshot(now: number): { snowballs?: SnowballView[]; splashes?: SnowSplashView[] } {
+  snapshot(now: number): { snowballs?: SnowballView[]; splashes?: SnowSplashView[]; snowman?: SnowmanView } {
     const snowballs: SnowballView[] = this.snowballs.map((b) => {
       const elapsedMs = Math.max(0, Math.min(b.durationMs, now - b.startAt));
       const u = elapsedMs / b.durationMs;
       const dist = Math.hypot(b.tx - b.sx, b.ty - b.sy);
-      const h = 10 + Math.sin(u * Math.PI) * Math.min(28, 8 + dist * 0.11);
+      const h = snowballHeight(u, dist);
       return {
         id: b.id,
         fromId: b.fromId,
@@ -153,7 +189,12 @@ export class SnowballSim {
         y: Math.round(s.y * 10) / 10,
         ...(s.hitId ? { hitId: s.hitId } : {}),
       }));
+    const snowman = this.snowman;
     return {
+      ...(snowman ? { snowman: {
+        hits: snowman.hits,
+        ...(snowman.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - snowman.breakingAt) } : {}),
+      } } : {}),
       ...(snowballs.length > 0 ? { snowballs } : {}),
       ...(splashes.length > 0 ? { splashes } : {}),
     };

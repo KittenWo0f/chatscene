@@ -15,8 +15,7 @@ import {
   type Location,
   type ManualAnimName,
   type ReplyParent,
-  type SnowSplashView,
-  type SnowballView,
+  type SnapshotMessage,
   type Vec2,
 } from '@chatscene/shared';
 import { bubbleDurationMs, buildBubbleDetails, type BubbleDurationConfig, type EmoteRange } from './bubbles.js';
@@ -150,7 +149,7 @@ export class World {
   private lastGroupApply = Number.NEGATIVE_INFINITY;
   private groupCounter = 0;
   private chatMsgCounter = 0;
-  private readonly snowballSim = new SnowballSim();
+  private readonly snowballSim: SnowballSim;
   private lastTick: number | null = null;
   private readonly hidden = new Set<string>();
   private readonly botOverrides = new Map<string, boolean>();
@@ -160,6 +159,7 @@ export class World {
 
   constructor(opt: WorldOptions) {
     this.opt = { ...opt };
+    this.snowballSim = new SnowballSim(opt.location.snowman);
   }
 
   get locationId(): string {
@@ -173,7 +173,7 @@ export class World {
   setLocation(loc: Location): void {
     this.opt.location = loc;
     this.groups = new Map();
-    this.snowballSim.clear();
+    this.snowballSim.clear(loc.snowman);
     this.lastGroupApply = Number.NEGATIVE_INFINITY;
     for (const c of this.chars.values()) {
       c.groupId = null;
@@ -483,7 +483,7 @@ export class World {
       });
   }
 
-  snapshotFrame(now = this.lastTick ?? 0): { characters: CharacterView[]; snowballs?: SnowballView[]; splashes?: SnowSplashView[] } {
+  snapshotFrame(now = this.lastTick ?? 0): Pick<SnapshotMessage, 'characters' | 'snowballs' | 'splashes' | 'snowman'> {
     return {
       characters: this.snapshotCharacters(),
       ...this.snowballSim.snapshot(now),
