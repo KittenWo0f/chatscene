@@ -1,4 +1,4 @@
-import { SNOWBALL_COOLDOWN_MS, personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
+import { SNOWBALL_COOLDOWN_MS, personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -27,6 +27,7 @@ export interface ClientHandlerDeps {
   /** Бросок снежка на зимней локации. */
   throwSnowball?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Ручной запуск или остановка анимации персонажа. */
+  useBeer?: (user: { userId: string; login: string; name: string }, action: BeerAction) => void;
   playAnim?: (user: { userId: string; login: string; name: string }, anim: ManualAnimName | 'idle') => void;
   /** Отправка сообщения в чат Twitch от имени пользователя. */
   sendChat?: (
@@ -290,7 +291,7 @@ export class ClientHandler {
       this.d.throwSnowball?.(c.session, msg.x, msg.y);
       return;
     }
-    if (msg.type === 'playAnim') {
+    if (msg.type === 'playAnim' || msg.type === 'beer') {
       const uid = c.session.userId;
       let b = this.animBuckets.get(uid);
       if (!b) {
@@ -298,7 +299,8 @@ export class ClientHandler {
         this.animBuckets.set(uid, b);
       }
       if (!tryConsume(b, now)) return;
-      this.d.playAnim?.(c.session, msg.anim);
+      if (msg.type === 'beer') this.d.useBeer?.(c.session, msg.action);
+      else this.d.playAnim?.(c.session, msg.anim);
       return;
     }
     if (msg.type === 'chat') {

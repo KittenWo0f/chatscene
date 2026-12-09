@@ -1,4 +1,6 @@
 import {
+  BEER_TOAST_MS,
+  BEER_TOAST_RANGE,
   defaultSkinFor,
   detectEmoteAnimation,
   isHexColor,
@@ -6,6 +8,8 @@ import {
   pointInRect,
   personalSkinFor,
   type AnimName,
+  type BeerAction,
+  type BeerView,
   type BubbleEmote,
   type CharacterView,
   type ChatBadge,
@@ -29,7 +33,7 @@ import {
   sameGroupSets,
   type LinkMap,
 } from './groups.js';
-import { clampToWalkable, stepInDirection, stepToward } from './movement.js';
+import { clampToWalkable, hasLineOfSight, stepInDirection, stepToward } from './movement.js';
 import { SnowballSim } from './snowballs.js';
 import { resolveTagTargets } from './tags.js';
 
@@ -102,6 +106,12 @@ interface Bubble {
   emoteAnim: AnimName | null;
 }
 
+interface BeerToast {
+  startedAt: number;
+  firstId: string;
+  otherId: string;
+}
+
 interface Character {
   id: string;
   login: string;
@@ -123,6 +133,7 @@ interface Character {
   groupId: string | null;
   bubble: { text: string; emotes: BubbleEmote[]; endsAt: number } | null;
   queue: Bubble[];
+  beer: { toast: BeerToast | null } | null;
   emoteAnim: { anim: AnimName; remainingMs: number; maxAt: number } | null;
 }
 
@@ -180,6 +191,7 @@ export class World {
       c.manualTarget = null;
       c.manualUntil = 0;
       c.direction = null;
+      c.beer = null;
       c.pos = { ...loc.entrance };
       c.idleSpot = { x: 0, y: 0 };
     }
@@ -340,7 +352,7 @@ export class World {
   /** Перемещение персонажа кликом по сцене (появляется у входа, если его ещё не было на сцене). */
   moveCharacter(input: MoveInput): void {
     const ch = this.characterForControl(input);
-    if (!ch) return;
+    if (!ch || ch.beer?.toast) return;
     ch.direction = null;
     ch.emoteAnim = null;
     ch.lastSeen = input.now;
@@ -365,7 +377,7 @@ export class World {
   throwSnowball(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
     if (this.opt.location.id !== 'winter') return;
     const ch = this.characterForControl(input);
-    if (!ch) return;
+    if (!ch || ch.beer?.toast) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     ch.facing = this.snowballSim.throwFrom(
@@ -389,7 +401,7 @@ export class World {
       return;
     }
     const ch = this.characterForControl(input);
-    if (!ch) return;
+    if (!ch || ch.beer?.toast) return;
     ch.emoteAnim = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
@@ -400,7 +412,7 @@ export class World {
 
   playAnimation(input: AnimInput): void {
     const ch = this.characterForControl(input);
-    if (!ch) return;
+    if (!ch || ch.beer?.toast) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     if (input.anim === 'idle') {
@@ -408,6 +420,59 @@ export class World {
       return;
     }
     this.startEmoteAnim(ch, input.anim, MANUAL_ANIM_MS, input.now);
+  }
+
+  useBeer(input: ControlInput, action: BeerAction): void {
+    if (action.kind === 'hold') {
+      const ch = action.hold ? this.characterForControl(input) : this.chars.get(input.userId);
+      if (!ch || ch.leaving || ch.beer?.toast) return;
+      ch.beer = action.hold ? { toast: null } : null;
+      ch.lastSeen = input.now;
+      return;
+    }
+
+    const first = this.chars.get(input.userId);
+    const other = this.chars.get(action.targetId);
+    if (!first?.beer || !other?.beer || first === other || first.leaving || other.leaving ||
+      first.beer.toast || other.beer.toast ||
+      Math.hypot(first.pos.x - other.pos.x, first.pos.y - other.pos.y) > BEER_TOAST_RANGE) return;
+
+    const firstIsLeft = first.pos.x <= other.pos.x;
+    const left = firstIsLeft ? first : other;
+    const right = firstIsLeft ? other : first;
+    const center = { x: (left.pos.x + right.pos.x) / 2, y: (left.pos.y + right.pos.y) / 2 };
+    const loc = this.opt.location;
+    for (const dy of [0, 6, -6]) {
+      const l = { x: center.x - 13, y: center.y + dy };
+      const r = { x: center.x + 13, y: center.y + dy };
+      if (!hasLineOfSight(loc, left.pos, l) || !hasLineOfSight(loc, right.pos, r) ||
+        !hasLineOfSight(loc, l, r)) continue;
+      const toast: BeerToast = { startedAt: input.now, firstId: first.id, otherId: other.id };
+      this.startToast(left, l, 'r', toast);
+      this.startToast(right, r, 'l', toast);
+      return;
+    }
+  }
+
+  private startToast(ch: Character, pos: Vec2, facing: Facing, toast: BeerToast): void {
+    ch.beer = { toast };
+    ch.pos = pos;
+    ch.manualTarget = pos;
+    ch.manualUntil = toast.startedAt + BEER_TOAST_MS + (this.opt.manualMoveTtlMs ?? 25_000);
+    ch.direction = null;
+    ch.moving = false;
+    ch.facing = facing;
+    ch.emoteAnim = null;
+    ch.lastSeen = toast.startedAt;
+  }
+
+  private clearBeer(ch: Character): void {
+    const toast = ch.beer?.toast;
+    if (toast) {
+      const partner = this.chars.get(ch.id === toast.firstId ? toast.otherId : toast.firstId);
+      if (partner?.beer?.toast === toast) partner.beer = { toast: null };
+    }
+    ch.beer = null;
   }
 
   private characterForControl(input: ControlInput): Character | null {
@@ -433,6 +498,10 @@ export class World {
     this.lastTick = now;
 
     for (const ch of this.chars.values()) {
+      if (ch.beer?.toast && now - ch.beer.toast.startedAt >= BEER_TOAST_MS) ch.beer = null;
+    }
+
+    for (const ch of this.chars.values()) {
       if (!ch.isBot && !ch.leaving && now - ch.lastSeen > this.opt.presenceTtlMs) this.startLeaving(ch);
       if (ch.manualTarget !== null && now >= ch.manualUntil && !this.isSeated(ch)) ch.manualTarget = null;
     }
@@ -442,7 +511,7 @@ export class World {
 
     for (const ch of [...this.chars.values()]) {
       if (ch.direction && now >= ch.manualUntil) this.stopDirection(ch, now);
-      this.move(ch, dt);
+      if (!ch.beer?.toast) this.move(ch, dt);
       this.updateBubble(ch, now);
       this.updateEmoteAnim(ch, dt, now);
       if (ch.leaving && Math.hypot(ch.pos.x - this.opt.location.exit.x, ch.pos.y - this.opt.location.exit.y) < 2) {
@@ -456,12 +525,16 @@ export class World {
     return this.snapshotCharacters();
   }
 
-  private snapshotCharacters(): CharacterView[] {
+  private snapshotCharacters(now = this.lastTick ?? 0): CharacterView[] {
     return [...this.chars.values()]
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .map((c) => {
         const seated = this.isSeated(c);
-        const emote = !c.leaving && !c.moving ? (c.emoteAnim?.anim ?? null) : null;
+        const emote = !c.leaving && !c.moving && !c.beer?.toast ? (c.emoteAnim?.anim ?? null) : null;
+        const toast = c.beer?.toast;
+        const beer: BeerView | undefined = toast ? {
+          startedAt: toast.startedAt, elapsedMs: Math.max(0, now - toast.startedAt), spark: toast.firstId === c.id,
+        } : c.beer ? 'held' : undefined;
         const a: AnimName = seated ? 'sit' : c.moving ? 'walk' : (emote ?? 'idle');
         const ea = seated && emote ? emote : undefined;
         return {
@@ -473,6 +546,7 @@ export class World {
           f: c.facing,
           a,
           ...(ea ? { ea } : {}),
+          ...(beer ? { beer } : {}),
           g: c.groupId,
           b: c.bubble?.text ?? null,
           ...(c.bubble && c.bubble.emotes.length > 0 ? { be: c.bubble.emotes } : {}),
@@ -485,7 +559,7 @@ export class World {
 
   snapshotFrame(now = this.lastTick ?? 0): Pick<SnapshotMessage, 'characters' | 'snowballs' | 'splashes' | 'snowman'> {
     return {
-      characters: this.snapshotCharacters(),
+      characters: this.snapshotCharacters(now),
       ...this.snowballSim.snapshot(now),
     };
   }
@@ -535,6 +609,7 @@ export class World {
       groupId: null,
       bubble: null,
       queue: [],
+      beer: null,
       emoteAnim: null,
     };
     this.chars.set(ch.id, ch);
@@ -581,6 +656,7 @@ export class World {
   }
 
   private startLeaving(ch: Character): void {
+    this.clearBeer(ch);
     ch.leaving = true;
     ch.manualTarget = null;
     ch.manualUntil = 0;
@@ -599,6 +675,7 @@ export class World {
   private dropCharacter(id: string): void {
     const ch = this.chars.get(id);
     if (!ch) return;
+    this.clearBeer(ch);
     this.chars.delete(id);
     if (this.loginIndex.get(ch.login) === id) this.loginIndex.delete(ch.login);
     removeLinksOf(this.links, id);
