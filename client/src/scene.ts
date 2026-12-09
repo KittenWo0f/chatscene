@@ -628,7 +628,7 @@ export class Scene {
       }
 
       const skin = n.skin;
-      n.actor.update(n.anim, dt, n.emoteAnim);
+      n.actor.update(n.anim, dt, n.emoteAnim, n.facing === 'l');
       n.body.scale.x = n.facing === 'l' ? -1 : 1;
       n.hitBox.cursor = canPick && n.id !== this.selfId ? 'pointer' : 'default';
       n.body.position.set(n.x, n.y);

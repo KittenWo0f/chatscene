@@ -648,6 +648,43 @@ function makePart(w, h, ax, ay, drawFn, withOutline = true) {
   return { cv, ax, ay };
 }
 
+const FACE_EXPRESSIONS = {
+  wave: { eyes: ['.##..', '.#+..', '.##..', '.....'], mouth: ['#...#', '.###.'] },
+  dance: { eyes: ['.....', '..#..', '.#.#.', '.....'], mouth: ['.###.', '..+..'] },
+  sad: { eyes: ['...##', '..#..', '.##..', '.#+..'], mirror: true, mouth: ['.###.', '#...#'] },
+  laugh: { eyes: ['.....', '.##..', '#..#.', '.....'], mouth: ['#####', '.+++.'] },
+  cheer: { eyes: ['..+..', '.###.', '..#..', '.....'], mouth: ['.###.', '.+++.'] },
+  angry: { eyes: ['#....', '.##..', '..##.', '..#+.'], mirror: true, mouth: ['.###.', '.#.#.'] },
+  sleep: { eyes: ['.....', '.....', '.###.', '.....'], mouth: ['..#..', '.....'] },
+  love: { eyes: ['##.##', '#####', '.###.', '..#..'], color: '#f34172', mouth: ['#...#', '.###.'] },
+  panic: { eyes: ['.+++.', '++#++', '++#++', '.+++.'], mouth: ['.###.', '.#+#.'] },
+};
+
+function drawFaceMark(f, x, y, pattern, ink, light, mirror = false) {
+  pattern.forEach((row, dy) => {
+    for (let dx = 0; dx < row.length; dx++) {
+      const px = row[mirror ? row.length - 1 - dx : dx];
+      if (px !== '.') f.px(x + dx, y + dy, px === '#' ? ink : light);
+    }
+  });
+}
+
+function drawExpressionEyes(f, cx, y, face, ink, cyclops = false) {
+  const color = face.color ?? ink;
+  if (cyclops) {
+    drawFaceMark(f, cx - 2, y, face.eyes, color, '#ffffff');
+  } else {
+    drawFaceMark(f, cx - 6, y, face.eyes, color, '#ffffff');
+    drawFaceMark(f, cx + 2, y, face.eyes, color, '#ffffff', face.mirror);
+  }
+}
+
+function addExpressionHeads(parts, drawHead) {
+  for (const [action, face] of Object.entries(FACE_EXPRESSIONS)) {
+    parts[`head_${action}`] = drawHead(false, face);
+  }
+}
+
 function buildPersonParts(s) {
   const parts = {};
 
@@ -810,14 +847,20 @@ function buildPersonParts(s) {
     makePart(32, 34, 16, 29, (f) => draw(f, 16, 19), withOutline);
   const wearsFaceAccessory = ['monocle', 'shades', 'visor'].includes(s.accessory);
 
-  const drawHead = (blink) =>
+  const drawHead = (blink, face) =>
     makeFacePart((f, cx, cy) => {
       if (s.headStyle === 'monocle') {
         f.pxEllipse(cx, cy, 10.5, 10, s.skinShade);
         f.pxEllipse(cx, cy - 0.5, 9.5, 9, s.skin);
         f.rect(cx - 6, cy - 8, 4, 2, '#f6b873');
         const eyeY = cy - 1;
-        if (blink) {
+        if (face) {
+          f.pxEllipse(cx, eyeY, 7, 5, '#ffffff');
+          if (face === FACE_EXPRESSIONS.sleep || face === FACE_EXPRESSIONS.laugh || face === FACE_EXPRESSIONS.dance) {
+            f.pxEllipse(cx, eyeY, 7, 5, s.skin);
+          }
+          drawExpressionEyes(f, cx, eyeY - 2, face, '#211514', true);
+        } else if (blink) {
           f.pxEllipse(cx, eyeY, 7.5, 5.5, s.skin);
           f.rect(cx - 6, eyeY + 1, 12, 1, s.skinShade);
         } else {
@@ -833,7 +876,8 @@ function buildPersonParts(s) {
         f.rect(cx - 8, cy + 6, 3, 1, s.hairHi);
         f.rect(cx + 5, cy + 6, 3, 1, s.hairHi);
         f.rect(cx - 3, cy + 5, 6, 1, s.hairHi);
-        f.rect(cx - 2, cy + 8, 4, 1, s.hairLo);
+        if (face) drawFaceMark(f, cx - 2, cy + 8, face.mouth, s.hairLo, '#ffc3a0');
+        else f.rect(cx - 2, cy + 8, 4, 1, s.hairLo);
         return;
       }
 
@@ -846,7 +890,14 @@ function buildPersonParts(s) {
       f.rect(cx - 7, cy + 3, 2, 2, s.cheek);
       f.rect(cx + 5, cy + 3, 2, 2, s.cheek);
 
-      if (s.style === 'ghost') {
+      if (face) {
+        const eyeInk = s.style === 'ghost' ? '#9a56c4' : '#1f1618';
+        drawExpressionEyes(f, cx, cy - 2, face, eyeInk);
+        if (face === FACE_EXPRESSIONS.love || face === FACE_EXPRESSIONS.angry) {
+          f.rect(cx - 8, cy + 3, 3, 2, '#ec5876');
+          f.rect(cx + 5, cy + 3, 3, 2, '#ec5876');
+        }
+      } else if (s.style === 'ghost') {
         f.rect(cx - 5, cy - 1, 3, 3, '#c79bff');
         f.rect(cx + 2, cy - 1, 3, 3, '#c79bff');
         if (!blink) {
@@ -863,7 +914,11 @@ function buildPersonParts(s) {
         f.px(cx + 2, cy - 1, '#ffffff');
       }
 
-      if (wearsFaceAccessory) f.rect(cx - 2, cy + 7, 4, 1, s.hairLo);
+      if (face) {
+        drawFaceMark(f, cx - 2, cy + (wearsFaceAccessory ? 7 : 6), face.mouth, '#3a2024', '#ffc3bd');
+      } else if (wearsFaceAccessory) {
+        f.rect(cx - 2, cy + 7, 4, 1, s.hairLo);
+      }
 
       // Волосы сверху и сбоку
       f.pxRoundRect(cx - 10, cy - 12, 21, 8, 4, s.hair);
@@ -1005,6 +1060,7 @@ function buildPersonParts(s) {
     });
   }
 
+  addExpressionHeads(parts, drawHead);
   return parts;
 }
 
@@ -1069,7 +1125,7 @@ function buildRobotParts(s) {
 
   // Антенны крепятся к корпусу головы и не используют слот головного убора.
   const crownSpace = 10;
-  const drawHead = (blink) =>
+  const drawHead = (blink, face) =>
     makePart(34, 30 + crownSpace, 17, 26 + crownSpace, (f) => {
       const cx = 17;
       const cy = 16 + crownSpace;
@@ -1089,7 +1145,10 @@ function buildRobotParts(s) {
       f.pxRoundRect(cx - 10, cy - 9, 20, 18, 3, headCol);
       f.rect(cx - 8, cy - 8, 16, 3, headHi);
       f.rect(cx - 8, cy - 3, 16, 8, '#1b1829');
-      if (!blink) {
+      if (face) {
+        drawExpressionEyes(f, cx, cy - 3, face, eyeCol);
+        drawFaceMark(f, cx - 2, cy + 2, face.mouth, face.color ?? eyeCol, '#ffffff');
+      } else if (!blink) {
         f.rect(cx - 6, cy - 1, 4, 4, eyeCol);
         f.rect(cx + 2, cy - 1, 4, 4, eyeCol);
         f.px(cx - 5, cy, '#ffffff');
@@ -1101,7 +1160,7 @@ function buildRobotParts(s) {
     });
   parts.head = drawHead(false);
   parts.headBlink = drawHead(true);
-
+  addExpressionHeads(parts, drawHead);
   return parts;
 }
 

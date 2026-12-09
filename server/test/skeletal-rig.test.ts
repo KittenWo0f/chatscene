@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  MANUAL_ANIMS,
   evaluateSkeletonMatrices,
   sampleBoneTrack,
   type AnimName,
@@ -100,6 +101,12 @@ describe('4x HD скелетные атласы скинов', () => {
       expect(m.parts.torso).toBeDefined();
       expect(m.parts.head).toBeDefined();
       expect(m.parts.headBlink).toBeDefined();
+      const head = m.parts.head!;
+      for (const anim of MANUAL_ANIMS) {
+        expect(m.parts[`head_${anim}`], `${id}.${anim}`).toMatchObject({
+          w: head.w, h: head.h, ax: head.ax, ay: head.ay,
+        });
+      }
 
       for (const [partName, reg] of Object.entries(m.parts)) {
         expect(reg, `${id}.${partName}`).toBeDefined();

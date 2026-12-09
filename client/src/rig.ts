@@ -1,14 +1,17 @@
-import { Container, RenderLayer, Sprite, Texture } from 'pixi.js';
+import { Container, Point, RenderLayer, Sprite, Texture } from 'pixi.js';
 import {
+  isManualAnim,
   sampleBoneTrack,
   type AnimName,
   type BoneDef,
   type BoneTransform,
+  type ExpressionPartName,
   type RigBoneName,
   type RigPartName,
   type RigSlotName,
   type SkeletonData,
 } from '@chatscene/shared';
+import { ActionEffects } from './scene/actionEffects.js';
 import type { LoadedSkin } from './skins.js';
 
 const BLEND_DURATION_SEC = 0.09;
@@ -26,6 +29,8 @@ export class SkeletalActor {
 
   private readonly boneTree = new Container();
   private readonly slotLayer = new RenderLayer();
+  private readonly actionEffects = new ActionEffects();
+  private readonly effectPoint = new Point();
   private readonly bones = new Map<RigBoneName, Container>();
   private readonly boneDefs = new Map<RigBoneName, BoneDef>();
   private readonly slots = new Map<RigSlotName, Sprite>();
@@ -50,7 +55,7 @@ export class SkeletalActor {
 
   constructor() {
     this.root.eventMode = 'none';
-    this.root.addChild(this.boneTree, this.slotLayer);
+    this.root.addChild(this.boneTree, this.slotLayer, this.actionEffects.root);
   }
 
   setSkeleton(skeleton: SkeletonData): void {
@@ -125,15 +130,18 @@ export class SkeletalActor {
   private applySkinSlots(): void {
     if (!this.skeleton) return;
     const isHitWince = this.oneShotAnim === 'hit' && this.oneShotTime < 0.26;
-    const isSleeping = !this.oneShotAnim && this.baseAnim === 'sleep';
+    const activeAnim = this.oneShotAnim ?? this.baseAnim;
+    const expression: ExpressionPartName | null = isManualAnim(activeAnim) ? `head_${activeAnim}` : null;
+    const isSleeping = activeAnim === 'sleep';
     const showBlink = !this.blinkOpen || isHitWince || isSleeping;
 
     for (const s of this.skeleton.slots) {
       const sprite = this.slots.get(s.name);
       if (!sprite) continue;
       let partKey: RigPartName = s.part;
-      if (s.name === 'head' && showBlink && this.skin?.parts.headBlink) {
-        partKey = 'headBlink';
+      if (s.name === 'head') {
+        if (expression && this.skin?.parts[expression]) partKey = expression;
+        else if (showBlink && this.skin?.parts.headBlink) partKey = 'headBlink';
       }
       const tex = this.skin?.parts[partKey];
       const region = this.skin?.manifest.parts[partKey];
@@ -149,7 +157,7 @@ export class SkeletalActor {
     }
   }
 
-  update(nextBaseAnim: AnimName, rawDt: number, nextEmoteAnim: AnimName | null = null): void {
+  update(nextBaseAnim: AnimName, rawDt: number, nextEmoteAnim: AnimName | null = null, facingLeft = false): void {
     const skel = this.skeleton;
     if (!skel) return;
     const dt = Math.min(Math.max(rawDt, 0), 0.1);
@@ -232,6 +240,12 @@ export class SkeletalActor {
       container.rotation = (pose.rot * Math.PI) / 180;
       container.scale.set(pose.sx, pose.sy);
     }
+
+    const action = this.skin && isManualAnim(activeAnim) ? activeAnim : null;
+    this.actionEffects.update(action, dt, facingLeft, (origin) => {
+      const bone = this.bones.get(origin.bone);
+      return bone ? this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone) : null;
+    });
 
     const hipContainer = this.bones.get('hip');
     const hipBase = this.boneDefs.get('hip');
