@@ -13,7 +13,10 @@ import { SceneApiClient } from './editor/api.js';
 import { SceneStudioController } from './editor/studio.js';
 import { connect, type ConnState } from './net.js';
 import { Scene } from './scene.js';
+import { SkinStudioController } from './skinEditor/studio.js';
+import { invalidateSkin, setSkinVersions } from './skins.js';
 import { Panel, type SceneUserInfo } from './ui.js';
+import { invalidateSkinThumb } from './ui/skinPreview.js';
 import { keepScreenAwake } from './wakeLock.js';
 
 const locations = Object.fromEntries(
@@ -74,6 +77,18 @@ async function main(): Promise<void> {
   };
 
   let studio: SceneStudioController | null = null;
+  let skinStudio: SkinStudioController | null = null;
+
+  const syncStudioVisibility = (): void => {
+    scene.setEffectsPaused(Boolean(studio?.isOpen() || skinStudio?.isOpen()));
+  };
+
+  const applySkinMutation = (skinId: string, version?: number): void => {
+    invalidateSkin(skinId, version);
+    invalidateSkinThumb(skinId);
+    scene.reloadSkin(skinId);
+    panel.refreshSkinViews();
+  };
 
   const panel = new Panel({
     onLogin: (withChat) => window.location.assign(loginUrl(url, withChat)),
@@ -138,6 +153,9 @@ async function main(): Promise<void> {
     onOpenSceneStudio: () => {
       void studio?.open();
     },
+    onOpenSkinStudio: () => {
+      void skinStudio?.open();
+    },
   }, { httpBase: apiBase });
 
   const showNote = (text: string, ms = 5000): void => {
@@ -150,7 +168,14 @@ async function main(): Promise<void> {
   studio = new SceneStudioController({
     httpBase: apiBase,
     onNotify: (msg) => showNote(msg, 4500),
-    onVisibilityChange: (open) => scene.setEffectsPaused(open),
+    onVisibilityChange: () => syncStudioVisibility(),
+  });
+
+  skinStudio = new SkinStudioController({
+    httpBase: apiBase,
+    onNotify: (msg) => showNote(msg, 4500),
+    onVisibilityChange: () => syncStudioVisibility(),
+    onCatalogMutated: (skinId, version) => applySkinMutation(skinId, version),
   });
 
   const applyActiveSceneDoc = (doc: SceneDocument): void => {
@@ -203,6 +228,7 @@ async function main(): Promise<void> {
     },
     onMessage: (msg) => {
       if (msg.type === 'hello') {
+        setSkinVersions(msg.skinVersions);
         const explicitRoute = activeRoute !== '/'
           ? latestRoutes?.routes.find((r) => r.route === activeRoute)
           : undefined;
@@ -225,6 +251,8 @@ async function main(): Promise<void> {
           currentSceneKey = loc.id;
           void scene.setLocation(loc);
         }
+      } else if (msg.type === 'skinUpdated') {
+        applySkinMutation(msg.skinId, msg.version);
       } else if (msg.type === 'sceneUpdated') {
         const nextRoutes = msg.routes ?? latestRoutes;
         if (msg.routes) latestRoutes = msg.routes;

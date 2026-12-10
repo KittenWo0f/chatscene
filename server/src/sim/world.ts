@@ -59,6 +59,8 @@ export interface WorldOptions {
   manualMoveTtlMs?: number;
   /** Выбранный пользователем скин (из БД); null — скин по умолчанию. */
   skinLookup?: (userId: string) => string | null;
+  /** Именной скин по логину Twitch (динамический каталог); если не задан — PERSONAL_SKINS. */
+  personalSkinLookup?: (login?: string | null) => string | null;
   /** Кэшированный цвет ника Twitch (#rrggbb); null — белый по умолчанию. */
   colorLookup?: (userId: string) => string | null;
   /** Сторонние эмоуты (7TV/BTTV): имя → URL; вызывается при каждом сообщении. */
@@ -211,11 +213,35 @@ export class World {
     return this.chars.has(userId);
   }
 
+  private lookupPersonalSkin(login: string): string | null {
+    return this.opt.personalSkinLookup ? this.opt.personalSkinLookup(login) : personalSkinFor(login);
+  }
+
+  /** Обновляет пул скинов и именные привязки без перезапуска; при удалении скина сбрасывает затронутых персонажей. */
+  updateSkinConfig(next: {
+    humanSkins: readonly string[];
+    botSkin: string;
+    personalSkinLookup?: (login?: string | null) => string | null;
+    deletedSkinId?: string;
+  }): void {
+    this.opt.humanSkins = next.humanSkins;
+    this.opt.botSkin = next.botSkin;
+    if (next.personalSkinLookup) this.opt.personalSkinLookup = next.personalSkinLookup;
+    for (const ch of this.chars.values()) {
+      const chosen = this.opt.skinLookup?.(ch.id);
+      if (chosen && chosen !== next.deletedSkinId) continue;
+      const personal = this.lookupPersonalSkin(ch.login);
+      ch.skin = ch.isBot
+        ? (personal ?? this.opt.botSkin)
+        : (personal ?? defaultSkinFor(ch.id, this.opt.humanSkins));
+    }
+  }
+
   /** Меняет скин персонажа на сцене (null — вернуть скин по умолчанию). Боты без именного скина остаются роботами. */
   setSkin(userId: string, skin: string | null): void {
     const ch = this.chars.get(userId);
     if (!ch || ch.isBot) return;
-    ch.skin = skin ?? defaultSkinFor(userId, this.opt.humanSkins, ch.login);
+    ch.skin = skin ?? this.lookupPersonalSkin(ch.login) ?? defaultSkinFor(userId, this.opt.humanSkins);
   }
 
   /** Обновляет цвет ника персонажа (#rrggbb или null). */
@@ -256,8 +282,8 @@ export class World {
     if (!c) return;
     c.isBot = this.botOverrides.get(userId) ?? this.opt.botLogins.has(c.login);
     const chosen = this.opt.skinLookup?.(userId);
-    const personal = personalSkinFor(c.login);
-    c.skin = chosen ?? (bot === true ? this.opt.botSkin : c.isBot ? (personal ?? this.opt.botSkin) : defaultSkinFor(userId, this.opt.humanSkins, c.login));
+    const personal = this.lookupPersonalSkin(c.login);
+    c.skin = chosen ?? (bot === true ? this.opt.botSkin : c.isBot ? (personal ?? this.opt.botSkin) : (personal ?? defaultSkinFor(userId, this.opt.humanSkins)));
     if (c.isBot) {
       c.groupId = null;
       removeLinksOf(this.links, userId);
@@ -588,7 +614,7 @@ export class World {
     }
     const isBot = this.botOverrides.get(msg.userId) ?? this.opt.botLogins.has(login);
     const chosen = this.opt.skinLookup?.(msg.userId);
-    const personal = personalSkinFor(login);
+    const personal = this.lookupPersonalSkin(login);
     const ch: Character = {
       id: msg.userId,
       login,

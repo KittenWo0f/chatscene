@@ -8,4 +8,4 @@ export * from './emoteAnim.js';
 export * from './color.js';
 export * from './sceneAssets.js';
 export * from './sceneDoc.js';
-
+export * from './skinDoc.js';

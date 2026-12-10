@@ -3385,6 +3385,228 @@
         width: min(390px, 100%);
         height: min(680px, 100%);
       }
+
+      /* Визуальный редактор скинов */
+      .cs-skin-mgr-thumb {
+        width: 100%;
+        height: 132px;
+        background:
+          radial-gradient(circle at 50% 62%, rgba(145, 70, 255, 0.14), transparent 72%),
+          #090b10;
+        border-bottom: 1px solid var(--cs-border);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+      }
+
+      .cs-skin-left-head {
+        padding: 12px;
+        border-bottom: 1px solid var(--cs-border);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .cs-skin-left-btns {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .cs-skin-part-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.02);
+        cursor: pointer;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+
+      .cs-skin-part-row:hover {
+        background: rgba(255, 255, 255, 0.05);
+      }
+
+      .cs-skin-part-row.is-selected {
+        border-color: var(--cs-accent);
+        background: rgba(145, 70, 255, 0.16);
+      }
+
+      .cs-skin-part-row.is-missing-req:not(.is-selected) {
+        border-color: rgba(239, 68, 68, 0.45);
+        background: rgba(239, 68, 68, 0.08);
+      }
+
+      .cs-skin-part-row.is-drop-target {
+        border-color: #38bdf8;
+        background: rgba(56, 189, 248, 0.15);
+      }
+
+      .cs-skin-part-thumb {
+        width: 34px;
+        height: 34px;
+        border-radius: 6px;
+        border: 1px solid var(--cs-border);
+        background: #0d1017;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        font: 600 12px/1 var(--cs-font);
+        color: var(--cs-text-muted);
+        overflow: hidden;
+      }
+
+      .cs-skin-part-thumb canvas {
+        max-width: 30px;
+        max-height: 30px;
+        image-rendering: pixelated;
+      }
+
+      .cs-skin-part-info {
+        flex: 1;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--cs-text);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .cs-skin-part-label {
+        font: 500 12px/1.25 var(--cs-font);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .cs-skin-part-sub {
+        font: 500 10.5px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .cs-skin-part-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+
+      .cs-skin-viewport {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        background: #0b0e14;
+      }
+
+      .cs-skin-vp-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--cs-border);
+        background: #10141e;
+        flex-shrink: 0;
+      }
+
+      .cs-skin-vp-controls {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .cs-skin-anim-select {
+        width: auto;
+        min-height: 30px;
+        padding: 4px 8px;
+        font-size: 12px;
+      }
+
+      .cs-skin-compact-sel {
+        width: auto;
+        min-height: 30px;
+        padding: 4px 6px;
+        font-size: 12px;
+      }
+
+      .cs-skin-scrubber {
+        width: 110px;
+        accent-color: var(--cs-accent);
+        cursor: pointer;
+      }
+
+      .cs-skin-time {
+        font: 500 11.5px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text-muted);
+        min-width: 78px;
+      }
+
+      .cs-skin-stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .cs-skin-pixi-host,
+      .cs-skin-2d-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+
+      .cs-skin-divider {
+        border: 0;
+        border-top: 1px solid var(--cs-border);
+        margin: 4px 0;
+      }
+
+      .cs-skin-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 4px;
+      }
+
+      .cs-skin-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(145, 70, 255, 0.45);
+        background: rgba(145, 70, 255, 0.16);
+        color: #e9d5ff;
+        font: 500 12px/1.2 var(--cs-font);
+      }
+
+      .cs-skin-chip button {
+        border: 0;
+        padding: 0 2px;
+        background: transparent;
+        color: #fca5a5;
+        font: 700 13px/1 var(--cs-font);
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>

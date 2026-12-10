@@ -141,13 +141,15 @@ export class SkeletalActor {
     this.root.scale.set(scale);
   }
 
-  private applySkinSlots(): void {
+  private applySkinSlots(forceBlinkOverride?: boolean): void {
     if (!this.skeleton) return;
-    const isHitWince = this.oneShotAnim === 'hit' && this.oneShotTime < 0.26;
+    const isHitWince =
+      (this.oneShotAnim === 'hit' && this.oneShotTime < 0.26) ||
+      (this.oneShotAnim === null && this.baseAnim === 'hit' && (this.baseTime % 0.6) < 0.26);
     const activeAnim = this.oneShotAnim ?? this.baseAnim;
     const expression: ExpressionPartName | null = isManualAnim(activeAnim) ? `head_${activeAnim}` : null;
     const isSleeping = activeAnim === 'sleep';
-    const showBlink = !this.blinkOpen || isHitWince || isSleeping;
+    const showBlink = forceBlinkOverride ?? (!this.blinkOpen || isHitWince || isSleeping);
 
     for (const s of this.skeleton.slots) {
       const sprite = this.slots.get(s.name);
@@ -282,5 +284,43 @@ export class SkeletalActor {
       shadow.scale.set(s, s);
       shadow.alpha = Math.max(0.6, 1 - lift * 0.02);
     }
+  }
+
+  /** Выставляет конкретный кадр анимации без накопления dt (для скраббера в редакторе скинов). */
+  setPoseAt(anim: AnimName, timeSec: number, opts?: { forceBlink?: boolean; facingLeft?: boolean; actionDt?: number }): void {
+    const skel = this.skeleton;
+    if (!skel) return;
+    this.oneShotAnim = null;
+    this.blendFromAnim = null;
+    this.blendAlpha = 1;
+    this.seatMode = anim === 'sit';
+    this.baseAnim = anim;
+    this.baseTime = timeSec;
+    this.applySkinSlots(opts?.forceBlink);
+
+    const clip = skel.animations[anim] ?? skel.animations.idle;
+    for (const boneDef of skel.bones) {
+      const container = this.bones.get(boneDef.name);
+      if (!container) continue;
+      const pose = sampleBoneTrack(boneDef, clip.tracks[boneDef.name], clip, timeSec);
+      container.position.set(pose.x, pose.y);
+      container.rotation = (pose.rot * Math.PI) / 180;
+      container.scale.set(pose.sx, pose.sy);
+    }
+
+    const action = this.skin && isManualAnim(anim) ? anim : null;
+    this.actionEffects.update(action, opts?.actionDt ?? 0, Boolean(opts?.facingLeft), (origin) => {
+      const bone = this.bones.get(origin.bone);
+      return bone ? this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone) : null;
+    });
+
+    const hipContainer = this.bones.get('hip');
+    const hipBase = this.boneDefs.get('hip');
+    const headContainer = this.bones.get('head');
+    const headBase = this.boneDefs.get('head');
+    const scale = this.skin?.manifest.rigScale ?? skel.rigScale ?? 0.5;
+    const hipDelta = hipContainer && hipBase ? hipContainer.y - hipBase.y : 0;
+    const headDelta = headContainer && headBase ? headContainer.y - headBase.y : 0;
+    this.headBobWorldY = (hipDelta + headDelta) * scale;
   }
 }

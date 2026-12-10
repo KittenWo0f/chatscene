@@ -13,7 +13,9 @@ export interface Conn {
 
 export interface ClientHandlerDeps {
   store: Store;
-  catalog: SkinCatalog;
+  catalog: SkinCatalog | (() => SkinCatalog);
+  /** Именной скин по логину Twitch (динамический каталог); если не задан — PERSONAL_SKINS. */
+  personalSkinLookup?: (login?: string | null) => string | null;
   adminIds: ReadonlySet<string>;
   /** Секрет подписи сессий; без него вход отключён. */
   sessionSecret: string | undefined;
@@ -65,15 +67,25 @@ export class ClientHandler {
   private readonly userFeedbackBuckets = new Map<string, Bucket>();
   private readonly guestFeedbackBuckets = new WeakMap<Conn, Bucket>();
   private readonly adminConns = new Set<Conn>();
+  private readonly authedConns = new Set<Conn>();
 
   constructor(private readonly d: ClientHandlerDeps) {}
 
   onDisconnect(c: Conn): void {
     this.adminConns.delete(c);
+    this.authedConns.delete(c);
+  }
+
+  private baseCatalog(): SkinCatalog {
+    return typeof this.d.catalog === 'function' ? this.d.catalog() : this.d.catalog;
   }
 
   private catalog(): SkinCatalog {
-    return effectiveCatalog(this.d.catalog, this.d.store.hiddenSkins());
+    return effectiveCatalog(this.baseCatalog(), this.d.store.hiddenSkins());
+  }
+
+  private lookupPersonalSkin(login: string): string | null {
+    return this.d.personalSkinLookup ? this.d.personalSkinLookup(login) : personalSkinFor(login);
   }
 
   private me(c: Conn): MeMessage {
@@ -84,7 +96,7 @@ export class ClientHandler {
       userId: s.userId,
       login: s.login,
       name: s.name,
-      skin: this.d.store.getSkin(s.userId) ?? personalSkinFor(s.login),
+      skin: this.d.store.getSkin(s.userId) ?? this.lookupPersonalSkin(s.login),
       skins: selectableFor(this.catalog(), this.d.store.grantedSkins(s.userId), admin),
       admin,
       canChat: Boolean(this.d.sendChat && this.d.store.getChatToken(s.userId)),
@@ -92,12 +104,13 @@ export class ClientHandler {
   }
 
   private adminState(): AdminStateMessage {
+    const base = this.baseCatalog();
     const eff = this.catalog();
     const rawIds = this.d.locations?.ids;
     const locationIds = typeof rawIds === 'function' ? rawIds() : (rawIds ?? []);
     return {
       type: 'adminState',
-      skins: allSkins(this.d.catalog),
+      skins: allSkins(base),
       privateSkins: [...eff.private],
       hiddenSkins: this.d.store.hiddenSkins(),
       locations: [...locationIds],
@@ -106,6 +119,14 @@ export class ClientHandler {
       bots: this.d.store.botOverrides(),
       feedback: this.d.store.listFeedback(),
     };
+  }
+
+  notifyCatalogUpdated(): void {
+    for (const ac of this.authedConns) {
+      if (ac.session) ac.send(this.me(ac));
+      else this.authedConns.delete(ac);
+    }
+    this.broadcastAdminState();
   }
 
   private broadcastAdminState(): void {
@@ -143,7 +164,8 @@ export class ClientHandler {
       return reply(true, `Локация: ${action.location}`);
     }
     if (action.kind === 'hideSkin') {
-      if (!allSkins(this.d.catalog).includes(action.skin) || action.skin === this.d.catalog.bot) {
+      const base = this.baseCatalog();
+      if (!allSkins(base).includes(action.skin) || action.skin === base.bot) {
         return reply(false, 'Этот скин нельзя скрыть');
       }
       this.d.store.setSkinHidden(action.skin, action.hidden);
@@ -175,7 +197,7 @@ export class ClientHandler {
     const st = this.d.store;
     switch (action.kind) {
       case 'setSkin':
-        if (!allSkins(this.d.catalog).includes(action.skin)) return reply(false, 'Неизвестный скин');
+        if (!allSkins(this.baseCatalog()).includes(action.skin)) return reply(false, 'Неизвестный скин');
         st.ensureUser(u.id, u.login, u.name || u.login);
         st.setSkin(u.id, action.skin);
         this.d.applySkin(u.id, action.skin);
@@ -209,6 +231,7 @@ export class ClientHandler {
       const p = this.d.sessionSecret ? verifySessionToken(msg.token, this.d.sessionSecret, now) : null;
       if (!p) return c.send({ type: 'error', code: 'auth', message: 'Недействительный токен' });
       c.session = { userId: p.uid, login: p.login, name: p.name };
+      this.authedConns.add(c);
       this.d.store.upsertUser(p.uid, p.login, p.name, now);
       this.d.onAuthenticated?.(p.uid);
       c.send(this.me(c));
@@ -255,6 +278,7 @@ export class ClientHandler {
     if (!c.session) return c.send({ type: 'error', code: 'auth', message: 'Требуется вход' });
     if (msg.type === 'logout') {
       this.adminConns.delete(c);
+      this.authedConns.delete(c);
       this.d.store.deleteChatToken(c.session.userId);
       c.session = null;
       return;

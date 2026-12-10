@@ -94,6 +94,8 @@ export interface HelloMessage {
   location: string;
   /** Опубликованный документ сцены для data-driven рендера. */
   scene?: SceneDocument;
+  /** Версии обновлённых/пользовательских скинов (для сброса кэша клиента). */
+  skinVersions?: Record<string, number>;
   /** Период тика сервера, мс. */
   tickMs: number;
 }
@@ -103,6 +105,13 @@ export interface SceneUpdatedMessage {
   sceneId: string;
   scene?: SceneDocument;
   routes?: SceneRouteConfig;
+}
+
+export interface SkinUpdatedMessage {
+  type: 'skinUpdated';
+  skinId: string;
+  version: number;
+  action: 'published' | 'reset' | 'deleted';
 }
 
 export interface SnowballView {
@@ -271,6 +280,7 @@ export interface BadgeCatalogMessage {
 export type ServerMessage =
   | HelloMessage
   | SceneUpdatedMessage
+  | SkinUpdatedMessage
   | SnapshotMessage
   | ErrorMessage
   | MeMessage

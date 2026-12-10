@@ -22,7 +22,7 @@ import { setEmoteProxyBase } from './scene/emotes.js';
 import { SceneRenderer } from './scene/renderer.js';
 import { SnowballController } from './scene/snowballs.js';
 import { SnowmanActor } from './scene/snowman.js';
-import { loadSkeleton, loadSkin, type LoadedSkin } from './skins.js';
+import { getSkinVersion, loadSkeleton, loadSkin, setSkinApiBase, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
 const SNAP_DISTANCE = 200;
@@ -52,6 +52,7 @@ class CharacterNode {
   readonly bubble = new BubbleView();
   skin: LoadedSkin | null = null;
   skinId = '';
+  skinVersion = -1;
   skinLoadSeq = 0;
   role: ChatRole | null = null;
   nameColor = '#ffffff';
@@ -198,6 +199,7 @@ export class Scene {
 
   static async create(host: HTMLElement, proxyBase = ''): Promise<Scene> {
     setEmoteProxyBase(proxyBase);
+    setSkinApiBase(proxyBase);
     const app = new Application();
     await app.init({ resizeTo: host, background: 0x14161a, antialias: false, autoDensity: true, resolution: window.devicePixelRatio || 1 });
     app.canvas.style.display = 'block';
@@ -587,6 +589,22 @@ export class Scene {
     this.world.position.set(this.offX, this.offY);
   }
 
+  /** Перезагружает обновлённый или сброшенный скин у всех персонажей, использующих его прямо сейчас. */
+  reloadSkin(skinId: string): void {
+    const wantVersion = getSkinVersion(skinId);
+    for (const n of this.nodes.values()) {
+      if (n.skinId !== skinId) continue;
+      n.skinVersion = wantVersion;
+      const seq = ++n.skinLoadSeq;
+      void loadSkin(skinId).then((s) => {
+        if (n.skinId === skinId && n.skinLoadSeq === seq) {
+          n.skin = s;
+          n.actor.setSkin(s);
+        }
+      });
+    }
+  }
+
   /** Применяет снимок сервера: создаёт, обновляет и удаляет узлы персонажей, снежков и всплесков. */
   applySnapshot(
     chars: CharacterView[],
@@ -633,8 +651,10 @@ export class Scene {
         n.y = c.y;
         n.initialized = true;
       }
-      if (n.skinId !== c.skin) {
+      const wantVersion = getSkinVersion(c.skin);
+      if (n.skinId !== c.skin || n.skinVersion !== wantVersion) {
         n.skinId = c.skin;
+        n.skinVersion = wantVersion;
         const seq = ++n.skinLoadSeq;
         void loadSkin(c.skin).then((s) => {
           if (n.skinId === c.skin && n.skinLoadSeq === seq) {

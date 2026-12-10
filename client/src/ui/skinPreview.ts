@@ -1,6 +1,6 @@
-import { evaluateSkeletonMatrices, type ChatRole, type SkinManifest } from '@chatscene/shared';
+import { evaluateSkeletonMatrices, type AnimName, type ChatRole, type SkeletonData, type SkinManifest } from '@chatscene/shared';
 import { drawRoleOnPreview } from '../roleBadges.js';
-import { loadSkeleton } from '../skins.js';
+import { fetchSkinManifest, getSkinVersion, loadSkeleton, resolveSkinAtlasUrl, skinAssetUrl } from '../skins.js';
 
 export interface SkinThumb {
   name: string;
@@ -15,21 +15,70 @@ export interface SkinThumb {
 
 const skinThumbCache = new Map<string, Promise<SkinThumb | null>>();
 
-function skinUrl(id: string, file: string): string {
-  return `${import.meta.env.BASE_URL}skins/${encodeURIComponent(id)}/${file}`;
+export function invalidateSkinThumb(id: string): void {
+  const prefix = `${id}@`;
+  for (const key of skinThumbCache.keys()) {
+    if (key.startsWith(prefix)) skinThumbCache.delete(key);
+  }
+}
+
+export function renderSkinPoseCanvas(
+  manifest: SkinManifest,
+  img: CanvasImageSource,
+  skel: SkeletonData,
+  opts: {
+    anim?: AnimName;
+    time?: number;
+    hdScale?: number;
+    frameWidth?: number;
+    frameHeight?: number;
+    anchorX?: number;
+    anchorY?: number;
+  } = {},
+): HTMLCanvasElement | null {
+  const hdScale = opts.hdScale ?? 2;
+  const frameWidth = opts.frameWidth ?? 24;
+  const frameHeight = opts.frameHeight ?? 34;
+  const anchorX = opts.anchorX ?? 12;
+  const anchorY = opts.anchorY ?? 31;
+
+  const c = document.createElement('canvas');
+  c.width = frameWidth * hdScale;
+  c.height = frameHeight * hdScale;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = false;
+
+  const mats = evaluateSkeletonMatrices(skel, opts.anim ?? 'idle', opts.time ?? 0);
+  const rigToCanvas = (manifest.rigScale || 0.5) * hdScale;
+  for (const slot of skel.slots) {
+    const region = manifest.parts[slot.part];
+    if (!region || region.w <= 0 || region.h <= 0) continue;
+    const mat = mats[slot.bone];
+    ctx.save();
+    ctx.translate(anchorX * hdScale, anchorY * hdScale);
+    ctx.scale(rigToCanvas, rigToCanvas);
+    ctx.transform(mat.a, mat.b, mat.c, mat.d, mat.tx, mat.ty);
+    ctx.drawImage(img, region.x, region.y, region.w, region.h, -region.ax, -region.ay, region.w, region.h);
+    ctx.restore();
+  }
+  return c;
 }
 
 /** Собирает позу покоя (idle t=0) из 2x пиксель-арт атласа и skeleton.json с кешированием. */
 export function loadSkinThumb(id: string): Promise<SkinThumb | null> {
-  let p = skinThumbCache.get(id);
+  const ver = getSkinVersion(id);
+  const cacheKey = `${id}@${ver}`;
+  let p = skinThumbCache.get(cacheKey);
   if (!p) {
     p = (async () => {
       try {
-        const [res, skel] = await Promise.all([fetch(skinUrl(id, 'manifest.json')), loadSkeleton()]);
-        if (!res.ok || !skel) return null;
-        const m = (await res.json()) as SkinManifest;
+        const [loaded, skel] = await Promise.all([fetchSkinManifest(id), loadSkeleton()]);
+        if (!loaded || !skel) return null;
+        const { manifest: m, viaApi } = loaded;
         const img = new Image();
-        img.src = skinUrl(id, m.atlas);
+        img.crossOrigin = 'anonymous';
+        img.src = viaApi ? resolveSkinAtlasUrl(id, m.atlas, ver) : skinAssetUrl(id, m.atlas);
         await img.decode();
 
         const hdScale = 2;
@@ -38,26 +87,16 @@ export function loadSkinThumb(id: string): Promise<SkinThumb | null> {
         const anchorX = 12;
         const anchorY = 31;
 
-        const c = document.createElement('canvas');
-        c.width = frameWidth * hdScale;
-        c.height = frameHeight * hdScale;
-        const ctx = c.getContext('2d');
-        if (!ctx) return null;
-        ctx.imageSmoothingEnabled = false;
-
-        const mats = evaluateSkeletonMatrices(skel, 'idle', 0);
-        const rigToCanvas = m.rigScale * hdScale;
-        for (const slot of skel.slots) {
-          const region = m.parts[slot.part];
-          if (!region || region.w <= 0 || region.h <= 0) continue;
-          const mat = mats[slot.bone];
-          ctx.save();
-          ctx.translate(anchorX * hdScale, anchorY * hdScale);
-          ctx.scale(rigToCanvas, rigToCanvas);
-          ctx.transform(mat.a, mat.b, mat.c, mat.d, mat.tx, mat.ty);
-          ctx.drawImage(img, region.x, region.y, region.w, region.h, -region.ax, -region.ay, region.w, region.h);
-          ctx.restore();
-        }
+        const c = renderSkinPoseCanvas(m, img, skel, {
+          anim: 'idle',
+          time: 0,
+          hdScale,
+          frameWidth,
+          frameHeight,
+          anchorX,
+          anchorY,
+        });
+        if (!c) return null;
 
         return {
           name: m.name || id,
@@ -73,7 +112,7 @@ export function loadSkinThumb(id: string): Promise<SkinThumb | null> {
         return null;
       }
     })();
-    skinThumbCache.set(id, p);
+    skinThumbCache.set(cacheKey, p);
   }
   return p;
 }

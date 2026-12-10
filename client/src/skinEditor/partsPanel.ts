@@ -1,0 +1,283 @@
+import {
+  ALL_SKIN_PART_NAMES,
+  SKIN_PART_META,
+  type RigPartName,
+  type SkinDocument,
+} from '@chatscene/shared';
+import { showPromptDialog } from '../editor/dialogs.js';
+import { matchPartNameFromFilename, type PartGraphicMap } from './atlasPacker.js';
+
+export interface SkinPartsPanelCallbacks {
+  onSelectPart: (part: RigPartName) => void;
+  onUploadSinglePart: (part: RigPartName, file: File) => Promise<void>;
+  onUploadBatchFiles: (files: Array<{ part: RigPartName; file: File }>) => Promise<void>;
+  onUploadFullAtlas: (file: File) => Promise<void>;
+  onCopyPartFrom: (targetPart: RigPartName, sourcePart: RigPartName) => void;
+  onClearPart: (part: RigPartName) => void;
+  onNotify: (msg: string) => void;
+}
+
+const GROUPS: Array<{ id: 'head' | 'body' | 'acc'; title: string }> = [
+  { id: 'head', title: 'Голова и эмоции' },
+  { id: 'body', title: 'Тело и конечности' },
+  { id: 'acc', title: 'Аксессуары' },
+];
+
+export class SkinPartsPanel {
+  private readonly root = document.createElement('div');
+  private readonly listHost = document.createElement('div');
+  private readonly singleInput = document.createElement('input');
+  private readonly batchInput = document.createElement('input');
+  private readonly atlasInput = document.createElement('input');
+
+  private doc: SkinDocument | null = null;
+  private partGraphics: PartGraphicMap = {};
+  private selectedPart: RigPartName = 'head';
+  private pendingSingleTarget: RigPartName = 'head';
+
+  constructor(private readonly cb: SkinPartsPanelCallbacks) {
+    this.root.className = 'cs-studio-left';
+
+    this.singleInput.type = 'file';
+    this.singleInput.accept = '.png,.svg,image/png,image/svg+xml';
+    this.singleInput.style.display = 'none';
+    this.singleInput.onchange = () => {
+      const f = this.singleInput.files?.[0];
+      this.singleInput.value = '';
+      if (f) void this.cb.onUploadSinglePart(this.pendingSingleTarget, f);
+    };
+
+    this.batchInput.type = 'file';
+    this.batchInput.multiple = true;
+    this.batchInput.accept = '.png,.svg,image/png,image/svg+xml';
+    this.batchInput.style.display = 'none';
+    this.batchInput.onchange = () => {
+      const files = Array.from(this.batchInput.files ?? []);
+      this.batchInput.value = '';
+      this.handleBatchList(files);
+    };
+
+    this.atlasInput.type = 'file';
+    this.atlasInput.accept = '.png,image/png';
+    this.atlasInput.style.display = 'none';
+    this.atlasInput.onchange = () => {
+      const f = this.atlasInput.files?.[0];
+      this.atlasInput.value = '';
+      if (f) void this.cb.onUploadFullAtlas(f);
+    };
+
+    this.root.append(this.singleInput, this.batchInput, this.atlasInput);
+
+    const head = document.createElement('div');
+    head.className = 'cs-skin-left-head';
+    const title = document.createElement('div');
+    title.className = 'cs-label';
+    title.textContent = 'Части скина (PNG / SVG)';
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'cs-skin-left-btns';
+
+    const batchBtn = document.createElement('button');
+    batchBtn.type = 'button';
+    batchBtn.className = 'cs-btn cs-btn-sm cs-btn-primary';
+    batchBtn.textContent = 'Загрузить файлы';
+    batchBtn.title = 'Выберите один или несколько PNG/SVG (head.png, torso.png, armL.png и т.д.)';
+    batchBtn.onclick = () => this.batchInput.click();
+
+    const atlasBtn = document.createElement('button');
+    atlasBtn.type = 'button';
+    atlasBtn.className = 'cs-btn cs-btn-sm';
+    atlasBtn.textContent = 'Atlas.png';
+    atlasBtn.title = 'Заменить весь текстурный атлас целиком';
+    atlasBtn.onclick = () => this.atlasInput.click();
+
+    btnRow.append(batchBtn, atlasBtn);
+
+    const hint = document.createElement('p');
+    hint.className = 'cs-hint';
+    hint.textContent = 'Можно перетащить PNG/SVG прямо на нужную деталь или на список.';
+
+    head.append(title, btnRow, hint);
+
+    this.listHost.className = 'cs-studio-left-body';
+    this.listHost.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+    this.listHost.addEventListener('drop', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.cs-skin-part-row')) return;
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length > 0) this.handleBatchList(files);
+    });
+
+    this.root.append(head, this.listHost);
+  }
+
+  get element(): HTMLElement {
+    return this.root;
+  }
+
+  setState(doc: SkinDocument, partGraphics: PartGraphicMap, selectedPart: RigPartName): void {
+    this.doc = doc;
+    this.partGraphics = partGraphics;
+    this.selectedPart = selectedPart;
+    this.render();
+  }
+
+  private handleBatchList(files: File[]): void {
+    const matched: Array<{ part: RigPartName; file: File }> = [];
+    const unmatched: string[] = [];
+    for (const file of files) {
+      const part = matchPartNameFromFilename(file.name);
+      if (part) matched.push({ part, file });
+      else unmatched.push(file.name);
+    }
+    if (matched.length === 0) {
+      if (files.length === 1) {
+        void this.cb.onUploadSinglePart(this.selectedPart, files[0]!);
+      } else {
+        this.cb.onNotify('Имена файлов не распознаны. Пример: head.png, torso.png, armL.png, legR.png');
+      }
+      return;
+    }
+    if (unmatched.length > 0) {
+      this.cb.onNotify(`Пропущены нераспознанные файлы: ${unmatched.slice(0, 3).join(', ')}`);
+    }
+    void this.cb.onUploadBatchFiles(matched);
+  }
+
+  private render(): void {
+    this.listHost.replaceChildren();
+    if (!this.doc) return;
+
+    for (const grp of GROUPS) {
+      const grpTitle = document.createElement('div');
+      grpTitle.className = 'cs-label';
+      grpTitle.style.marginTop = grp.id === 'head' ? '0' : '6px';
+      grpTitle.textContent = grp.title;
+      this.listHost.appendChild(grpTitle);
+
+      for (const partName of ALL_SKIN_PART_NAMES) {
+        const meta = SKIN_PART_META[partName];
+        if (meta.group !== grp.id) continue;
+
+        const region = this.doc.parts[partName];
+        const canvas = this.partGraphics[partName];
+        const hasGraphic = Boolean(region && region.w > 0 && region.h > 0 && canvas);
+        const missingReq = Boolean(meta.required && !hasGraphic);
+
+        const row = document.createElement('div');
+        row.className = 'cs-skin-part-row';
+        if (this.selectedPart === partName) row.classList.add('is-selected');
+        if (missingReq) row.classList.add('is-missing-req');
+
+        row.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          row.classList.add('is-drop-target');
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('is-drop-target'));
+        row.addEventListener('drop', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          row.classList.remove('is-drop-target');
+          const file = e.dataTransfer?.files?.[0];
+          if (file) void this.cb.onUploadSinglePart(partName, file);
+        });
+
+        const thumb = document.createElement('div');
+        thumb.className = 'cs-skin-part-thumb';
+        if (canvas) {
+          const preview = document.createElement('canvas');
+          preview.width = canvas.width;
+          preview.height = canvas.height;
+          const pctx = preview.getContext('2d');
+          if (pctx) {
+            pctx.imageSmoothingEnabled = false;
+            pctx.drawImage(canvas, 0, 0);
+          }
+          thumb.appendChild(preview);
+        } else {
+          thumb.textContent = meta.required ? '!' : '—';
+        }
+
+        const info = document.createElement('button');
+        info.type = 'button';
+        info.className = 'cs-skin-part-info';
+        info.onclick = () => this.cb.onSelectPart(partName);
+
+        const nameLine = document.createElement('span');
+        nameLine.className = 'cs-skin-part-label';
+        nameLine.textContent = meta.required ? `${meta.label} *` : meta.label;
+
+        const subLine = document.createElement('span');
+        subLine.className = 'cs-skin-part-sub';
+        subLine.textContent = hasGraphic && region
+          ? `${partName} · ${region.w}×${region.h} · (${region.ax}, ${region.ay})`
+          : `${partName} · нет графики`;
+
+        info.append(nameLine, subLine);
+
+        const btns = document.createElement('div');
+        btns.className = 'cs-skin-part-actions';
+
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'cs-studio-mini-btn';
+        upBtn.textContent = '↑';
+        upBtn.title = `Загрузить PNG/SVG для «${meta.label}»`;
+        upBtn.onclick = (e) => {
+          e.stopPropagation();
+          this.pendingSingleTarget = partName;
+          this.singleInput.click();
+        };
+        btns.appendChild(upBtn);
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'cs-studio-mini-btn';
+        copyBtn.textContent = '⧉';
+        copyBtn.title = 'Скопировать графику из другой детали';
+        copyBtn.onclick = async (e) => {
+          e.stopPropagation();
+          const available = ALL_SKIN_PART_NAMES.filter((k) => k !== partName && Boolean(this.partGraphics[k]));
+          if (available.length === 0) {
+            this.cb.onNotify('Сначала загрузите хотя бы одну деталь');
+            return;
+          }
+          const defaultSrc = available.includes('head') && partName.startsWith('head') ? 'head' : available[0]!;
+          const picked = await showPromptDialog(
+            `Копировать в «${meta.label}»`,
+            `Введите ключ детали-источника (${available.slice(0, 8).join(', ')})`,
+            defaultSrc,
+            'Копировать',
+          );
+          if (!picked) return;
+          const clean = picked.trim() as RigPartName;
+          if (!this.partGraphics[clean]) {
+            this.cb.onNotify(`Деталь «${picked}» не найдена или пуста`);
+            return;
+          }
+          this.cb.onCopyPartFrom(partName, clean);
+        };
+        btns.appendChild(copyBtn);
+
+        if (!meta.required && hasGraphic) {
+          const clrBtn = document.createElement('button');
+          clrBtn.type = 'button';
+          clrBtn.className = 'cs-studio-mini-btn is-warn';
+          clrBtn.textContent = '×';
+          clrBtn.title = 'Очистить слот';
+          clrBtn.onclick = (e) => {
+            e.stopPropagation();
+            this.cb.onClearPart(partName);
+          };
+          btns.appendChild(clrBtn);
+        }
+
+        row.append(thumb, info, btns);
+        row.onclick = () => this.cb.onSelectPart(partName);
+        this.listHost.appendChild(row);
+      }
+    }
+  }
+}

@@ -58,6 +58,7 @@ export interface UiHandlers {
   onClearBlacklist: () => void;
   onSendFeedback: (text: string, name?: string) => void;
   onOpenSceneStudio?: () => void;
+  onOpenSkinStudio?: () => void;
 }
 
 export interface UiOptions {
@@ -595,6 +596,12 @@ export class Panel {
     this.adminState = st;
     if (!st && this.activeModal === 'admin') this.activeModal = null;
     this.render();
+  }
+
+  refreshSkinViews(): void {
+    if (this.activeModal === 'skins' || this.activeModal === 'admin' || this.activeModal === 'character') {
+      this.renderModal();
+    }
   }
 
   setBlacklist(entries: readonly BlacklistEntry[]): void {
@@ -1628,6 +1635,14 @@ export class Panel {
         this.menuItem('Редактор сцен', () => {
           this.closeDrawer();
           this.h.onOpenSceneStudio?.();
+        }, { variant: 'primary' }),
+      );
+    }
+    if (this.me?.admin && this.h.onOpenSkinStudio) {
+      list.appendChild(
+        this.menuItem('Редактор скинов', () => {
+          this.closeDrawer();
+          this.h.onOpenSkinStudio?.();
         }, { variant: 'primary' }),
       );
     }

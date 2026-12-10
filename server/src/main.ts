@@ -20,6 +20,8 @@ import { HelixClient } from './auth/helix.js';
 import { createStaticHandler } from './net/static.js';
 import { createSceneHttpHandler } from './scenes/http.js';
 import { SceneStore } from './scenes/sceneStore.js';
+import { createSkinHttpHandler } from './skins/http.js';
+import { SkinStore } from './skins/skinStore.js';
 import { Store } from './store/store.js';
 import { SceneServer } from './net/wsServer.js';
 import { startChatReader } from './net/twitch.js';
@@ -59,11 +61,25 @@ async function main(): Promise<void> {
   const sceneStore = new SceneStore({ dataDir: sceneDataDir, defaultSceneId: config.location });
 
   const personalSkinIds = [...new Set(Object.values(PERSONAL_SKINS))];
-  const catalog = {
+  const baseCatalog = {
     defaults: config.skins.default,
     selectable: [...new Set([...(config.skins.selectable ?? config.skins.default), ...personalSkinIds])],
     private: config.skins.private,
     bot: config.skins.bot,
+  };
+  const skinDataDir = config.db_path === ':memory:'
+    ? null
+    : path.resolve(path.dirname(config.db_path), 'skin-studio');
+  const skinStore = new SkinStore({
+    dataDir: skinDataDir,
+    baseCatalog,
+    initialPersonalSkins: PERSONAL_SKINS,
+  });
+  let liveSkins = skinStore.getLiveCatalogState();
+  const resolvePersonalSkin = (login?: string | null): string | null => {
+    if (!login) return null;
+    const norm = login.trim().toLowerCase();
+    return liveSkins.personalSkins[norm] ?? null;
   };
   const helixEnabled = Boolean(secrets.twitchClientId && secrets.twitchClientSecret);
   const authEnabled = Boolean(helixEnabled && secrets.sessionSecret && config.public_url);
@@ -115,13 +131,14 @@ async function main(): Promise<void> {
   const world = new World({
     wordEmotes: () => thirdParty.words,
     skinLookup: (id) => store.getSkin(id),
+    personalSkinLookup: resolvePersonalSkin,
     colorLookup: (id) => store.getColor(id),
     roleLookup: (id) => store.getRole(id),
     badgesLookup: (id) => store.getBadges(id),
     broadcasterLogin: config.channel,
     location,
-    humanSkins: config.skins.default,
-    botSkin: config.skins.bot,
+    humanSkins: liveSkins.catalog.defaults,
+    botSkin: liveSkins.catalog.bot,
     botLogins: new Set(config.bots.map((b) => b.toLowerCase())),
     presenceTtlMs: config.presence_ttl_min * 60_000,
     maxCharacters: config.max_characters,
@@ -192,7 +209,8 @@ async function main(): Promise<void> {
   const tickMs = Math.round(1000 / config.tick_hz);
   const handler = new ClientHandler({
     store,
-    catalog,
+    catalog: () => liveSkins.catalog,
+    personalSkinLookup: resolvePersonalSkin,
     adminIds: new Set(config.admin_ids),
     sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
     applySkin: (id, skin) => world.setSkin(id, skin),
@@ -390,6 +408,27 @@ async function main(): Promise<void> {
       server?.broadcast({ type: 'sceneUpdated', sceneId: routes.defaultSceneId, ...(defDoc ? { scene: defDoc } : {}), routes });
     },
   });
+  const skinHttpHandler = createSkinHttpHandler({
+    store: skinStore,
+    adminIds: new Set(config.admin_ids),
+    sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
+    onCatalogChanged: (ev) => {
+      liveSkins = skinStore.getLiveCatalogState();
+      world.updateSkinConfig({
+        humanSkins: liveSkins.catalog.defaults,
+        botSkin: liveSkins.catalog.bot,
+        personalSkinLookup: resolvePersonalSkin,
+        ...(ev.action === 'deleted' ? { deletedSkinId: ev.skinId } : {}),
+      });
+      handler.notifyCatalogUpdated();
+      server?.broadcast({
+        type: 'skinUpdated',
+        skinId: ev.skinId,
+        version: ev.version,
+        action: ev.action,
+      });
+    },
+  });
   const emoteProxyHandler = createEmoteProxyHandler();
   const imageCheckHandler = createImageCheckHandler();
   const youtubeMetaHandler = createYouTubeMetaHandler();
@@ -399,6 +438,7 @@ async function main(): Promise<void> {
   const httpHandler = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (authHandler?.(req, res)) return true;
     if (sceneHttpHandler(req, res)) return true;
+    if (skinHttpHandler(req, res)) return true;
     if (emoteProxyHandler(req, res)) return true;
     if (imageCheckHandler(req, res)) return true;
     if (youtubeMetaHandler(req, res)) return true;
@@ -418,6 +458,7 @@ async function main(): Promise<void> {
       protocol: PROTOCOL_VERSION,
       location: world.locationId,
       ...(activeSceneDoc ? { scene: activeSceneDoc } : {}),
+      skinVersions: skinStore.getPublishedVersions(),
       tickMs,
     }),
     httpHandler,
