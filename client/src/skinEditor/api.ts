@@ -159,13 +159,17 @@ export class SkinApiClient {
 
   /** Загружает PNG-атлас скина (с Bearer-токеном для draft-atlas.png). */
   async loadAtlasImage(url: string, withAuth = true): Promise<HTMLImageElement> {
+    if (!url || typeof url !== 'string') {
+      throw new ApiRequestError('Не указан адрес атласа скина', 0);
+    }
+    const needsAuth = withAuth || url.startsWith('/api/admin/');
     const sep = url.includes('?') ? '&' : '?';
     const fullUrl = `${this.base}${url}${sep}_ts=${Date.now()}`;
     let res: Response;
     try {
       res = await fetch(fullUrl, {
         cache: 'no-store',
-        headers: this.headers({}, withAuth),
+        headers: this.headers({}, needsAuth),
       });
     } catch {
       const origin = typeof window !== 'undefined' ? window.location.origin : '';

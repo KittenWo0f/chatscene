@@ -121,6 +121,8 @@ function detectBuiltinSkinsDir(explicit?: string | null): string | null {
   const candidates = [
     path.resolve('client/public/skins'),
     path.resolve('client/dist/skins'),
+    path.resolve('../client/public/skins'),
+    path.resolve('../client/dist/skins'),
   ];
   for (const dir of candidates) {
     if (existsSync(path.join(dir, 'index.json')) || existsSync(path.join(dir, 'person1', 'manifest.json'))) {
@@ -404,7 +406,10 @@ export class SkinStore {
   }
 
   private makeSummary(doc: SkinDocument, hasDraft: boolean, isPublished: boolean, hasOverride: boolean): SkinSummary {
-    const atlasUrl = `/api/admin/skins/${encodeURIComponent(doc.meta.id)}/draft-atlas.png?v=${doc.meta.updatedAt}`;
+    const useDraft = hasDraft || !isPublished;
+    const atlasUrl = useDraft
+      ? `/api/admin/skins/${encodeURIComponent(doc.meta.id)}/draft-atlas.png?v=${doc.meta.updatedAt}`
+      : `/api/skins/${encodeURIComponent(doc.meta.id)}/atlas.png?v=${doc.meta.publishedAt ?? doc.meta.updatedAt}`;
     return {
       id: doc.meta.id,
       name: doc.meta.name,
@@ -461,7 +466,16 @@ export class SkinStore {
     return out;
   }
 
-  getDraftOrBuiltin(id: string): { draft: SkinDocument; published: SkinDocument | null; summary: SkinSummary } | null {
+  getDraftOrBuiltin(id: string): {
+    id: string;
+    isBuiltin: boolean;
+    hasOverride: boolean;
+    draft: SkinDocument;
+    published: SkinDocument | null;
+    summary: SkinSummary;
+    draftAtlasUrl: string;
+    publishedAtlasUrl: string | null;
+  } | null {
     const pair = this.resolvedDraftPair(id);
     if (!pair) return null;
     const rec = this.stored.get(id);
@@ -472,10 +486,19 @@ export class SkinStore {
             JSON.stringify({ ...pair.published, atlasUrl: '', meta: { ...pair.published.meta, updatedAt: 0, publishedAt: 0 } }) ||
           (rec.draftAtlasFile && rec.draftAtlasFile !== rec.publishedAtlasFile)),
     );
+    const draftAtlasUrl = pair.doc.atlasUrl || `/api/admin/skins/${encodeURIComponent(id)}/draft-atlas.png?v=${pair.doc.meta.updatedAt}`;
+    const publishedAtlasUrl = pair.published
+      ? `/api/skins/${encodeURIComponent(id)}/atlas.png?v=${pair.published.meta.publishedAt ?? pair.published.meta.updatedAt}`
+      : null;
     return {
+      id,
+      isBuiltin: pair.doc.meta.isBuiltin,
+      hasOverride: pair.hasOverride,
       draft: pair.doc,
       published: pair.published,
       summary: this.makeSummary(pair.doc, hasDraft, Boolean(pair.published), pair.hasOverride),
+      draftAtlasUrl,
+      publishedAtlasUrl,
     };
   }
 
@@ -889,7 +912,7 @@ export class SkinStore {
     };
   }
 
-  resetBuiltinSkin(id: string): SkinOutcome<{ summary: SkinSummary; version: number }> {
+  resetBuiltinSkin(id: string): SkinOutcome<{ draft: SkinDocument; published: SkinDocument | null; summary: SkinSummary; version: number }> {
     const builtin = this.factoryBuiltins.get(id);
     if (!builtin) {
       return { ok: false, status: 400, error: 'Сброс доступен только для встроенных базовых скинов' };
@@ -901,10 +924,15 @@ export class SkinStore {
       this.stored.delete(id);
       this.saveToDisk();
     }
+    const freshDraft = this.cloneDoc(builtin.doc);
+    freshDraft.atlasUrl = `/api/admin/skins/${encodeURIComponent(id)}/draft-atlas.png?v=${freshDraft.meta.updatedAt}`;
+    const freshPub = this.cloneDoc(builtin.doc);
     return {
       ok: true,
       data: {
-        summary: this.makeSummary(this.cloneDoc(builtin.doc), false, true, false),
+        draft: freshDraft,
+        published: freshPub,
+        summary: this.makeSummary(freshDraft, false, true, false),
         version: Date.now(),
       },
     };

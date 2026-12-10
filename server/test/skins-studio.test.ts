@@ -132,8 +132,10 @@ describe('SkinStore, RBAC HTTP API и живое обновление катал
 
       const adminList = await reqJson(server, 'GET', '/api/admin/skins', { token: adminToken });
       expect(adminList.status).toBe(200);
-      const skins = adminList.json.skins as Array<{ id: string }>;
-      expect(skins.some((s) => s.id === 'person1')).toBe(true);
+      const skins = adminList.json.skins as Array<{ id: string; atlasUrl: string }>;
+      const person1Summary = skins.find((s) => s.id === 'person1');
+      expect(person1Summary).toBeDefined();
+      expect(person1Summary!.atlasUrl).toMatch(/^\/api\/skins\/person1\/atlas\.png/);
 
       // 2. Валидация PNG и санитайз SVG при загрузке детали
       const pngB64 = makeBlankTransparentPng(32, 32).toString('base64');
@@ -163,6 +165,24 @@ describe('SkinStore, RBAC HTTP API и живое обновление катал
 
       const getBuiltin = await reqJson(server, 'GET', '/api/admin/skins/person1', { token: adminToken });
       expect(getBuiltin.status).toBe(200);
+      expect(getBuiltin.json.id).toBe('person1');
+      expect(getBuiltin.json.isBuiltin).toBe(true);
+      expect(getBuiltin.json.hasOverride).toBe(false);
+      expect(typeof getBuiltin.json.draftAtlasUrl).toBe('string');
+      expect(String(getBuiltin.json.draftAtlasUrl)).toContain('/api/admin/skins/person1/draft-atlas.png');
+      expect(String(getBuiltin.json.publishedAtlasUrl)).toContain('/api/skins/person1/atlas.png');
+
+      const addr = server.address() as { port: number };
+      const draftAtlasRes = await fetch(`http://127.0.0.1:${addr.port}${String(getBuiltin.json.draftAtlasUrl)}`, {
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      expect(draftAtlasRes.status).toBe(200);
+      expect(draftAtlasRes.headers.get('content-type')).toBe('image/png');
+
+      const pubAtlasRes = await fetch(`http://127.0.0.1:${addr.port}${String(getBuiltin.json.publishedAtlasUrl)}`);
+      expect(pubAtlasRes.status).toBe(200);
+      expect(pubAtlasRes.headers.get('content-type')).toBe('image/png');
+
       const draftDoc = getBuiltin.json.draft as Record<string, unknown>;
       const draftMeta = draftDoc.meta as Record<string, unknown>;
       draftMeta.name = 'Персонаж 1 (тест)';
@@ -189,6 +209,8 @@ describe('SkinStore, RBAC HTTP API и живое обновление катал
 
       const resetBuiltin = await reqJson(server, 'POST', '/api/admin/skins/person1/reset', { token: adminToken });
       expect(resetBuiltin.status).toBe(200);
+      expect(resetBuiltin.json.draft).toBeDefined();
+      expect(resetBuiltin.json.published).toBeDefined();
       const afterReset = await reqJson(server, 'GET', '/api/skins/person1/manifest.json');
       expect(afterReset.json.name).toBe(origName);
 

@@ -329,8 +329,8 @@ export class SkinManagerView {
       const useDraft = s.hasDraft || !s.isPublished;
       const atlasUrl = useDraft
         ? `/api/admin/skins/${encodeURIComponent(s.id)}/draft-atlas.png`
-        : s.atlasUrl;
-      const img = await this.cb.api.loadAtlasImage(atlasUrl, useDraft);
+        : s.atlasUrl || `/api/skins/${encodeURIComponent(s.id)}/atlas.png`;
+      const img = await this.cb.api.loadAtlasImage(atlasUrl, atlasUrl.startsWith('/api/admin/'));
       const c = renderSkinPoseCanvas(s.previewManifest, img, this.skeleton, {
         anim: 'idle',
         time: 0,

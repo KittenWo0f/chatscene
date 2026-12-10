@@ -176,7 +176,12 @@ export class SkinStudioController {
     }
     try {
       const details = await this.api.getAdminSkin(id);
-      const atlasImg = await this.api.loadAtlasImage(details.draftAtlasUrl, true);
+      const atlasUrl =
+        details.draftAtlasUrl ||
+        details.draft?.atlasUrl ||
+        details.summary?.atlasUrl ||
+        `/api/admin/skins/${encodeURIComponent(id)}/draft-atlas.png`;
+      const atlasImg = await this.api.loadAtlasImage(atlasUrl, true);
       const doc = details.draft;
       const partGraphics = extractPartsFromAtlas(atlasImg, doc.parts);
 
