@@ -30,7 +30,8 @@ function serverUrl(): string {
     if (q) return q;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return (import.meta.env.VITE_SERVER_URL as string | undefined) ?? `${proto}//${window.location.host}`;
+  const configured = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
+  return configured || `${proto}//${window.location.host}`;
 }
 
 const statusEl = document.getElementById('status')!;

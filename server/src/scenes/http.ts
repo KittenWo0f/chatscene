@@ -1,12 +1,16 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SceneDocument, SceneRouteConfig } from '@chatscene/shared';
 import { verifySessionToken } from '../auth/token.js';
+import { applyAdminCors, applyPublicCors, handleAdminPreflight } from '../net/cors.js';
 import type { SceneStore } from './sceneStore.js';
 
 export interface SceneHttpOptions {
   store: SceneStore;
   adminIds: ReadonlySet<string>;
   sessionSecret: string | undefined;
+  allowedOrigins?: readonly string[];
+  allowSameOrigin?: boolean;
+  trustProxy?: boolean;
   onScenePublished?: (doc: SceneDocument, routes: SceneRouteConfig) => void;
   onRoutesUpdated?: (routes: SceneRouteConfig) => void;
   now?: () => number;
@@ -82,61 +86,102 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
 
     // Публичная раздача загруженных ассетов с безопасными заголовками
     const uploadMatch = /^\/api\/scene-assets\/uploads\/([^/]+)$/.exec(pathname);
-    if (uploadMatch && (method === 'GET' || method === 'HEAD')) {
-      let filename: string;
-      try {
-        filename = decodeURIComponent(uploadMatch[1]!);
-      } catch {
-        res.writeHead(400).end();
+    if (uploadMatch) {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
         return true;
       }
-      const file = opt.store.readUploadedFile(filename);
-      if (!file) {
-        res.writeHead(404).end();
+      if (method === 'GET' || method === 'HEAD') {
+        let filename: string;
+        try {
+          filename = decodeURIComponent(uploadMatch[1]!);
+        } catch {
+          res.writeHead(400).end();
+          return true;
+        }
+        const file = opt.store.readUploadedFile(filename);
+        if (!file) {
+          res.writeHead(404).end();
+          return true;
+        }
+        const headers: Record<string, string | number> = {
+          'content-type': file.mime,
+          'content-length': file.buffer.length,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'public, max-age=86400',
+        };
+        if (file.mime.startsWith('image/svg+xml')) {
+          headers['content-security-policy'] = "default-src 'none'; sandbox";
+        }
+        res.writeHead(200, headers);
+        if (method === 'HEAD') res.end();
+        else res.end(file.buffer);
         return true;
       }
-      const headers: Record<string, string | number> = {
-        'content-type': file.mime,
-        'content-length': file.buffer.length,
-        'x-content-type-options': 'nosniff',
-        'cache-control': 'public, max-age=86400',
-      };
-      if (file.mime.startsWith('image/svg+xml')) {
-        headers['content-security-policy'] = "default-src 'none'; sandbox";
-      }
-      res.writeHead(200, headers);
-      if (method === 'HEAD') res.end();
-      else res.end(file.buffer);
-      return true;
     }
 
     // Публичные опубликованные сцены (черновики не возвращаются)
-    if (pathname === '/api/scenes/active' && method === 'GET') {
-      const route = url.searchParams.get('route') ?? '/';
-      const scene = opt.store.resolveSceneForRoute(route);
-      sendJson(res, 200, { scene, routes: opt.store.getRoutes() });
-      return true;
+    if (pathname === '/api/scenes/active') {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
+        return true;
+      }
+      if (method === 'GET') {
+        const route = url.searchParams.get('route') ?? '/';
+        const scene = opt.store.resolveSceneForRoute(route);
+        sendJson(res, 200, { scene, routes: opt.store.getRoutes() });
+        return true;
+      }
     }
 
-    if (pathname === '/api/scenes/published' && method === 'GET') {
-      sendJson(res, 200, { scenes: opt.store.listPublishedSummaries(), routes: opt.store.getRoutes() });
-      return true;
+    if (pathname === '/api/scenes/published') {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
+        return true;
+      }
+      if (method === 'GET') {
+        sendJson(res, 200, { scenes: opt.store.listPublishedSummaries(), routes: opt.store.getRoutes() });
+        return true;
+      }
     }
 
     const pubMatch = /^\/api\/scenes\/([^/]+)\/published$/.exec(pathname);
-    if (pubMatch && method === 'GET') {
-      const id = decodeURIComponent(pubMatch[1]!);
-      const scene = opt.store.getPublishedScene(id);
-      if (!scene) {
-        sendJson(res, 404, { error: 'Опубликованная сцена не найдена' });
+    if (pubMatch) {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
         return true;
       }
-      sendJson(res, 200, { scene });
-      return true;
+      if (method === 'GET') {
+        const id = decodeURIComponent(pubMatch[1]!);
+        const scene = opt.store.getPublishedScene(id);
+        if (!scene) {
+          sendJson(res, 404, { error: 'Опубликованная сцена не найдена' });
+          return true;
+        }
+        sendJson(res, 200, { scene });
+        return true;
+      }
     }
 
-    // Все маршруты /api/admin/* защищены строгой проверкой прав администратора
-    if (!pathname.startsWith('/api/admin/')) return false;
+    // Все административные маршруты сцен/ассетов/маршрутов защищены строгой проверкой прав администратора
+    const isSceneAdminPath =
+      pathname === '/api/admin/scenes' ||
+      pathname.startsWith('/api/admin/scenes/') ||
+      pathname === '/api/admin/scene-routes' ||
+      pathname === '/api/admin/assets' ||
+      pathname.startsWith('/api/admin/assets/');
+    if (!isSceneAdminPath) return false;
+
+    const cors = applyAdminCors(req, res, {
+      ...(opt.allowedOrigins ? { allowedOrigins: opt.allowedOrigins } : {}),
+      ...(opt.allowSameOrigin !== undefined ? { allowSameOrigin: opt.allowSameOrigin } : {}),
+      ...(opt.trustProxy !== undefined ? { trustProxy: opt.trustProxy } : {}),
+    });
+    if (handleAdminPreflight(req, res, cors)) return true;
 
     if (!requireAdmin(req, res)) return true;
 
@@ -148,13 +193,14 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
     if (pathname === '/api/admin/scenes' && method === 'POST') {
       void readJsonBody(req, MAX_JSON_BODY)
         .then((body) => {
-          const b = (body ?? {}) as { mode?: unknown; name?: unknown; sourceId?: unknown; rawJson?: unknown };
+          const b = (body ?? {}) as { mode?: unknown; name?: unknown; sourceId?: unknown; rawJson?: unknown; doc?: unknown };
           const name = typeof b.name === 'string' ? b.name : undefined;
           let outcome;
           if (b.mode === 'duplicate' && typeof b.sourceId === 'string') {
             outcome = opt.store.duplicateScene(b.sourceId, name);
-          } else if (b.mode === 'import' && typeof b.rawJson === 'string') {
-            outcome = opt.store.importScene(b.rawJson, name);
+          } else if (b.mode === 'import' && (typeof b.rawJson === 'string' || (b.doc !== undefined && b.doc !== null))) {
+            const rawJson = typeof b.rawJson === 'string' ? b.rawJson : JSON.stringify(b.doc);
+            outcome = opt.store.importScene(rawJson, name);
           } else if (b.mode === 'blank' || !b.mode) {
             outcome = opt.store.createBlank(name ?? 'Новая сцена');
           } else {
@@ -165,7 +211,12 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
             sendJson(res, outcome.status, { error: outcome.error, details: outcome.details });
             return;
           }
-          sendJson(res, 201, { scene: outcome.data });
+          const created = opt.store.getDraftOrBuiltin(outcome.data.id);
+          sendJson(res, 201, {
+            scene: outcome.data,
+            summary: outcome.data,
+            draft: created?.draft ?? outcome.data.previewDoc,
+          });
         })
         .catch((err: unknown) => {
           const msg = err instanceof Error && err.message === 'BODY_TOO_LARGE' ? 'Слишком большой JSON' : 'Некорректный JSON';
@@ -202,11 +253,11 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
     if (pathname === '/api/admin/assets/upload' && method === 'POST') {
       void readJsonBody(req, MAX_UPLOAD_BODY)
         .then((body) => {
-          const b = (body ?? {}) as { name?: string; mime?: string; dataBase64?: string };
+          const b = (body ?? {}) as { name?: string; mime?: string; dataBase64?: string; contentBase64?: string };
           const outcome = opt.store.uploadAsset({
             name: b.name ?? 'asset',
             mime: b.mime ?? '',
-            dataBase64: b.dataBase64 ?? '',
+            dataBase64: b.dataBase64 ?? b.contentBase64 ?? '',
           });
           if (!outcome.ok) {
             sendJson(res, outcome.status, { error: outcome.error });
@@ -239,7 +290,8 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
       const id = decodeURIComponent(sceneDraftMatch[1]!);
       void readJsonBody(req, MAX_JSON_BODY)
         .then((body) => {
-          const outcome = opt.store.saveDraft(id, body);
+          const rawDoc = body && typeof body === 'object' && 'doc' in body ? (body as { doc: unknown }).doc : body;
+          const outcome = opt.store.saveDraft(id, rawDoc);
           if (!outcome.ok) {
             sendJson(res, outcome.status, { error: outcome.error, details: outcome.details });
             return;
@@ -288,7 +340,7 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
         sendJson(res, 404, { error: 'Сцена не найдена' });
         return true;
       }
-      sendJson(res, 200, data);
+      sendJson(res, 200, { id, isBuiltin: data.draft.meta.isBuiltin, ...data });
       return true;
     }
     if (sceneMatch && method === 'DELETE') {

@@ -12,6 +12,8 @@ import {
   parseTwitchLoginList,
 } from '@chatscene/shared';
 import { createSessionToken } from '../src/auth/token.js';
+import { createSceneHttpHandler } from '../src/scenes/http.js';
+import { SceneStore } from '../src/scenes/sceneStore.js';
 import { createSkinHttpHandler } from '../src/skins/http.js';
 import { SkinStore, makeBlankTransparentPng } from '../src/skins/skinStore.js';
 import { makeWorld, say } from './helpers.js';
@@ -270,5 +272,73 @@ describe('SkinStore, RBAC HTTP API и живое обновление катал
       personalSkinLookup: (login) => (login ? personal[login] ?? null : null),
     });
     expect(world.snapshot()[0]!.skin).toBe('alice_vip');
+  });
+
+  it('не перекрывает /api/admin/skins при подключении после sceneHttpHandler и корректно отдаёт CORS/OPTIONS', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'chatscene-skins-chain-'));
+    const sceneStore = new SceneStore({ dataDir: dir });
+    const skinStore = new SkinStore({
+      dataDir: dir,
+      builtinSkinsDir: resolveTestBuiltinDir(),
+    });
+    const allowedOrigins = ['https://example.github.io'];
+    const sceneHandler = createSceneHttpHandler({
+      store: sceneStore,
+      adminIds: new Set(['admin1']),
+      sessionSecret: SECRET,
+      allowedOrigins,
+      allowSameOrigin: true,
+    });
+    const skinHandler = createSkinHttpHandler({
+      store: skinStore,
+      adminIds: new Set(['admin1']),
+      sessionSecret: SECRET,
+      allowedOrigins,
+      allowSameOrigin: true,
+    });
+    const server = http.createServer((req, res) => {
+      if (sceneHandler(req, res)) return;
+      if (skinHandler(req, res)) return;
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const addr = server.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      const adminToken = createSessionToken({ uid: 'admin1', login: 'admin', name: 'Admin' }, SECRET, Date.now(), 3600_000);
+
+      const opt = await fetch(`${base}/api/admin/skins`, {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://example.github.io',
+          'access-control-request-method': 'GET',
+          'access-control-request-headers': 'authorization',
+        },
+      });
+      expect(opt.status).toBe(204);
+      expect(opt.headers.get('access-control-allow-origin')).toBe('https://example.github.io');
+
+      const res = await fetch(`${base}/api/admin/skins`, {
+        headers: {
+          origin: 'https://example.github.io',
+          authorization: `Bearer ${adminToken}`,
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('access-control-allow-origin')).toBe('https://example.github.io');
+      const data = (await res.json()) as { skins: unknown[] };
+      expect(Array.isArray(data.skins)).toBe(true);
+      expect(data.skins.length).toBeGreaterThan(0);
+
+      const pubCatalog = await fetch(`${base}/api/skins/catalog`, {
+        headers: { origin: 'https://example.github.io' },
+      });
+      expect(pubCatalog.status).toBe(200);
+      expect(pubCatalog.headers.get('access-control-allow-origin')).toBe('*');
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

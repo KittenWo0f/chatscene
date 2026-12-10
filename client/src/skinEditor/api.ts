@@ -30,10 +30,21 @@ export class SkinApiClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}, includeAuth = true): Promise<T> {
-    const res = await fetch(`${this.base}${path}`, {
-      ...init,
-      headers: this.headers(init.headers as Record<string, string> | undefined, includeAuth),
-    });
+    const targetUrl = `${this.base}${path}`;
+    let res: Response;
+    try {
+      res = await fetch(targetUrl, {
+        ...init,
+        headers: this.headers(init.headers as Record<string, string> | undefined, includeAuth),
+      });
+    } catch {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const serverHint = this.base || origin;
+      throw new ApiRequestError(
+        `Не удалось выполнить запрос к серверу (${serverHint}). Проверьте соединение и список allowed_origins в настройках сервера.`,
+        0,
+      );
+    }
     const text = await res.text();
     let data: Record<string, unknown> = {};
     if (text) {
@@ -150,10 +161,17 @@ export class SkinApiClient {
   async loadAtlasImage(url: string, withAuth = true): Promise<HTMLImageElement> {
     const sep = url.includes('?') ? '&' : '?';
     const fullUrl = `${this.base}${url}${sep}_ts=${Date.now()}`;
-    const res = await fetch(fullUrl, {
-      cache: 'no-store',
-      headers: this.headers({}, withAuth),
-    });
+    let res: Response;
+    try {
+      res = await fetch(fullUrl, {
+        cache: 'no-store',
+        headers: this.headers({}, withAuth),
+      });
+    } catch {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const serverHint = this.base || origin;
+      throw new ApiRequestError(`Не удалось загрузить атлас скина с сервера (${serverHint})`, 0);
+    }
     if (!res.ok) throw new ApiRequestError('Не удалось загрузить атлас скина', res.status);
     const blob = await res.blob();
     const objUrl = URL.createObjectURL(blob);

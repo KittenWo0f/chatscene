@@ -184,6 +184,8 @@ describe('HTTP API и RBAC редактора сцен', () => {
       store,
       adminIds: new Set(['1']),
       sessionSecret: secret,
+      allowedOrigins: ['https://example.github.io'],
+      allowSameOrigin: true,
     });
     const server = http.createServer((req, res) => {
       if (!handler(req, res)) {
@@ -349,6 +351,57 @@ describe('HTTP API и RBAC редактора сцен', () => {
         headers: { authorization: `Bearer ${ctx.adminToken}` },
       });
       expect(delAssetForce.status).toBe(200);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('обрабатывает CORS и OPTIONS preflight для разрешённых и сторонних origin без wildcard на админке', async () => {
+    const ctx = await startServer();
+    try {
+      // Публичный маршрут отдаёт * и поддерживает OPTIONS
+      const pubOpt = await fetch(`${ctx.baseUrl}/api/scenes/active`, {
+        method: 'OPTIONS',
+        headers: { origin: 'https://any-client.example' },
+      });
+      expect(pubOpt.status).toBe(204);
+      expect(pubOpt.headers.get('access-control-allow-origin')).toBe('*');
+
+      // Разрешённый origin на админском preflight OPTIONS получает 204 без Authorization и точное совпадение Origin
+      const adminPreflightOk = await fetch(`${ctx.baseUrl}/api/admin/scenes`, {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://example.github.io',
+          'access-control-request-method': 'GET',
+          'access-control-request-headers': 'authorization',
+        },
+      });
+      expect(adminPreflightOk.status).toBe(204);
+      expect(adminPreflightOk.headers.get('access-control-allow-origin')).toBe('https://example.github.io');
+      expect(adminPreflightOk.headers.get('access-control-allow-headers')).toContain('Authorization');
+
+      // Запрос с разрешённым Origin и токеном возвращает 200 и Vary: Origin
+      const adminGetOk = await fetch(`${ctx.baseUrl}/api/admin/scenes`, {
+        headers: {
+          origin: 'https://example.github.io',
+          authorization: `Bearer ${ctx.adminToken}`,
+        },
+      });
+      expect(adminGetOk.status).toBe(200);
+      expect(adminGetOk.headers.get('access-control-allow-origin')).toBe('https://example.github.io');
+      expect(adminGetOk.headers.get('vary')).toContain('Origin');
+
+      // Неразрешённый сторонний Origin отклоняется на preflight и никогда не получает *
+      const adminPreflightDenied = await fetch(`${ctx.baseUrl}/api/admin/scenes`, {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://evil.example',
+          'access-control-request-method': 'GET',
+          'access-control-request-headers': 'authorization',
+        },
+      });
+      expect(adminPreflightDenied.status).toBe(403);
+      expect(adminPreflightDenied.headers.get('access-control-allow-origin')).toBeNull();
     } finally {
       await ctx.close();
     }

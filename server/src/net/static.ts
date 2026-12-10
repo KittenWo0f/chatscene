@@ -2,6 +2,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 
+import { applyPublicCors } from './cors.js';
+
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -20,9 +22,15 @@ export function createStaticHandler(distDir: string): (req: IncomingMessage, res
   const root = path.resolve(distDir);
   if (!existsSync(root)) return () => false;
   return (req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     const rawPath = new URL(req.url ?? '/', 'http://localhost').pathname;
     if (rawPath === '/healthz') return false;
+    if (req.method === 'OPTIONS') {
+      applyPublicCors(res);
+      res.writeHead(204).end();
+      return true;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+    applyPublicCors(res);
     let decoded: string;
     try {
       decoded = decodeURIComponent(rawPath);

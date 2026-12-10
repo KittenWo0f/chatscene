@@ -34,10 +34,21 @@ export class SceneApiClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}, includeAuth = true): Promise<T> {
-    const res = await fetch(`${this.base}${path}`, {
-      ...init,
-      headers: this.headers(init.headers as Record<string, string> | undefined, includeAuth),
-    });
+    const targetUrl = `${this.base}${path}`;
+    let res: Response;
+    try {
+      res = await fetch(targetUrl, {
+        ...init,
+        headers: this.headers(init.headers as Record<string, string> | undefined, includeAuth),
+      });
+    } catch {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const serverHint = this.base || origin;
+      throw new ApiRequestError(
+        `Не удалось выполнить запрос к серверу (${serverHint}). Проверьте соединение и список allowed_origins в настройках сервера.`,
+        0,
+      );
+    }
     const text = await res.text();
     let data: Record<string, unknown> = {};
     if (text) {
@@ -90,10 +101,11 @@ export class SceneApiClient {
   }
 
   async importScene(doc: unknown, name?: string): Promise<{ summary: SceneSummary; draft: SceneDocument }> {
+    const rawJson = typeof doc === 'string' ? doc : JSON.stringify(doc);
     return this.request('/api/admin/scenes', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'import', doc, ...(name ? { name } : {}) }),
+      body: JSON.stringify({ mode: 'import', rawJson, ...(name ? { name } : {}) }),
     });
   }
 
@@ -144,14 +156,14 @@ export class SceneApiClient {
     for (let i = 0; i < bytes.length; i += 0x8000) {
       bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     }
-    const contentBase64 = btoa(bin);
+    const dataBase64 = btoa(bin);
     return this.request('/api/admin/assets/upload', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         name: file.name,
         mime: file.type || (file.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'),
-        contentBase64,
+        dataBase64,
       }),
     });
   }

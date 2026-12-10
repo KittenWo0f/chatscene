@@ -390,6 +390,9 @@ async function main(): Promise<void> {
     store: sceneStore,
     adminIds: new Set(config.admin_ids),
     sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
+    allowedOrigins: authAllowedOrigins,
+    allowSameOrigin: true,
+    trustProxy: config.trust_proxy,
     onScenePublished: (publishedDoc, routes) => {
       if (world.locationId === publishedDoc.meta.id) {
         activeSceneDoc = publishedDoc;
@@ -412,6 +415,9 @@ async function main(): Promise<void> {
     store: skinStore,
     adminIds: new Set(config.admin_ids),
     sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
+    allowedOrigins: authAllowedOrigins,
+    allowSameOrigin: true,
+    trustProxy: config.trust_proxy,
     onCatalogChanged: (ev) => {
       liveSkins = skinStore.getLiveCatalogState();
       world.updateSkinConfig({

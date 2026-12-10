@@ -1,11 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { verifySessionToken } from '../auth/token.js';
+import { applyAdminCors, applyPublicCors, handleAdminPreflight } from '../net/cors.js';
 import type { SkinStore } from './skinStore.js';
 
 export interface SkinHttpOptions {
   store: SkinStore;
   adminIds: ReadonlySet<string>;
   sessionSecret: string | undefined;
+  allowedOrigins?: readonly string[];
+  allowSameOrigin?: boolean;
+  trustProxy?: boolean;
   onCatalogChanged?: (event: { skinId: string; version: number; action: 'published' | 'reset' | 'deleted' }) => void;
   now?: () => number;
 }
@@ -79,70 +83,100 @@ export function createSkinHttpHandler(opt: SkinHttpOptions): (req: IncomingMessa
     const method = req.method ?? 'GET';
 
     // Публичная раздача метаданных каталога скинов (имена, версии, без черновиков)
-    if (pathname === '/api/skins/catalog' && method === 'GET') {
-      const live = opt.store.getLiveCatalogState();
-      sendJson(res, 200, {
-        catalog: live.catalog,
-        versions: live.versions,
-        skinMeta: live.skinMeta,
-      });
-      return true;
+    if (pathname === '/api/skins/catalog') {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
+        return true;
+      }
+      if (method === 'GET') {
+        const live = opt.store.getLiveCatalogState();
+        sendJson(res, 200, {
+          catalog: live.catalog,
+          versions: live.versions,
+          skinMeta: live.skinMeta,
+        });
+        return true;
+      }
     }
 
     // Публичный опубликованный манифест скина
     const pubManifestMatch = /^\/api\/skins\/([^/]+)\/manifest\.json$/.exec(pathname);
-    if (pubManifestMatch && (method === 'GET' || method === 'HEAD')) {
-      let id: string;
-      try {
-        id = decodeURIComponent(pubManifestMatch[1]!);
-      } catch {
-        res.writeHead(400).end();
+    if (pubManifestMatch) {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
         return true;
       }
-      const manifest = opt.store.getPublishedManifest(id);
-      if (!manifest) {
-        sendJson(res, 404, { error: 'Опубликованный скин не найден' });
+      if (method === 'GET' || method === 'HEAD') {
+        let id: string;
+        try {
+          id = decodeURIComponent(pubManifestMatch[1]!);
+        } catch {
+          res.writeHead(400).end();
+          return true;
+        }
+        const manifest = opt.store.getPublishedManifest(id);
+        if (!manifest) {
+          sendJson(res, 404, { error: 'Опубликованный скин не найден' });
+          return true;
+        }
+        const payload = JSON.stringify(manifest);
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-cache',
+        });
+        if (method === 'HEAD') res.end();
+        else res.end(payload);
         return true;
       }
-      const payload = JSON.stringify(manifest);
-      res.writeHead(200, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-cache',
-      });
-      if (method === 'HEAD') res.end();
-      else res.end(payload);
-      return true;
     }
 
     // Публичный опубликованный PNG-атлас скина
     const pubAtlasMatch = /^\/api\/skins\/([^/]+)\/atlas\.png$/.exec(pathname);
-    if (pubAtlasMatch && (method === 'GET' || method === 'HEAD')) {
-      let id: string;
-      try {
-        id = decodeURIComponent(pubAtlasMatch[1]!);
-      } catch {
-        res.writeHead(400).end();
+    if (pubAtlasMatch) {
+      applyPublicCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204).end();
         return true;
       }
-      const buf = opt.store.getPublishedAtlas(id);
-      if (!buf) {
-        res.writeHead(404).end();
+      if (method === 'GET' || method === 'HEAD') {
+        let id: string;
+        try {
+          id = decodeURIComponent(pubAtlasMatch[1]!);
+        } catch {
+          res.writeHead(400).end();
+          return true;
+        }
+        const buf = opt.store.getPublishedAtlas(id);
+        if (!buf) {
+          res.writeHead(404).end();
+          return true;
+        }
+        const hasVer = url.searchParams.has('v');
+        res.writeHead(200, {
+          'content-type': 'image/png',
+          'content-length': buf.length,
+          'x-content-type-options': 'nosniff',
+          'cache-control': hasVer ? 'public, max-age=31536000, immutable' : 'no-cache',
+        });
+        if (method === 'HEAD') res.end();
+        else res.end(buf);
         return true;
       }
-      const hasVer = url.searchParams.has('v');
-      res.writeHead(200, {
-        'content-type': 'image/png',
-        'content-length': buf.length,
-        'x-content-type-options': 'nosniff',
-        'cache-control': hasVer ? 'public, max-age=31536000, immutable' : 'no-cache',
-      });
-      if (method === 'HEAD') res.end();
-      else res.end(buf);
-      return true;
     }
 
     // Все административные маршруты /api/admin/skins/* требуют прав администратора
-    if (!pathname.startsWith('/api/admin/skins')) return false;
+    const isSkinAdminPath = pathname === '/api/admin/skins' || pathname.startsWith('/api/admin/skins/');
+    if (!isSkinAdminPath) return false;
+
+    const cors = applyAdminCors(req, res, {
+      ...(opt.allowedOrigins ? { allowedOrigins: opt.allowedOrigins } : {}),
+      ...(opt.allowSameOrigin !== undefined ? { allowSameOrigin: opt.allowSameOrigin } : {}),
+      ...(opt.trustProxy !== undefined ? { trustProxy: opt.trustProxy } : {}),
+    });
+    if (handleAdminPreflight(req, res, cors)) return true;
+
     if (!requireAdmin(req, res)) return true;
 
     if (pathname === '/api/admin/skins' && method === 'GET') {
