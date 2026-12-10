@@ -20,6 +20,8 @@ export interface Location {
   height: number;
   /** Путь к фону относительно корня клиента (public/). */
   background: string;
+  /** Включены ли снежки (по умолчанию true только для id === 'winter'). */
+  enableSnowballs?: boolean;
   /** Координаты основания новогодней ёлки. */
   christmasTree?: Vec2;
   /** Координаты основания снеговика. */

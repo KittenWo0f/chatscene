@@ -1,11 +1,15 @@
 import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import {
+  BUILTIN_SCENES,
   SNOWBALL_COOLDOWN_MS,
   ensureReadableColor,
+  migrateSceneDocument,
+  sceneToLocation,
   type AnimName,
   type CharacterView,
   type ChatRole,
   type Location,
+  type SceneDocument,
   type SkeletonData,
   type SnowSplashView,
   type SnowmanView,
@@ -15,9 +19,9 @@ import { SkeletalActor } from './rig.js';
 import { getRoleTextures } from './roleBadges.js';
 import { BubbleView } from './scene/bubble.js';
 import { setEmoteProxyBase } from './scene/emotes.js';
+import { SceneRenderer } from './scene/renderer.js';
 import { SnowballController } from './scene/snowballs.js';
 import { SnowmanActor } from './scene/snowman.js';
-import { WinterAmbienceController } from './scene/winterFx.js';
 import { loadSkeleton, loadSkin, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
@@ -129,10 +133,13 @@ export class Scene {
   private readonly snowballs: SnowballController;
   private snowman: SnowmanActor | null = null;
   private snowmanView: SnowmanView | undefined;
-  private readonly winterFx: WinterAmbienceController;
+  private readonly sceneRenderer: SceneRenderer;
 
   private location: Location | null = null;
-  private bg: Sprite | null = null;
+  private sceneDoc: SceneDocument | null = null;
+  private bgHit: Graphics | null = null;
+  private loadSeq = 0;
+  private pointerNorm: { x: number; y: number } | null = null;
   private emoteClockMs = 0;
 
   private fitScale = 1;
@@ -159,12 +166,12 @@ export class Scene {
   private suppressTapUntil = 0;
   private skeleton: SkeletonData | null = null;
 
-  private constructor(private readonly app: Application, host: HTMLElement) {
+  private constructor(private readonly app: Application, host: HTMLElement, proxyBase: string) {
     this.world.sortableChildren = true;
     this.overlay.sortableChildren = true;
     this.overlay.eventMode = 'none';
+    this.sceneRenderer = new SceneRenderer(this.world, proxyBase);
     this.snowballs = new SnowballController(this.world);
-    this.winterFx = new WinterAmbienceController(this.world);
 
     app.stage.addChild(this.world, this.overlay);
     app.ticker.add((t) => this.update(t.deltaMS / 1000));
@@ -198,7 +205,11 @@ export class Scene {
     app.canvas.style.height = '100%';
     app.canvas.style.touchAction = 'none';
     host.appendChild(app.canvas);
-    return new Scene(app, host);
+    return new Scene(app, host, proxyBase);
+  }
+
+  private isSnowballLocation(): boolean {
+    return Boolean(this.location && (this.location.enableSnowballs ?? this.location.id === 'winter'));
   }
 
   private installKeyboardMovement(): void {
@@ -269,7 +280,14 @@ export class Scene {
     });
 
     canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'mouse' && this.snowballMode && this.location?.id === 'winter') {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.pointerNorm = {
+          x: Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1)),
+          y: Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1)),
+        };
+      }
+      if (e.pointerType === 'mouse' && this.snowballMode && this.isSnowballLocation()) {
         this.snowballs.aimWorld = clientToWorld(e.clientX, e.clientY);
       }
       if (!active.has(e.pointerId)) return;
@@ -321,7 +339,7 @@ export class Scene {
         lastSingle = { x: e.clientX, y: e.clientY };
         lastPinchDist = 0;
         lastPinchMid = null;
-        if (e.pointerType !== 'mouse' && this.snowballMode && this.move && this.location?.id === 'winter') {
+        if (e.pointerType !== 'mouse' && this.snowballMode && this.move && this.isSnowballLocation()) {
           clearLongPress();
           const startX = e.clientX;
           const startY = e.clientY;
@@ -358,6 +376,7 @@ export class Scene {
     canvas.addEventListener('pointercancel', endPtr);
     canvas.addEventListener('pointerleave', () => {
       this.snowballs.aimWorld = null;
+      this.pointerNorm = null;
     });
 
     canvas.addEventListener(
@@ -409,7 +428,7 @@ export class Scene {
   }
 
   private syncNodeInteraction(): void {
-    const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.isSnowballLocation());
     for (const n of this.nodes.values()) {
       n.hitBox.eventMode = canPick && n.id !== this.selfId ? 'static' : 'none';
     }
@@ -445,16 +464,39 @@ export class Scene {
     this.syncBgInteraction();
   }
 
+  setEffectsPaused(paused: boolean): void {
+    this.sceneRenderer.setPaused(paused);
+  }
+
+  getSceneDocument(): SceneDocument | null {
+    return this.sceneDoc;
+  }
+
   private syncBgInteraction(): void {
-    if (!this.bg) return;
-    const snowActive = this.snowballMode && this.location?.id === 'winter' && Boolean(this.throwSnowball);
-    this.bg.eventMode = this.move || snowActive ? 'static' : 'none';
-    this.bg.cursor = snowActive ? 'crosshair' : this.move ? 'pointer' : 'default';
+    if (!this.bgHit) return;
+    const snowActive = this.snowballMode && this.isSnowballLocation() && Boolean(this.throwSnowball);
+    this.bgHit.eventMode = this.move || snowActive ? 'static' : 'none';
+    this.bgHit.cursor = snowActive ? 'crosshair' : this.move ? 'pointer' : 'default';
   }
 
   async setLocation(loc: Location): Promise<void> {
+    const builtin = BUILTIN_SCENES[loc.id];
+    if (builtin) {
+      await this.setSceneDocument(builtin);
+      return;
+    }
+    const migrated = migrateSceneDocument(loc);
+    if (migrated.ok) {
+      await this.setSceneDocument(migrated.doc);
+    }
+  }
+
+  async setSceneDocument(doc: SceneDocument): Promise<void> {
+    const seq = ++this.loadSeq;
+    const loc = sceneToLocation(doc);
     this.resetKeyboardMovement();
     this.location = loc;
+    this.sceneDoc = doc;
     this.camZoom = 1;
     this.camPanX = 0;
     this.camPanY = 0;
@@ -464,25 +506,27 @@ export class Scene {
     this.snowman?.destroy();
     this.snowman = null;
     this.snowmanView = undefined;
-    this.winterFx.clear();
-    this.bg?.destroy();
-    this.bg = null;
+    this.sceneRenderer.clear();
+    this.bgHit?.destroy();
+    this.bgHit = null;
 
-    const loadTexture = (path: string): Promise<Texture> =>
-      Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}${path}`, data: { scaleMode: 'nearest' } });
-    const [tex, treeTexture, snowmanTexture] = await Promise.all([
-      loadTexture(loc.background),
-      loc.christmasTree ? loadTexture('locations/winter/tree.png') : null,
-      loc.snowman ? loadTexture('locations/winter/snowman.png') : null,
-    ]);
-    if (this.location !== loc) return;
+    const hasCustomSnowmanAsset = doc.assets.some((a) => !a.hidden && a.assetKey === 'snowman');
+    const snowmanPromise =
+      loc.snowman && !hasCustomSnowmanAsset
+        ? Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}locations/winter/snowman.png`, data: { scaleMode: 'nearest' } }).catch(() => null)
+        : Promise.resolve(null);
 
-    this.bg = new Sprite(tex);
-    this.bg.zIndex = -1e6;
-    this.bg.on('pointertap', (e) => {
+    const [, snowmanTexture] = await Promise.all([this.sceneRenderer.applyScene(doc), snowmanPromise]);
+    if (this.loadSeq !== seq) return;
+
+    this.bgHit = new Graphics()
+      .rect(0, 0, loc.width, loc.height)
+      .fill({ color: 0x000000, alpha: 0.001 });
+    this.bgHit.zIndex = -900_000;
+    this.bgHit.on('pointertap', (e) => {
       if (performance.now() < this.suppressTapUntil || !this.location) return;
       const p = this.world.toLocal(e.global);
-      const snowActive = this.snowballMode && this.location.id === 'winter' && Boolean(this.throwSnowball);
+      const snowActive = this.snowballMode && this.isSnowballLocation() && Boolean(this.throwSnowball);
       if (snowActive) {
         if (e.button === 2) {
           this.sendMoveThrottled(p.x, p.y);
@@ -500,13 +544,11 @@ export class Scene {
     });
     this.syncBgInteraction();
     this.syncNodeInteraction();
-    this.world.addChild(this.bg);
+    this.world.addChild(this.bgHit);
+
     if (loc.snowman && snowmanTexture) {
       this.snowman = new SnowmanActor(this.world, loc.snowman, snowmanTexture);
       if (this.snowmanView) this.snowman.sync(this.snowmanView);
-    }
-    if (loc.id === 'winter') {
-      this.winterFx.init(loc, treeTexture);
     }
     this.layout();
   }
@@ -557,7 +599,7 @@ export class Scene {
     this.lastSnapshot = chars;
     const visible = this.filter ? chars.filter(this.filter) : chars;
     const alive = new Set<string>();
-    const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.isSnowballLocation());
     for (const c of visible) {
       alive.add(c.id);
       let n = this.nodes.get(c.id);
@@ -569,7 +611,7 @@ export class Scene {
         const id = c.id;
         n.hitBox.on('pointertap', (e) => {
           if (performance.now() < this.suppressTapUntil) return;
-          if (this.snowballMode && this.location?.id === 'winter') return;
+          if (this.snowballMode && this.isSnowballLocation()) return;
           if (!this.pick || id === this.selfId) return;
           e.stopPropagation();
           this.pick(id, this.nodes.get(id)?.name.text ?? id);
@@ -629,7 +671,7 @@ export class Scene {
     }
     this.emoteClockMs += Math.min(dt, 0.1) * 1000;
     const k = 1 - Math.exp(-SMOOTHING * dt);
-    const canPick = Boolean(this.pick) && !(this.snowballMode && this.location?.id === 'winter');
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.isSnowballLocation());
 
     for (const n of this.nodes.values()) {
       if (Math.hypot(n.tx - n.x, n.ty - n.y) > SNAP_DISTANCE) {
@@ -678,9 +720,9 @@ export class Scene {
     }
 
     const selfNode = this.selfId ? this.nodes.get(this.selfId) : null;
-    const showSnowAim = this.snowballMode && this.location?.id === 'winter' && selfNode !== null;
+    const showSnowAim = this.snowballMode && this.isSnowballLocation() && selfNode !== null;
     this.snowman?.update(dt);
     this.snowballs.update(dt, showSnowAim, selfNode ? { x: selfNode.x, y: selfNode.y, facing: selfNode.facing } : null);
-    this.winterFx.update(this.location, dt);
+    this.sceneRenderer.update(dt, this.pointerNorm);
   }
 }

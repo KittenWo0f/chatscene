@@ -373,9 +373,10 @@ export class World {
     ch.manualUntil = input.now + (this.opt.manualMoveTtlMs ?? 25_000);
   }
 
-  /** Бросок снежка (работает только на зимней локации, дальность ограничена SNOWBALL_MAX_RANGE). */
+  /** Бросок снежка (работает, если на сцене включены снежки, дальность ограничена SNOWBALL_MAX_RANGE). */
   throwSnowball(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
-    if (this.opt.location.id !== 'winter') return;
+    const snowEnabled = this.opt.location.enableSnowballs ?? (this.opt.location.id === 'winter');
+    if (!snowEnabled) return;
     const ch = this.characterForControl(input);
     if (!ch || ch.beer?.toast) return;
     ch.lastSeen = input.now;

@@ -20,7 +20,7 @@ import { collectMessagePreviews, extractLinksFromText } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
 import { ActionsMenuController } from './ui/actionsMenu.js';
 import { ChatMediaClient, formatChatTime } from './ui/chatMedia.js';
-import { chatIcon, menuIcon, slidersIcon, smileyIcon, uiButton } from './ui/icons.js';
+import { chatIcon, exitFullscreenIcon, fullscreenIcon, menuIcon, slidersIcon, smileyIcon, uiButton } from './ui/icons.js';
 import { renderModalContent, syncSceneUsersDatalist, type ModalKind, type SceneUserInfo } from './ui/modals.js';
 import {
   BUILTIN_EMOJIS,
@@ -57,6 +57,7 @@ export interface UiHandlers {
   onRemoveBlacklist: (key: string) => void;
   onClearBlacklist: () => void;
   onSendFeedback: (text: string, name?: string) => void;
+  onOpenSceneStudio?: () => void;
 }
 
 export interface UiOptions {
@@ -414,6 +415,7 @@ export class Panel {
     }
 
     window.addEventListener('resize', () => this.applySavedChatSize());
+    document.addEventListener('fullscreenchange', () => this.renderHud());
 
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
@@ -561,8 +563,8 @@ export class Panel {
     el.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
   }
 
-  setLocation(locId: string): void {
-    this.actionsMenu.setLocation(locId);
+  setLocation(locId: string, snowballsEnabled?: boolean): void {
+    this.actionsMenu.setLocation(locId, snowballsEnabled);
   }
 
   setMe(me: MeMessage | null): void {
@@ -1442,6 +1444,25 @@ export class Panel {
     this.renderChatBar();
   }
 
+  private toggleFullscreen(): void {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> | void };
+    const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+    const active = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (active) {
+      const p = doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.();
+      void Promise.resolve(p).catch(() => this.setNote('Не удалось выйти из полноэкранного режима'));
+    } else {
+      const fn = root.requestFullscreen ?? root.webkitRequestFullscreen;
+      if (!fn) {
+        this.setNote('Полноэкранный режим не поддерживается этим браузером');
+        return;
+      }
+      void Promise.resolve(fn.call(root)).catch(() => {
+        this.setNote('Браузер или встроенное окно запретили полноэкранный режим');
+      });
+    }
+  }
+
   private renderHud(): void {
     this.hud.replaceChildren();
 
@@ -1460,6 +1481,18 @@ export class Panel {
     div.className = 'cs-hud-divider';
     div.setAttribute('aria-hidden', 'true');
 
+    const isFs = Boolean(
+      document.fullscreenElement || (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement,
+    );
+    const fsBtn = document.createElement('button');
+    fsBtn.type = 'button';
+    fsBtn.className = isFs ? 'cs-icon-btn cs-hud-fs-btn is-active' : 'cs-icon-btn cs-hud-fs-btn';
+    fsBtn.title = isFs ? 'Выйти из полноэкранного режима' : 'Во весь экран';
+    fsBtn.setAttribute('aria-label', fsBtn.title);
+    fsBtn.setAttribute('aria-pressed', String(isFs));
+    fsBtn.appendChild(isFs ? exitFullscreenIcon() : fullscreenIcon());
+    fsBtn.onclick = () => this.toggleFullscreen();
+
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
     menuBtn.className = 'cs-btn';
@@ -1470,7 +1503,7 @@ export class Panel {
     menuBtn.append(menuIcon(), lbl);
     menuBtn.onclick = () => this.toggleDrawer();
 
-    this.hud.append(userEl, div, menuBtn);
+    this.hud.append(userEl, div, fsBtn, menuBtn);
   }
 
   private menuItem(
@@ -1588,6 +1621,14 @@ export class Panel {
         this.menuItem('Администрирование', () => this.openModal('admin'), {
           meta: this.adminState.feedback.length > 0 ? String(this.adminState.feedback.length) : undefined,
         }),
+      );
+    }
+    if (this.me?.admin && this.h.onOpenSceneStudio) {
+      list.appendChild(
+        this.menuItem('Редактор сцен', () => {
+          this.closeDrawer();
+          this.h.onOpenSceneStudio?.();
+        }, { variant: 'primary' }),
       );
     }
 

@@ -24,6 +24,7 @@ export interface ActionsMenuOptions {
 
 export class ActionsMenuController {
   private locationId = '';
+  private snowballsEnabled = false;
   private snowballMode = false;
   private actionsMenuOpen = false;
   private beerHeld = false;
@@ -64,9 +65,10 @@ export class ActionsMenuController {
     this.render();
   }
 
-  setLocation(locId: string): void {
+  setLocation(locId: string, snowballsEnabled?: boolean): void {
     this.locationId = locId;
-    if (locId !== 'winter' && this.snowballMode) {
+    this.snowballsEnabled = snowballsEnabled ?? (locId === 'winter');
+    if (!this.snowballsEnabled && this.snowballMode) {
       this.snowballMode = false;
       this.opt.onToggleSnowballMode(false);
     }
@@ -183,7 +185,7 @@ export class ActionsMenuController {
       menu.setAttribute('role', 'region');
       menu.setAttribute('aria-label', 'Действия персонажа');
 
-      if (this.locationId === 'winter') {
+      if (this.snowballsEnabled) {
         const snowBtn = document.createElement('button');
         snowBtn.type = 'button';
         snowBtn.className = this.snowballMode
@@ -264,7 +266,7 @@ export class ActionsMenuController {
 
     this.syncUi();
 
-    if (this.locationId === 'winter' && this.snowballMode && authed && !this.actionsMenuOpen) {
+    if (this.snowballsEnabled && this.snowballMode && authed && !this.actionsMenuOpen) {
       const charge = document.createElement('div');
       charge.className = 'cs-snow-charge';
       const head = document.createElement('div');

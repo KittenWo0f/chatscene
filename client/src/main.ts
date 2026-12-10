@@ -1,6 +1,16 @@
-import { BEER_TOAST_RANGE, SNOWBALL_COOLDOWN_MS, isManualAnim, type CharacterView, type Location } from '@chatscene/shared';
+import {
+  BEER_TOAST_RANGE,
+  SNOWBALL_COOLDOWN_MS,
+  isManualAnim,
+  type CharacterView,
+  type Location,
+  type SceneDocument,
+  type SceneRouteConfig,
+} from '@chatscene/shared';
 import { clearToken, consumeAuthHash, getToken, httpBase, loginUrl } from './auth.js';
 import { BlacklistStore, normalizeHandle } from './blacklist.js';
+import { SceneApiClient } from './editor/api.js';
+import { SceneStudioController } from './editor/studio.js';
 import { connect, type ConnState } from './net.js';
 import { Scene } from './scene.js';
 import { Panel, type SceneUserInfo } from './ui.js';
@@ -41,7 +51,14 @@ async function main(): Promise<void> {
   keepScreenAwake();
   const url = serverUrl();
   const authError = consumeAuthHash();
-  const scene = await Scene.create(document.getElementById('app')!, httpBase(url));
+  const apiBase = httpBase(url);
+  const sceneApi = new SceneApiClient(apiBase);
+  const activeRoute = window.location.pathname || '/';
+  let latestRoutes: SceneRouteConfig | null = null;
+  let currentSceneKey = '';
+  let currentLocation = '';
+
+  const scene = await Scene.create(document.getElementById('app')!, apiBase);
   const blacklist = new BlacklistStore();
 
   let conn: ReturnType<typeof connect> | null = null;
@@ -55,6 +72,8 @@ async function main(): Promise<void> {
     panel.setBlacklist(blacklist.list());
     scene.setFilter((c) => !blacklist.isBlocked(c));
   };
+
+  let studio: SceneStudioController | null = null;
 
   const panel = new Panel({
     onLogin: (withChat) => window.location.assign(loginUrl(url, withChat)),
@@ -116,7 +135,10 @@ async function main(): Promise<void> {
       }
     },
     onSendFeedback: (text, name) => conn?.send({ type: 'feedback', text, ...(name ? { name } : {}) }),
-  }, { httpBase: httpBase(url) });
+    onOpenSceneStudio: () => {
+      void studio?.open();
+    },
+  }, { httpBase: apiBase });
 
   const showNote = (text: string, ms = 5000): void => {
     if (noteTimer !== null) window.clearTimeout(noteTimer);
@@ -124,6 +146,27 @@ async function main(): Promise<void> {
     noteTimer = text ? window.setTimeout(() => panel.setNote(''), ms) : null;
   };
   if (authError) showNote('Не удалось войти через Twitch');
+
+  studio = new SceneStudioController({
+    httpBase: apiBase,
+    onNotify: (msg) => showNote(msg, 4500),
+    onVisibilityChange: (open) => scene.setEffectsPaused(open),
+  });
+
+  const applyActiveSceneDoc = (doc: SceneDocument): void => {
+    const key = `${doc.meta.id}:${doc.meta.updatedAt}:${doc.meta.publishedAt ?? 0}`;
+    panel.setLocation(doc.meta.id, doc.settings.enableSnowballs);
+    currentLocation = doc.meta.id;
+    if (currentSceneKey !== key) {
+      currentSceneKey = key;
+      void scene.setSceneDocument(doc);
+    }
+  };
+
+  void sceneApi.getActiveScene(activeRoute).then((res) => {
+    latestRoutes = res.routes;
+    applyActiveSceneDoc(res.scene);
+  }).catch(() => undefined);
 
   syncBlacklist();
   scene.setPickHandler((id, name) => {
@@ -141,7 +184,6 @@ async function main(): Promise<void> {
   });
   scene.setSnowballCooldownHandler((ms) => panel.triggerSnowballCooldown(ms));
 
-  let currentLocation = '';
   conn = connect(url, {
     onState: (s) => {
       setStatus(s);
@@ -161,12 +203,46 @@ async function main(): Promise<void> {
     },
     onMessage: (msg) => {
       if (msg.type === 'hello') {
+        const explicitRoute = activeRoute !== '/'
+          ? latestRoutes?.routes.find((r) => r.route === activeRoute)
+          : undefined;
+        if (explicitRoute && explicitRoute.sceneId !== msg.location) {
+          void sceneApi.getActiveScene(activeRoute).then((res) => {
+            latestRoutes = res.routes;
+            applyActiveSceneDoc(res.scene);
+          }).catch(() => undefined);
+          return;
+        }
+        if (msg.scene) {
+          applyActiveSceneDoc(msg.scene);
+          return;
+        }
         const loc = locations[msg.location];
         if (!loc) return console.error('Неизвестная локация', msg.location);
-        panel.setLocation(loc.id);
+        panel.setLocation(loc.id, loc.enableSnowballs);
         if (currentLocation !== loc.id) {
           currentLocation = loc.id;
+          currentSceneKey = loc.id;
           void scene.setLocation(loc);
+        }
+      } else if (msg.type === 'sceneUpdated') {
+        const nextRoutes = msg.routes ?? latestRoutes;
+        if (msg.routes) latestRoutes = msg.routes;
+        const explicitRoute = activeRoute !== '/'
+          ? nextRoutes?.routes.find((r) => r.route === activeRoute)
+          : undefined;
+        if (explicitRoute) {
+          if (msg.scene && msg.sceneId === explicitRoute.sceneId) {
+            applyActiveSceneDoc(msg.scene);
+          } else {
+            void sceneApi.getActiveScene(activeRoute).then((res) => applyActiveSceneDoc(res.scene)).catch(() => undefined);
+          }
+          return;
+        }
+        if (msg.scene && (msg.sceneId === currentLocation || msg.sceneId === nextRoutes?.defaultSceneId)) {
+          applyActiveSceneDoc(msg.scene);
+        } else if (msg.routes && msg.routes.defaultSceneId !== currentLocation) {
+          void sceneApi.getActiveScene(activeRoute).then((res) => applyActiveSceneDoc(res.scene)).catch(() => undefined);
         }
       } else if (msg.type === 'snapshot') {
         latestCharacters = msg.characters;

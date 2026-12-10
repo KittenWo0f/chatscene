@@ -6,6 +6,7 @@
 
 import { isAllowedBadgeUrl, isValidBadgeId, isValidBadgeVersion, type BadgeCatalogEntry, type ChatBadge } from './badges.js';
 import { isAllowedEmoteUrl, type BubbleEmote } from './emotes.js';
+import type { SceneDocument, SceneRouteConfig } from './sceneDoc.js';
 
 /** Версия протокола: клиент сравнивает с `hello.protocol`. */
 export const PROTOCOL_VERSION = 1;
@@ -89,10 +90,19 @@ export interface CharacterView {
 export interface HelloMessage {
   type: 'hello';
   protocol: number;
-  /** Идентификатор локации (имя JSON в /shared/locations). */
+  /** Идентификатор локации (имя JSON в /shared/locations или id сцены). */
   location: string;
+  /** Опубликованный документ сцены для data-driven рендера. */
+  scene?: SceneDocument;
   /** Период тика сервера, мс. */
   tickMs: number;
+}
+
+export interface SceneUpdatedMessage {
+  type: 'sceneUpdated';
+  sceneId: string;
+  scene?: SceneDocument;
+  routes?: SceneRouteConfig;
 }
 
 export interface SnowballView {
@@ -260,6 +270,7 @@ export interface BadgeCatalogMessage {
 
 export type ServerMessage =
   | HelloMessage
+  | SceneUpdatedMessage
   | SnapshotMessage
   | ErrorMessage
   | MeMessage
@@ -599,7 +610,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   }
   if (typeof data !== 'object' || data === null) return null;
   const m = data as { type?: unknown; messages?: unknown; message?: unknown; emotes?: unknown; badges?: unknown };
-  if (m.type === 'hello' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'feedbackResult' || m.type === 'adminState') {
+  if (m.type === 'hello' || m.type === 'sceneUpdated' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'feedbackResult' || m.type === 'adminState') {
     return data as ServerMessage;
   }
   if (m.type === 'chatMessage') {

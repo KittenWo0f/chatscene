@@ -109,3 +109,113 @@ export function telegramSvgIcon(): SVGSVGElement {
   );
   return svg;
 }
+
+export function fullscreenIcon(): SVGSVGElement {
+  const svg = createSvg(15, 15, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}
+
+export function exitFullscreenIcon(): SVGSVGElement {
+  const svg = createSvg(15, 15, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M6 2.5V6H2.5M10 6V2.5M10 6h3.5M6 13.5V10H2.5M10 10v3.5M10 10h3.5', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}
+
+export function undoIcon(): SVGSVGElement {
+  const svg = createSvg(15, 15, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M5.5 4.2L2.4 7.2l3.1 3M2.8 7.2h6.7a4 4 0 0 1 0 8H7.2', stroke: 'currentColor', 'stroke-width': 1.45, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}
+
+export function redoIcon(): SVGSVGElement {
+  const svg = createSvg(15, 15, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M10.5 4.2l3.1 3-3.1 3M13.2 7.2H6.5a4 4 0 0 0 0 8h2.3', stroke: 'currentColor', 'stroke-width': 1.45, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}
+
+export function gridIcon(): SVGSVGElement {
+  const svg = createSvg(15, 15, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M2.5 5.8h11M2.5 10.2h11M5.8 2.5v11M10.2 2.5v11', stroke: 'currentColor', 'stroke-width': 1.35, 'stroke-linecap': 'round' }),
+  );
+  return svg;
+}
+
+export function fitIcon(): SVGSVGElement {
+  const svg = createSvg(15, 15, '0 0 16 16');
+  svg.append(
+    svgEl('rect', { x: 4.5, y: 4.5, width: 7, height: 7, rx: 1, stroke: 'currentColor', 'stroke-width': 1.35 }),
+    svgEl('path', { d: 'M2 5V2.5h2.5M14 5V2.5h-2.5M2 11v2.5h2.5M14 11v2.5h-2.5', stroke: 'currentColor', 'stroke-width': 1.35, 'stroke-linecap': 'round' }),
+  );
+  return svg;
+}
+
+export function eyeIcon(visible = true): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4-6.4-4-6.4-4Z', stroke: 'currentColor', 'stroke-width': 1.35, 'stroke-linejoin': 'round' }),
+    svgEl('circle', { cx: 8, cy: 8, r: 1.7, fill: 'currentColor' }),
+  );
+  if (!visible) {
+    svg.appendChild(svgEl('line', { x1: 2.5, y1: 13.5, x2: 13.5, y2: 2.5, stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' }));
+  }
+  return svg;
+}
+
+export function lockIcon(locked = true): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.append(
+    svgEl('rect', { x: 3.5, y: 7.2, width: 9, height: 6.3, rx: 1.4, stroke: 'currentColor', 'stroke-width': 1.35 }),
+    svgEl('path', {
+      d: locked ? 'M5.5 7.2V5a2.5 2.5 0 0 1 5 0v2.2' : 'M5.5 7.2V5a2.5 2.5 0 0 1 4.7-1.2',
+      stroke: 'currentColor',
+      'stroke-width': 1.35,
+      'stroke-linecap': 'round',
+    }),
+  );
+  return svg;
+}
+
+export function trashIcon(): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.append(
+    svgEl('path', { d: 'M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.2', stroke: 'currentColor', 'stroke-width': 1.35, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}
+
+export function copyIcon(): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.append(
+    svgEl('rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.2, stroke: 'currentColor', 'stroke-width': 1.35 }),
+    svgEl('path', { d: 'M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2', stroke: 'currentColor', 'stroke-width': 1.35, 'stroke-linecap': 'round' }),
+  );
+  return svg;
+}
+
+export function flipHIcon(): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.append(
+    svgEl('line', { x1: 8, y1: 2.2, x2: 8, y2: 13.8, stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-dasharray': '2 2' }),
+    svgEl('path', { d: 'M6 4.5L2.5 8 6 11.5V4.5zM10 4.5L13.5 8 10 11.5V4.5z', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}
+
+export function flipVIcon(): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.append(
+    svgEl('line', { x1: 2.2, y1: 8, x2: 13.8, y2: 8, stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-dasharray': '2 2' }),
+    svgEl('path', { d: 'M4.5 6L8 2.5 11.5 6H4.5zM4.5 10L8 13.5 11.5 10H4.5z', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }),
+  );
+  return svg;
+}

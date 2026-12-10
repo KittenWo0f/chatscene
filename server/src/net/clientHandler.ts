@@ -47,7 +47,12 @@ export interface ClientHandlerDeps {
   /** Логин → пользователь через Helix (если настроен). */
   resolveLogin?: (login: string) => Promise<ResolvedUser | null>;
   /** Локации: список доступных, текущая и переключение (применяет и рассылает hello). */
-  locations?: { ids: readonly string[]; current: () => string; switchTo: (id: string) => void };
+  locations?: {
+    ids: readonly string[] | (() => readonly string[]);
+    current: () => string;
+    switchTo: (id: string) => void;
+    canSnowball?: () => boolean;
+  };
   now?: () => number;
 }
 
@@ -88,12 +93,14 @@ export class ClientHandler {
 
   private adminState(): AdminStateMessage {
     const eff = this.catalog();
+    const rawIds = this.d.locations?.ids;
+    const locationIds = typeof rawIds === 'function' ? rawIds() : (rawIds ?? []);
     return {
       type: 'adminState',
       skins: allSkins(this.d.catalog),
       privateSkins: [...eff.private],
       hiddenSkins: this.d.store.hiddenSkins(),
-      locations: [...(this.d.locations?.ids ?? [])],
+      locations: [...locationIds],
       location: this.d.locations?.current() ?? '',
       hidden: this.d.store.hiddenUsers(),
       bots: this.d.store.botOverrides(),
@@ -130,7 +137,8 @@ export class ClientHandler {
     };
     if (action.kind === 'setLocation') {
       const L = this.d.locations;
-      if (!L || !L.ids.includes(action.location)) return reply(false, 'Неизвестная локация');
+      const ids = L ? (typeof L.ids === 'function' ? L.ids() : L.ids) : [];
+      if (!L || !ids.includes(action.location)) return reply(false, 'Неизвестная локация');
       L.switchTo(action.location);
       return reply(true, `Локация: ${action.location}`);
     }
@@ -280,7 +288,10 @@ export class ClientHandler {
       return;
     }
     if (msg.type === 'snowball') {
-      if (this.d.locations && this.d.locations.current() !== 'winter') return;
+      const canSnow = this.d.locations?.canSnowball
+        ? this.d.locations.canSnowball()
+        : this.d.locations?.current() === 'winter';
+      if (this.d.locations && !canSnow) return;
       const uid = c.session.userId;
       let b = this.snowballBuckets.get(uid);
       if (!b) {

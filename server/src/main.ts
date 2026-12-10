@@ -1,13 +1,25 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { PERSONAL_SKINS, PROTOCOL_VERSION, validateLocation, type BadgeCatalogEntry, type ChatHistoryItem, type EmoteCatalogItem, type Location } from '@chatscene/shared';
+import {
+  PERSONAL_SKINS,
+  PROTOCOL_VERSION,
+  sceneToLocation,
+  validateLocation,
+  type BadgeCatalogEntry,
+  type ChatHistoryItem,
+  type EmoteCatalogItem,
+  type Location,
+  type SceneDocument,
+} from '@chatscene/shared';
 import { loadConfig, loadSecrets } from './config.js';
 import { createAuthHandler } from './auth/http.js';
 import { refreshTwitchToken, sendTwitchChatMessage } from './auth/twitch.js';
 import { ClientHandler } from './net/clientHandler.js';
 import { HelixClient } from './auth/helix.js';
 import { createStaticHandler } from './net/static.js';
+import { createSceneHttpHandler } from './scenes/http.js';
+import { SceneStore } from './scenes/sceneStore.js';
 import { Store } from './store/store.js';
 import { SceneServer } from './net/wsServer.js';
 import { startChatReader } from './net/twitch.js';
@@ -41,6 +53,11 @@ async function main(): Promise<void> {
 
   const secrets = loadSecrets();
   const store = new Store(config.db_path);
+  const sceneDataDir = config.db_path === ':memory:'
+    ? null
+    : path.resolve(path.dirname(config.db_path), 'scene-studio');
+  const sceneStore = new SceneStore({ dataDir: sceneDataDir, defaultSceneId: config.location });
+
   const personalSkinIds = [...new Set(Object.values(PERSONAL_SKINS))];
   const catalog = {
     defaults: config.skins.default,
@@ -52,9 +69,18 @@ async function main(): Promise<void> {
   const authEnabled = Boolean(helixEnabled && secrets.sessionSecret && config.public_url);
   if (!authEnabled) console.warn('[warn] вход через Twitch отключён: нужны TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, SESSION_SECRET и public_url');
 
-  // Текущая локация: выбор админа (хранится в SQLite) либо `location` из конфига.
-  const savedLocation = store.getSetting('location');
-  const location = locations.get(savedLocation ?? '') ?? locations.get(config.location)!;
+  const resolveLocationAndDoc = (id: string): { loc: Location; doc?: SceneDocument } | null => {
+    const pub = sceneStore.getPublishedScene(id);
+    if (pub) return { loc: sceneToLocation(pub), doc: pub };
+    const legacy = locations.get(id);
+    return legacy ? { loc: legacy } : null;
+  };
+
+  // Текущая локация: выбор админа либо назначенная по умолчанию / из конфига.
+  const savedLocation = store.getSetting('location') ?? sceneStore.getRoutes().defaultSceneId;
+  const initialResolved = resolveLocationAndDoc(savedLocation) ?? resolveLocationAndDoc(config.location)!;
+  let activeSceneDoc: SceneDocument | undefined = initialResolved.doc;
+  const location = initialResolved.loc;
 
   const chatHistory: ChatHistoryItem[] = [];
   const MAX_CHAT_HISTORY = 100;
@@ -298,12 +324,22 @@ async function main(): Promise<void> {
       setBot: (id, b) => world.setBotOverride(id, b),
     },
     locations: {
-      ids: locationIds,
+      ids: () => [...new Set([...locationIds, ...sceneStore.listPublishedSummaries().map((s) => s.id)])],
       current: () => world.locationId,
+      canSnowball: () => Boolean(activeSceneDoc ? activeSceneDoc.settings.enableSnowballs : world.locationId === 'winter'),
       switchTo: (id) => {
-        world.setLocation(locations.get(id)!);
+        const resolved = resolveLocationAndDoc(id);
+        if (!resolved) return;
+        activeSceneDoc = resolved.doc;
+        world.setLocation(resolved.loc);
         store.setSetting('location', id);
-        server?.broadcast({ type: 'hello', protocol: PROTOCOL_VERSION, location: id, tickMs });
+        server?.broadcast({
+          type: 'hello',
+          protocol: PROTOCOL_VERSION,
+          location: id,
+          ...(activeSceneDoc ? { scene: activeSceneDoc } : {}),
+          tickMs,
+        });
       },
     },
     ...(helixEnabled
@@ -332,6 +368,28 @@ async function main(): Promise<void> {
         },
       })
     : undefined;
+  const sceneHttpHandler = createSceneHttpHandler({
+    store: sceneStore,
+    adminIds: new Set(config.admin_ids),
+    sessionSecret: authEnabled ? secrets.sessionSecret : undefined,
+    onScenePublished: (publishedDoc, routes) => {
+      if (world.locationId === publishedDoc.meta.id) {
+        activeSceneDoc = publishedDoc;
+        world.setLocation(sceneToLocation(publishedDoc));
+      }
+      server?.broadcast({ type: 'sceneUpdated', sceneId: publishedDoc.meta.id, scene: publishedDoc, routes });
+    },
+    onRoutesUpdated: (routes) => {
+      const defDoc = sceneStore.getPublishedScene(routes.defaultSceneId);
+      if (defDoc) {
+        activeSceneDoc = defDoc;
+        world.setLocation(sceneToLocation(defDoc));
+        store.setSetting('location', defDoc.meta.id);
+        server?.broadcast({ type: 'hello', protocol: PROTOCOL_VERSION, location: defDoc.meta.id, scene: defDoc, tickMs });
+      }
+      server?.broadcast({ type: 'sceneUpdated', sceneId: routes.defaultSceneId, ...(defDoc ? { scene: defDoc } : {}), routes });
+    },
+  });
   const emoteProxyHandler = createEmoteProxyHandler();
   const imageCheckHandler = createImageCheckHandler();
   const youtubeMetaHandler = createYouTubeMetaHandler();
@@ -340,6 +398,7 @@ async function main(): Promise<void> {
   const staticHandler = createStaticHandler(process.env.CLIENT_DIST_DIR ?? 'client/dist');
   const httpHandler = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (authHandler?.(req, res)) return true;
+    if (sceneHttpHandler(req, res)) return true;
     if (emoteProxyHandler(req, res)) return true;
     if (imageCheckHandler(req, res)) return true;
     if (youtubeMetaHandler(req, res)) return true;
@@ -354,7 +413,13 @@ async function main(): Promise<void> {
     trustProxy: config.trust_proxy,
     connectionsPerIp: config.limits.connections_per_ip,
     connectsPerMinPerIp: config.limits.connects_per_min_per_ip,
-    hello: () => ({ type: 'hello', protocol: PROTOCOL_VERSION, location: world.locationId, tickMs }),
+    hello: () => ({
+      type: 'hello',
+      protocol: PROTOCOL_VERSION,
+      location: world.locationId,
+      ...(activeSceneDoc ? { scene: activeSceneDoc } : {}),
+      tickMs,
+    }),
     httpHandler,
     onClientMessage: (conn, msg) => {
       void Promise.resolve(handler.handle(conn, msg)).catch((err: unknown) => console.error('[handler]', err));

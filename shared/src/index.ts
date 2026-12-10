@@ -6,4 +6,6 @@ export * from './emotes.js';
 export * from './badges.js';
 export * from './emoteAnim.js';
 export * from './color.js';
+export * from './sceneAssets.js';
+export * from './sceneDoc.js';
 
