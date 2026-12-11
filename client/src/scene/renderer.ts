@@ -1,6 +1,7 @@
 import { BlurFilter, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import {
   resolveAssetRect,
+  resolveAssetWorldZIndex,
   type SceneAssetInstance,
   type SceneBackground,
   type SceneDocument,
@@ -63,13 +64,20 @@ export class SceneRenderer {
   private bgBaseX = 0;
   private bgBaseY = 0;
 
-  constructor(private readonly world: Container, private readonly httpBase = '') {
+  private readonly ySortAssets: boolean;
+
+  constructor(
+    private readonly world: Container,
+    private readonly httpBase = '',
+    options?: { ySortAssets?: boolean },
+  ) {
+    this.ySortAssets = Boolean(options?.ySortAssets);
     this.bgLayer.zIndex = -1_000_000;
     this.assetsLayer.sortableChildren = true;
     this.world.sortableChildren = true;
     // Слой ассетов монтируется напрямую на world по zOrder каждого объекта (чтобы персонажи сортировались по Y между слоями!)
     this.world.addChild(this.bgLayer);
-    this.effects = new SceneEffectsController(this.world);
+    this.effects = new SceneEffectsController(this.world, this.ySortAssets);
   }
 
   getBackgroundContainer(): Container {
@@ -172,7 +180,7 @@ export class SceneRenderer {
       if (asset.hidden || (asset.groupId && groupHidden.has(asset.groupId))) continue;
       const rect = resolveAssetRect(asset, width, height);
       const box = new Container();
-      box.zIndex = asset.zOrder;
+      box.zIndex = this.ySortAssets ? resolveAssetWorldZIndex(asset, width, height) : asset.zOrder;
       box.position.set(rect.x, rect.y);
       box.rotation = (asset.rotation * Math.PI) / 180;
       box.alpha = asset.opacity;

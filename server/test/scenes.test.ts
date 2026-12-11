@@ -8,9 +8,11 @@ import {
   BUILTIN_TOWN_SCENE,
   BUILTIN_WINTER_SCENE,
   convertAssetUnit,
+  deriveAssetInteraction,
   migrateSceneDocument,
   parseSceneDocumentJson,
   resolveAssetRect,
+  resolveAssetWorldZIndex,
   sceneToLocation,
   validateLocation,
   type SceneAssetInstance,
@@ -268,6 +270,72 @@ describe('многоэкземплярные интерактивные ассе
     expect(loc.enableSnowballs).toBe(true);
     // У всех интерактивных элементов сгенерированы препятствия
     expect(loc.obstacles.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('вычисляет Z-глубину так, чтобы сидящий персонаж был перед скамейкой, а идущий позади — за ней', () => {
+    const makeAsset = (overrides: Partial<SceneAssetInstance>): SceneAssetInstance => ({
+      id: 'b-test',
+      name: 'Скамейка',
+      kind: 'preset',
+      assetKey: 'bench',
+      unit: 'px',
+      anchor: 'bottom-center',
+      x: 320,
+      y: 280,
+      width: 48,
+      height: 28,
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      opacity: 1,
+      flipX: false,
+      flipY: false,
+      hidden: false,
+      locked: false,
+      zOrder: 358,
+      ...overrides,
+    });
+
+    const variants: SceneAssetInstance[] = [
+      makeAsset({ id: 'bench-norm', width: 48, height: 28, y: 280, zOrder: 358 }),
+      makeAsset({ id: 'bench-large', width: 120, height: 70, y: 310, zOrder: 900 }),
+      makeAsset({ id: 'bench-bottom', width: 48, height: 28, y: 358, zOrder: 400 }),
+      makeAsset({
+        id: 'bench-upload',
+        kind: 'upload',
+        assetKey: '/api/scene-assets/uploads/custom-bench.png',
+        interactive: 'bench',
+        width: 80,
+        height: 44,
+        y: 260,
+        zOrder: 500,
+      }),
+    ];
+
+    for (const bench of variants) {
+      const z = resolveAssetWorldZIndex(bench, 640, 360);
+      const derived = deriveAssetInteraction(bench, 640, 360);
+      expect(derived?.kind).toBe('bench');
+      if (derived?.kind === 'bench') {
+        for (const seat of derived.bench.seats) {
+          expect(z).toBeLessThan(seat.y);
+        }
+        expect(derived.obstacle).not.toBeNull();
+        if (derived.obstacle) {
+          expect(z).toBeGreaterThan(derived.obstacle.y);
+        }
+      }
+    }
+
+    const winterTree = BUILTIN_WINTER_SCENE.assets.find((a) => a.id === 'winter-tree-sprite')!;
+    const treeZ = resolveAssetWorldZIndex(winterTree, 640, 360);
+    expect(treeZ).toBeCloseTo(256 + 256 * 0.0001, 4);
+
+    const pond = makeAsset({ id: 'pond-1', assetKey: 'pond', x: 320, y: 260, width: 100, height: 50, zOrder: 20 });
+    expect(resolveAssetWorldZIndex(pond, 640, 360)).toBeLessThan(210);
+
+    const bgDecal = makeAsset({ id: 'bg-1', assetKey: 'bush', x: 100, y: 300, width: 40, height: 30, zOrder: -10 });
+    expect(resolveAssetWorldZIndex(bgDecal, 640, 360)).toBe(-10);
   });
 });
 

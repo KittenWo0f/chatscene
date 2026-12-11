@@ -1,6 +1,7 @@
 import { ColorMatrixFilter, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import {
   resolveAssetRect,
+  resolveAssetWorldZIndex,
   type SceneAssetInstance,
   type SceneDocument,
   type SceneEffect,
@@ -121,10 +122,14 @@ export class SceneEffectsController {
   private paused = false;
   private respectReducedMotion = true;
 
-  constructor(private readonly world: Container) {
+  constructor(private readonly world: Container, private readonly ySortAssets = false) {
     this.backLayer.zIndex = 60;
     this.frontLayer.zIndex = 10000;
     this.world.addChild(this.backLayer, this.frontLayer);
+  }
+
+  private assetDepth(asset: SceneAssetInstance): number {
+    return this.ySortAssets ? resolveAssetWorldZIndex(asset, this.sceneWidth, this.sceneHeight) : asset.zOrder;
   }
 
   setPaused(paused: boolean): void {
@@ -255,8 +260,14 @@ export class SceneEffectsController {
     }
 
     const layer = new Container({ eventMode: 'none' });
-    layer.zIndex = asset ? Math.max(60, asset.zOrder + 1) : 60;
-    this.backLayer.addChild(layer);
+    if (asset && this.ySortAssets) {
+      layer.zIndex = this.assetDepth(asset) + 0.05;
+      this.world.addChild(layer);
+      this.worldLayers.push(layer);
+    } else {
+      layer.zIndex = asset ? Math.max(60, asset.zOrder + 1) : 60;
+      this.backLayer.addChild(layer);
+    }
 
     for (const ch of points) {
       for (let i = 0; i < rate; i++) {
@@ -312,13 +323,13 @@ export class SceneEffectsController {
     if (palette.length === 0) palette.push(0xffe066);
 
     const shape = typeof ef.params.shape === 'string' ? ef.params.shape : 'strip';
-    const layer = new Container({ eventMode: 'none' });
-    this.backLayer.addChild(layer);
 
     let idx = this.garlandLights.length;
     const phaseFor = (i: number): number => (mode === 'random' ? Math.random() * Math.PI * 2 : i * 0.72);
 
     if (shape === 'house_eaves') {
+      const layer = new Container({ eventMode: 'none' });
+      this.backLayer.addChild(layer);
       const eaves = Array.isArray(ef.params.eaves) ? (ef.params.eaves as { x: number; y: number; w: number }[]) : [];
       for (const h of eaves) {
         for (let lx = h.x + 3; lx < h.x + h.w - 4; lx += 8) {
@@ -347,7 +358,7 @@ export class SceneEffectsController {
         ? { x: rect.left + rect.scaledWidth * 0.5, y: rect.top + rect.scaledHeight * 0.94 }
         : ((ef.params.treeBase as Vec2 | undefined) ?? { x: 320, y: 256 });
       const treeLayer = new Container({ eventMode: 'none' });
-      treeLayer.zIndex = asset ? asset.zOrder + 1 : treeBase.y + 1;
+      treeLayer.zIndex = (asset ? this.assetDepth(asset) : treeBase.y) + 0.05;
       this.world.addChild(treeLayer);
       this.worldLayers.push(treeLayer);
 
@@ -396,6 +407,10 @@ export class SceneEffectsController {
 
     // Универсальная гирлянда вдоль ассета или верхней части сцены
     if (asset) {
+      const layer = new Container({ eventMode: 'none' });
+      layer.zIndex = this.assetDepth(asset) + 0.05;
+      this.world.addChild(layer);
+      this.worldLayers.push(layer);
       const rect = resolveAssetRect(asset, this.sceneWidth, this.sceneHeight);
       const count = Math.max(4, Math.min(28, Math.round(rect.scaledWidth / 10)));
       for (let i = 0; i < count; i++) {
@@ -405,6 +420,8 @@ export class SceneEffectsController {
         this.addBulb(layer, bx, by, palette[i % palette.length]!, phaseFor(idx++), speed, intensity);
       }
     } else {
+      const layer = new Container({ eventMode: 'none' });
+      this.backLayer.addChild(layer);
       const count = 24;
       for (let i = 0; i < count; i++) {
         const t = i / (count - 1);

@@ -176,7 +176,7 @@ export class Scene {
     this.world.sortableChildren = true;
     this.overlay.sortableChildren = true;
     this.overlay.eventMode = 'none';
-    this.sceneRenderer = new SceneRenderer(this.world, proxyBase);
+    this.sceneRenderer = new SceneRenderer(this.world, proxyBase, { ySortAssets: true });
     this.snowballs = new SnowballController(this.world);
 
     app.stage.addChild(this.world, this.overlay);

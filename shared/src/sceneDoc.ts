@@ -427,6 +427,38 @@ export function deriveAssetInteraction(
   return { kind: 'christmasTree', assetId: asset.id, obstacle, pos };
 }
 
+/**
+ * Вычисляет Z-глубину ассета в живой сцене в той же системе координат, что и персонажи (`body.zIndex = y`).
+ * Для скамеек глубина ставится чуть выше линии сидений (`minSeatY - 1`), чтобы сидящий персонаж всегда был перед скамейкой,
+ * а проходящий за спинкой — за ней.
+ */
+export function resolveAssetWorldZIndex(
+  asset: SceneAssetInstance,
+  sceneW = SCENE_BASE_WIDTH,
+  sceneH = SCENE_BASE_HEIGHT,
+): number {
+  const rect = resolveAssetRect(asset, sceneW, sceneH);
+  const bottom = rect.top + rect.scaledHeight;
+  const tie = Math.max(-0.4, Math.min(0.4, asset.zOrder * 0.0001));
+
+  const d = deriveAssetInteraction(asset.hidden ? { ...asset, hidden: false } : asset, sceneW, sceneH);
+  if (d?.kind === 'bench') {
+    const minSeatY = d.bench.seats.reduce((m, s) => Math.min(m, s.y), bottom);
+    return minSeatY - 1 + tie;
+  }
+  if (d?.kind === 'christmasTree') {
+    return d.pos.y + tie;
+  }
+  if (d?.kind === 'snowman') {
+    return d.snowman.y + tie;
+  }
+  if (asset.zOrder < 0) return asset.zOrder;
+  if (asset.kind === 'preset' && asset.assetKey === 'pond') {
+    return Math.max(0, rect.top - 1) + tie;
+  }
+  return bottom + tie;
+}
+
 export function sceneToLocation(doc: SceneDocument): Location {
   const bgSrc = doc.background.kind === 'image' ? doc.background.src : 'locations/town/bg.png';
   const nav = doc.navigation;
