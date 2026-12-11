@@ -2,12 +2,17 @@ import {
   ALL_SKIN_PART_NAMES,
   SKIN_PART_META,
   evaluateSkeletonMatrices,
+  normalizeSkinSlotOrder,
+  resolveSkinSlotsOrdered,
   skinDocToManifest,
+  slotForSkinPart,
   type AnimName,
   type AtlasRegion,
+  type RigBoneName,
   type RigPartName,
   type SkeletonData,
   type SkinDocument,
+  type WorldBoneMatrix,
 } from '@chatscene/shared';
 import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { getRoleTextures } from '../roleBadges.js';
@@ -35,6 +40,53 @@ const ALL_ANIM_OPTIONS: ReadonlyArray<{ id: AnimName; label: string }> = [
   { id: 'panic', label: 'Паника (panic)' },
 ];
 
+type HandleId = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+interface ScreenPt {
+  x: number;
+  y: number;
+}
+
+interface ScreenBox {
+  part: RigPartName;
+  bone: RigBoneName;
+  tl: ScreenPt;
+  tr: ScreenPt;
+  br: ScreenPt;
+  bl: ScreenPt;
+  pv: ScreenPt;
+  handles: Array<{ id: HandleId; pt: ScreenPt; lx: number; ly: number; cursor: string }>;
+}
+
+interface DragTransformState {
+  part: RigPartName;
+  bone: RigBoneName;
+  handle: HandleId;
+  startSx: number;
+  startSy: number;
+  refDu: number;
+  refDv: number;
+  lastSx: number;
+  lastSy: number;
+}
+
+function clampScale(v: number): number {
+  return Math.max(0.1, Math.min(5, Math.round(v * 100) / 100));
+}
+
+function pointInQuad(px: number, py: number, q: [ScreenPt, ScreenPt, ScreenPt, ScreenPt]): boolean {
+  let inside = false;
+  for (let i = 0, j = 3; i < 4; j = i++) {
+    const xi = q[i]!.x;
+    const yi = q[i]!.y;
+    const xj = q[j]!.x;
+    const yj = q[j]!.y;
+    const intersect = (yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-6) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 export interface SkinCanvasCallbacks {
   onSelectPart: (part: RigPartName) => void;
   onChangePivot: (part: RigPartName, ax: number, ay: number, commit: boolean) => void;
@@ -48,6 +100,7 @@ export class SkinCanvasController {
   private readonly stageWrap = document.createElement('div');
   private readonly pixiHost = document.createElement('div');
   private readonly canvas2d = document.createElement('canvas');
+  private readonly stageHud = document.createElement('div');
   private readonly modeBtns = new Map<SkinViewportMode, HTMLButtonElement>();
   private readonly controlsHost = document.createElement('div');
   private readonly timeReadout = document.createElement('span');
@@ -68,6 +121,7 @@ export class SkinCanvasController {
   private actor = new SkeletalActor();
   private gridGfx = new Graphics();
   private bonesGfx = new Graphics();
+  private transformGfx = new Graphics();
   private previewBubble = new BubbleView();
   private roleBadgeSprite = new Sprite(Texture.EMPTY);
   private loadedSkin: LoadedSkin | null = null;
@@ -82,8 +136,15 @@ export class SkinCanvasController {
   private rigZoom = 6;
   private showGrid = true;
   private showBones = true;
+  private showHandles = true;
   private showDecor = false;
   private forceBlinkUntil = 0;
+
+  // Интерактивная трансформация на риге
+  private lastMats: Record<RigBoneName, WorldBoneMatrix> | null = null;
+  private lastOriginX = 0;
+  private lastOriginY = 0;
+  private dragTransform: DragTransformState | null = null;
 
   // Камера / взаимодействие 2D-режимов (Пивот и Атлас)
   private pivotZoom = 10;
@@ -117,8 +178,9 @@ export class SkinCanvasController {
     this.stageWrap.className = 'cs-skin-stage';
     this.pixiHost.className = 'cs-skin-pixi-host';
     this.canvas2d.className = 'cs-skin-2d-canvas';
+    this.stageHud.className = 'cs-skin-hud';
 
-    this.stageWrap.append(this.pixiHost, this.canvas2d);
+    this.stageWrap.append(this.pixiHost, this.canvas2d, this.stageHud);
     this.root.append(this.bar, this.stageWrap);
 
     this.install2dInteractions();
@@ -141,6 +203,7 @@ export class SkinCanvasController {
     this.renderModeControls();
     this.syncStageVisibility();
     this.redraw2d();
+    this.updateStageHud();
   }
 
   setState(doc: SkinDocument, partGraphics: PartGraphicMap, atlasCanvas: HTMLCanvasElement | null, selectedPart: RigPartName): void {
@@ -150,6 +213,7 @@ export class SkinCanvasController {
     this.selectedPart = selectedPart;
     this.rebuildPixiSkin();
     this.redraw2d();
+    this.updateStageHud();
   }
 
   nudgeSelectedPivot(dx: number, dy: number): boolean {
@@ -206,7 +270,8 @@ export class SkinCanvasController {
       this.world.addChild(this.gridGfx, this.actor.root, this.roleBadgeSprite, this.bonesGfx);
       this.previewBubble.setContent('Привет! Тест облачка', []);
       this.previewBubble.container.visible = false;
-      app.stage.addChild(this.world, this.previewBubble.container);
+      this.transformGfx.eventMode = 'none';
+      app.stage.addChild(this.world, this.transformGfx, this.previewBubble.container);
 
       this.rebuildPixiSkin();
       app.ticker.add((t) => this.tickPixi(t.deltaMS / 1000));
@@ -230,6 +295,31 @@ export class SkinCanvasController {
     return Math.max(0.1, clip?.duration ?? 1.0);
   }
 
+  private updateStageHud(): void {
+    if (this.mode !== 'rig' || !this.doc) {
+      this.stageHud.style.display = 'none';
+      return;
+    }
+    const meta = SKIN_PART_META[this.selectedPart];
+    const region = this.doc.parts[this.selectedPart];
+    const order = normalizeSkinSlotOrder(this.doc.slotOrder);
+    const slot = slotForSkinPart(this.selectedPart);
+    const layerNum = order.indexOf(slot) + 1;
+    this.stageHud.style.display = 'block';
+    if (region && region.w > 0 && region.h > 0) {
+      const sx = region.sx ?? 1;
+      const sy = region.sy ?? 1;
+      const pctX = Math.round(sx * 100);
+      const pctY = Math.round(sy * 100);
+      const effW = Math.round(region.w * sx);
+      const effH = Math.round(region.h * sy);
+      this.stageHud.textContent =
+        `${meta.label} · ${pctX}%×${pctY}% (${effW}×${effH} px) · Слой ${layerNum}/${order.length} · Тяните ручки рамки для масштаба (Shift — свободно)`;
+    } else {
+      this.stageHud.textContent = `${meta.label} · нет графики · Слой ${layerNum}/${order.length}`;
+    }
+  }
+
   private tickPixi(rawDt: number): void {
     if (!this.app) return;
     if (this.mode === 'pivot') {
@@ -244,11 +334,13 @@ export class SkinCanvasController {
     const scale = this.rigZoom;
     const originX = Math.round(sw / 2);
     const originY = Math.round(sh * 0.68);
+    this.lastOriginX = originX;
+    this.lastOriginY = originY;
     this.world.position.set(originX, originY);
     this.world.scale.set(scale);
 
     const dur = this.getAnimDuration();
-    if (this.playing) {
+    if (this.playing && !this.dragTransform) {
       this.currentTime = (this.currentTime + rawDt * this.speed) % dur;
     }
     this.scrubber.max = dur.toFixed(2);
@@ -261,11 +353,14 @@ export class SkinCanvasController {
     this.actor.setPoseAt(this.anim, this.currentTime, {
       forceBlink,
       facingLeft: this.facingLeft,
-      actionDt: this.playing ? rawDt * this.speed : 0,
+      actionDt: this.playing && !this.dragTransform ? rawDt * this.speed : 0,
     });
+
+    this.lastMats = this.skeleton ? evaluateSkeletonMatrices(this.skeleton, this.anim, this.currentTime) : null;
 
     this.drawRigGrid(scale);
     this.drawRigBones();
+    this.drawTransformOverlay();
 
     // Облачко чата и VIP-бейдж для визуальной настройки высоты скина (height)
     if (this.showDecor) {
@@ -280,6 +375,110 @@ export class SkinCanvasController {
       this.roleBadgeSprite.visible = false;
       this.previewBubble.container.visible = false;
     }
+  }
+
+  private getPartScreenBox(
+    part: RigPartName,
+    mats: Record<RigBoneName, WorldBoneMatrix>,
+    originX: number,
+    originY: number,
+  ): ScreenBox | null {
+    if (!this.doc || !this.skeleton) return null;
+    const slotName = slotForSkinPart(part);
+    const slot = this.skeleton.slots.find((s) => s.name === slotName);
+    if (!slot) return null;
+    const region = this.doc.parts[part] ?? this.doc.parts[slotName];
+    if (!region || region.w <= 0 || region.h <= 0) return null;
+    const m = mats[slot.bone];
+    if (!m) return null;
+
+    const rigScaleY = this.doc.rigScale ?? this.skeleton.rigScale ?? 0.5;
+    const rigScaleX = rigScaleY * (this.facingLeft ? -1 : 1);
+    const sx = region.sx ?? 1;
+    const sy = region.sy ?? 1;
+
+    const toScreen = (lx: number, ly: number): ScreenPt => {
+      const px = (lx - region.ax) * sx;
+      const py = (ly - region.ay) * sy;
+      const axRoot = m.a * px + m.c * py + m.tx;
+      const ayRoot = m.b * px + m.d * py + m.ty;
+      return {
+        x: originX + axRoot * rigScaleX * this.rigZoom,
+        y: originY + ayRoot * rigScaleY * this.rigZoom,
+      };
+    };
+
+    const w = region.w;
+    const h = region.h;
+    return {
+      part,
+      bone: slot.bone,
+      tl: toScreen(0, 0),
+      tr: toScreen(w, 0),
+      br: toScreen(w, h),
+      bl: toScreen(0, h),
+      pv: toScreen(region.ax, region.ay),
+      handles: [
+        { id: 'nw', pt: toScreen(0, 0), lx: 0, ly: 0, cursor: 'nwse-resize' },
+        { id: 'n', pt: toScreen(w / 2, 0), lx: w / 2, ly: 0, cursor: 'ns-resize' },
+        { id: 'ne', pt: toScreen(w, 0), lx: w, ly: 0, cursor: 'nesw-resize' },
+        { id: 'e', pt: toScreen(w, h / 2), lx: w, ly: h / 2, cursor: 'ew-resize' },
+        { id: 'se', pt: toScreen(w, h), lx: w, ly: h, cursor: 'nwse-resize' },
+        { id: 's', pt: toScreen(w / 2, h), lx: w / 2, ly: h, cursor: 'ns-resize' },
+        { id: 'sw', pt: toScreen(0, h), lx: 0, ly: h, cursor: 'nesw-resize' },
+        { id: 'w', pt: toScreen(0, h / 2), lx: 0, ly: h / 2, cursor: 'ew-resize' },
+      ],
+    };
+  }
+
+  private screenDeltaToBoneLocal(
+    mx: number,
+    my: number,
+    bone: RigBoneName,
+    mats: Record<RigBoneName, WorldBoneMatrix>,
+  ): { du: number; dv: number } | null {
+    if (!this.doc || !this.skeleton) return null;
+    const m = mats[bone];
+    if (!m) return null;
+    const rigScaleY = this.doc.rigScale ?? this.skeleton.rigScale ?? 0.5;
+    const rigScaleX = rigScaleY * (this.facingLeft ? -1 : 1);
+    const pivX = this.lastOriginX + m.tx * rigScaleX * this.rigZoom;
+    const pivY = this.lastOriginY + m.ty * rigScaleY * this.rigZoom;
+    const wx = (mx - pivX) / (this.rigZoom * rigScaleX);
+    const wy = (my - pivY) / (this.rigZoom * rigScaleY);
+    const det = m.a * m.d - m.c * m.b;
+    if (Math.abs(det) < 1e-6) return null;
+    return {
+      du: (m.d * wx - m.c * wy) / det,
+      dv: (-m.b * wx + m.a * wy) / det,
+    };
+  }
+
+  private drawTransformOverlay(): void {
+    this.transformGfx.clear();
+    if (!this.showHandles || !this.lastMats) return;
+    const box = this.getPartScreenBox(this.selectedPart, this.lastMats, this.lastOriginX, this.lastOriginY);
+    if (!box) return;
+
+    this.transformGfx
+      .moveTo(box.tl.x, box.tl.y)
+      .lineTo(box.tr.x, box.tr.y)
+      .lineTo(box.br.x, box.br.y)
+      .lineTo(box.bl.x, box.bl.y)
+      .closePath()
+      .stroke({ width: 1.5, color: 0xfbbf24, alpha: 0.9 });
+
+    for (const h of box.handles) {
+      this.transformGfx
+        .rect(h.pt.x - 4, h.pt.y - 4, 8, 8)
+        .fill({ color: 0x0b0e14 })
+        .stroke({ width: 1.5, color: 0xfbbf24 });
+    }
+
+    this.transformGfx
+      .circle(box.pv.x, box.pv.y, 3)
+      .fill({ color: 0x38bdf8 })
+      .stroke({ width: 1, color: 0x0b0e14 });
   }
 
   private drawRigGrid(scale: number): void {
@@ -302,7 +501,7 @@ export class SkinCanvasController {
   private drawRigBones(): void {
     this.bonesGfx.clear();
     if (!this.showBones || !this.skeleton) return;
-    const mats = evaluateSkeletonMatrices(this.skeleton, this.anim, this.currentTime);
+    const mats = this.lastMats ?? evaluateSkeletonMatrices(this.skeleton, this.anim, this.currentTime);
     const rigScale = (this.doc?.rigScale ?? this.skeleton.rigScale ?? 0.5) * (this.facingLeft ? -1 : 1);
     const rigScaleY = this.doc?.rigScale ?? this.skeleton.rigScale ?? 0.5;
 
@@ -399,6 +598,16 @@ export class SkinCanvasController {
         this.forceBlinkUntil = performance.now() + 260;
       };
 
+      const handlesBtn = document.createElement('button');
+      handlesBtn.type = 'button';
+      handlesBtn.className = this.showHandles ? 'cs-btn cs-btn-sm cs-btn-primary' : 'cs-btn cs-btn-sm';
+      handlesBtn.textContent = 'Рамка';
+      handlesBtn.title = 'Показывать рамку и ручки масштабирования выбранной детали';
+      handlesBtn.onclick = () => {
+        this.showHandles = !this.showHandles;
+        handlesBtn.className = this.showHandles ? 'cs-btn cs-btn-sm cs-btn-primary' : 'cs-btn cs-btn-sm';
+      };
+
       const bonesBtn = document.createElement('button');
       bonesBtn.type = 'button';
       bonesBtn.className = this.showBones ? 'cs-btn cs-btn-sm cs-btn-primary' : 'cs-btn cs-btn-sm';
@@ -434,6 +643,7 @@ export class SkinCanvasController {
         speedSel,
         flipBtn,
         blinkBtn,
+        handlesBtn,
         bonesBtn,
         gridBtn,
         bubbleBtn,
@@ -501,6 +711,138 @@ export class SkinCanvasController {
       const delta = e.deltaY > 0 ? -0.6 : 0.6;
       this.rigZoom = Math.max(2, Math.min(14, Math.round((this.rigZoom + delta) * 10) / 10));
     }, { passive: false });
+
+    const localPos = (e: PointerEvent): ScreenPt => {
+      const r = this.pixiHost.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+
+    this.pixiHost.addEventListener('pointerdown', (e) => {
+      if (this.mode !== 'rig' || !this.doc || !this.skeleton || !this.lastMats) return;
+      const pt = localPos(e);
+
+      // 1. Проверяем захват одной из 8 ручек масштабирования у выбранной детали
+      if (this.showHandles) {
+        const box = this.getPartScreenBox(this.selectedPart, this.lastMats, this.lastOriginX, this.lastOriginY);
+        const region = this.doc.parts[this.selectedPart];
+        if (box && region) {
+          for (const h of box.handles) {
+            if (Math.hypot(pt.x - h.pt.x, pt.y - h.pt.y) <= 9) {
+              const startSx = region.sx ?? 1;
+              const startSy = region.sy ?? 1;
+              this.dragTransform = {
+                part: this.selectedPart,
+                bone: box.bone,
+                handle: h.id,
+                startSx,
+                startSy,
+                refDu: h.lx - region.ax,
+                refDv: h.ly - region.ay,
+                lastSx: startSx,
+                lastSy: startSy,
+              };
+              this.pixiHost.setPointerCapture(e.pointerId);
+              this.pixiHost.style.cursor = h.cursor;
+              return;
+            }
+          }
+        }
+      }
+
+      // 2. Иначе — выбор части по клику прямо на персонаже (от переднего слоя к заднему)
+      const ordered = resolveSkinSlotsOrdered(this.skeleton.slots, this.doc.slotOrder);
+      for (let i = ordered.length - 1; i >= 0; i--) {
+        const slot = ordered[i]!;
+        if (slot.name === 'shadow') continue;
+        const targetPart: RigPartName = slot.name === 'head' && this.selectedPart.startsWith('head')
+          ? this.selectedPart
+          : slot.part;
+        const box = this.getPartScreenBox(targetPart, this.lastMats, this.lastOriginX, this.lastOriginY);
+        if (!box) continue;
+        if (pointInQuad(pt.x, pt.y, [box.tl, box.tr, box.br, box.bl])) {
+          this.cb.onSelectPart(targetPart);
+          return;
+        }
+      }
+    });
+
+    this.pixiHost.addEventListener('pointermove', (e) => {
+      if (this.mode !== 'rig' || !this.doc || !this.lastMats) return;
+      const pt = localPos(e);
+
+      if (this.dragTransform) {
+        const st = this.dragTransform;
+        const off = this.screenDeltaToBoneLocal(pt.x, pt.y, st.bone, this.lastMats);
+        if (!off) return;
+
+        let nextSx = st.startSx;
+        let nextSy = st.startSy;
+        const isCorner = st.handle === 'nw' || st.handle === 'ne' || st.handle === 'se' || st.handle === 'sw';
+        if (isCorner && !e.shiftKey) {
+          const ux = st.refDu * st.startSx;
+          const uy = st.refDv * st.startSy;
+          const len2 = ux * ux + uy * uy;
+          if (len2 >= 4) {
+            const k = (off.du * ux + off.dv * uy) / len2;
+            nextSx = clampScale(st.startSx * k);
+            nextSy = clampScale(st.startSy * k);
+          }
+        } else {
+          if (st.handle.includes('e') || st.handle.includes('w')) {
+            if (Math.abs(st.refDu) >= 2) nextSx = clampScale(off.du / st.refDu);
+          }
+          if (st.handle.includes('n') || st.handle.includes('s')) {
+            if (Math.abs(st.refDv) >= 2) nextSy = clampScale(off.dv / st.refDv);
+          }
+        }
+
+        if (nextSx !== st.lastSx || nextSy !== st.lastSy) {
+          st.lastSx = nextSx;
+          st.lastSy = nextSy;
+          this.cb.onChangeRegionRect(
+            st.part,
+            {
+              sx: Math.abs(nextSx - 1) < 0.005 ? undefined : nextSx,
+              sy: Math.abs(nextSy - 1) < 0.005 ? undefined : nextSy,
+            },
+            false,
+          );
+        }
+        return;
+      }
+
+      if (this.showHandles) {
+        const box = this.getPartScreenBox(this.selectedPart, this.lastMats, this.lastOriginX, this.lastOriginY);
+        if (box) {
+          for (const h of box.handles) {
+            if (Math.hypot(pt.x - h.pt.x, pt.y - h.pt.y) <= 9) {
+              this.pixiHost.style.cursor = h.cursor;
+              return;
+            }
+          }
+        }
+      }
+      this.pixiHost.style.cursor = 'default';
+    });
+
+    const endRigDrag = (): void => {
+      if (!this.dragTransform) return;
+      const st = this.dragTransform;
+      this.dragTransform = null;
+      this.pixiHost.style.cursor = 'default';
+      if (st.lastSx !== st.startSx || st.lastSy !== st.startSy) {
+        this.cb.onChangeRegionRect(
+          st.part,
+          {
+            sx: Math.abs(st.lastSx - 1) < 0.005 ? undefined : st.lastSx,
+            sy: Math.abs(st.lastSy - 1) < 0.005 ? undefined : st.lastSy,
+          },
+          true,
+        );
+      }
+    };
+    this.pixiHost.addEventListener('pointerup', endRigDrag);
+    this.pixiHost.addEventListener('pointercancel', endRigDrag);
   }
 
   private getPivotLayout(): { originX: number; originY: number; zoom: number; w: number; h: number } | null {
@@ -528,7 +870,7 @@ export class SkinCanvasController {
     return {
       originX: Math.max(16, Math.round((cw - this.atlasCanvas.width * z) / 2)),
       originY: Math.max(16, Math.round((ch - this.atlasCanvas.height * z) / 2)),
-    zoom: z,
+      zoom: z,
     };
   }
 
@@ -707,7 +1049,8 @@ export class SkinCanvasController {
         const rigToPreview = (manifest.rigScale || 0.5) * 3.5;
         const anchorX = bx + boxW / 2;
         const anchorY = by + boxH - 22;
-        for (const slot of this.skeleton.slots) {
+        const orderedSlots = resolveSkinSlotsOrdered(this.skeleton.slots, manifest.slotOrder);
+        for (const slot of orderedSlots) {
           const r = manifest.parts[slot.part];
           if (!r || r.w <= 0 || r.h <= 0) continue;
           const m = mats[slot.bone];
@@ -716,6 +1059,9 @@ export class SkinCanvasController {
           ctx.translate(anchorX, anchorY);
           ctx.scale(rigToPreview, rigToPreview);
           ctx.transform(m.a, m.b, m.c, m.d, m.tx, m.ty);
+          if ((r.sx ?? 1) !== 1 || (r.sy ?? 1) !== 1) {
+            ctx.scale(r.sx ?? 1, r.sy ?? 1);
+          }
           ctx.drawImage(this.atlasCanvas, r.x, r.y, r.w, r.h, -r.ax, -r.ay, r.w, r.h);
           ctx.restore();
         }

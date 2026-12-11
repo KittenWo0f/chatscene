@@ -1,9 +1,12 @@
 import {
   ALL_SKIN_PART_NAMES,
   SKIN_PART_META,
+  isDefaultSkinSlotOrder,
   missingRequiredSkinParts,
+  normalizeSkinSlotOrder,
   type AtlasRegion,
   type RigPartName,
+  type RigSlotName,
   type SkinDocument,
 } from '@chatscene/shared';
 import { ApiRequestError } from '../editor/api.js';
@@ -280,6 +283,7 @@ export class SkinStudioController {
       onUploadFullAtlas: (file) => this.handleUploadFullAtlas(file),
       onCopyPartFrom: (target, source) => this.handleCopyPart(target, source),
       onClearPart: (part) => this.handleClearPart(part),
+      onChangeSlotOrder: (slotOrder, commit) => this.updateSlotOrder(slotOrder, commit),
       onNotify: this.opts.onNotify,
     });
 
@@ -296,7 +300,9 @@ export class SkinStudioController {
     this.inspectorPanel = new SkinInspectorPanel({
       onUpdateRegion: (part, patch, commit) => this.updateRegion(part, patch, commit ?? false),
       onFlipPartX: (part) => this.flipPartX(part),
-      onResizePart: (part, factor) => this.resizePart(part, factor),
+      onBakePartScale: (part) => this.bakePartScale(part),
+      onCopyScaleToHeadVariants: (part) => this.copyScaleToHeadVariants(part),
+      onMoveSlotDepth: (slot, delta) => this.moveSlotDepth(slot, delta),
       onUpdateSettings: (patch, commit) => this.updateSettings(patch, commit ?? false),
       onResetBuiltin: () => void this.resetBuiltinFromEditor(),
       onNotify: this.opts.onNotify,
@@ -309,10 +315,17 @@ export class SkinStudioController {
 
   private repackAtlas(commit: boolean): void {
     if (!this.doc) return;
-    const pivots: Partial<Record<RigPartName, { ax: number; ay: number }>> = {};
+    const pivots: Partial<Record<RigPartName, { ax: number; ay: number; sx?: number; sy?: number }>> = {};
     for (const k of ALL_SKIN_PART_NAMES) {
       const r = this.doc.parts[k];
-      if (r) pivots[k] = { ax: r.ax, ay: r.ay };
+      if (r) {
+        pivots[k] = {
+          ax: r.ax,
+          ay: r.ay,
+          ...(r.sx !== undefined ? { sx: r.sx } : {}),
+          ...(r.sy !== undefined ? { sy: r.sy } : {}),
+        };
+      }
     }
     const packed = packSkinPartsToAtlas(this.partGraphics, pivots, 2);
     this.atlasCanvas = packed.atlasCanvas;
@@ -431,6 +444,8 @@ export class SkinStudioController {
     const cur = this.doc.parts[part];
     if (!cur) return;
     const next: AtlasRegion = { ...cur, ...patch };
+    if (next.sx !== undefined && Math.abs(next.sx - 1) < 0.005) delete next.sx;
+    if (next.sy !== undefined && Math.abs(next.sy - 1) < 0.005) delete next.sy;
     this.doc.parts[part] = next;
     // Если изменилась рамка (x, y, w, h) на существующем атласе — обновляем срез детали для превью.
     if (this.atlasCanvas && (patch.x !== undefined || patch.y !== undefined || patch.w !== undefined || patch.h !== undefined)) {
@@ -459,22 +474,76 @@ export class SkinStudioController {
     this.repackAtlas(true);
   }
 
-  private resizePart(part: RigPartName, factor: number): void {
+  private bakePartScale(part: RigPartName): void {
     if (!this.doc) return;
     const src = this.partGraphics[part];
     const cur = this.doc.parts[part];
     if (!src || !cur) return;
-    const nw = Math.max(1, Math.min(512, Math.round(src.width * factor)));
-    const nh = Math.max(1, Math.min(512, Math.round(src.height * factor)));
+    const sx = cur.sx ?? 1;
+    const sy = cur.sy ?? 1;
+    if (Math.abs(sx - 1) < 0.005 && Math.abs(sy - 1) < 0.005) return;
+    const nw = Math.max(1, Math.min(512, Math.round(src.width * sx)));
+    const nh = Math.max(1, Math.min(512, Math.round(src.height * sy)));
     this.partGraphics[part] = transformPartCanvas(src, { width: nw, height: nh });
-    this.doc.parts[part] = {
+    const nextRegion: AtlasRegion = {
       ...cur,
       w: nw,
       h: nh,
       ax: Math.round(cur.ax * (nw / src.width) * 10) / 10,
       ay: Math.round(cur.ay * (nh / src.height) * 10) / 10,
     };
+    delete nextRegion.sx;
+    delete nextRegion.sy;
+    this.doc.parts[part] = nextRegion;
     this.repackAtlas(true);
+    this.opts.onNotify(`Масштаб детали «${SKIN_PART_META[part].label}» запечён в атлас (${nw}×${nh})`);
+  }
+
+  private copyScaleToHeadVariants(sourcePart: RigPartName): void {
+    if (!this.doc) return;
+    const src = this.doc.parts[sourcePart];
+    if (!src) return;
+    let updated = 0;
+    for (const k of ALL_SKIN_PART_NAMES) {
+      if (k === sourcePart || !k.startsWith('head')) continue;
+      const target = this.doc.parts[k];
+      if (!target) continue;
+      const next: AtlasRegion = { ...target };
+      if (src.sx !== undefined && Math.abs(src.sx - 1) >= 0.005) next.sx = src.sx;
+      else delete next.sx;
+      if (src.sy !== undefined && Math.abs(src.sy - 1) >= 0.005) next.sy = src.sy;
+      else delete next.sy;
+      this.doc.parts[k] = next;
+      updated++;
+    }
+    if (updated === 0) {
+      this.opts.onNotify('Других вариантов головы/эмоций в скине нет');
+      return;
+    }
+    this.commitHistory();
+    this.syncEditorUi();
+    this.opts.onNotify(`Масштаб скопирован на все эмоции головы (${updated})`);
+  }
+
+  private updateSlotOrder(order: RigSlotName[], commit: boolean): void {
+    if (!this.doc) return;
+    const norm = normalizeSkinSlotOrder(order);
+    if (isDefaultSkinSlotOrder(norm)) delete this.doc.slotOrder;
+    else this.doc.slotOrder = norm;
+    if (commit) this.commitHistory();
+    else this.markDirty(false);
+    this.syncEditorUi();
+  }
+
+  private moveSlotDepth(slot: RigSlotName, delta: 1 | -1): void {
+    if (!this.doc) return;
+    const order = normalizeSkinSlotOrder(this.doc.slotOrder);
+    const idx = order.indexOf(slot);
+    if (idx < 0) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= order.length) return;
+    [order[idx], order[nextIdx]] = [order[nextIdx]!, order[idx]!];
+    this.updateSlotOrder(order, true);
   }
 
   private updateSettings(
@@ -532,10 +601,17 @@ export class SkinStudioController {
   private applySnapshot(snap: SkinSnapshot): void {
     this.doc = snap.doc;
     this.partGraphics = snap.partGraphics;
-    const pivots: Partial<Record<RigPartName, { ax: number; ay: number }>> = {};
+    const pivots: Partial<Record<RigPartName, { ax: number; ay: number; sx?: number; sy?: number }>> = {};
     for (const k of ALL_SKIN_PART_NAMES) {
       const r = this.doc.parts[k];
-      if (r) pivots[k] = { ax: r.ax, ay: r.ay };
+      if (r) {
+        pivots[k] = {
+          ax: r.ax,
+          ay: r.ay,
+          ...(r.sx !== undefined ? { sx: r.sx } : {}),
+          ...(r.sy !== undefined ? { sy: r.sy } : {}),
+        };
+      }
     }
     const packed = packSkinPartsToAtlas(this.partGraphics, pivots, 2);
     this.atlasCanvas = packed.atlasCanvas;

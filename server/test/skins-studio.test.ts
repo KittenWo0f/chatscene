@@ -4,12 +4,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_SKIN_SLOT_ORDER,
   defaultSkinFor,
   isAllowedSkinAtlasUrl,
+  isDefaultSkinSlotOrder,
   migrateSkinDocument,
   missingRequiredSkinParts,
+  normalizeSkinSlotOrder,
   parseSkinBundleJson,
   parseTwitchLoginList,
+  resolveSkinSlotsOrdered,
+  skinDocToManifest,
+  slotForSkinPart,
 } from '@chatscene/shared';
 import { createSessionToken } from '../src/auth/token.js';
 import { createSceneHttpHandler } from '../src/scenes/http.js';
@@ -93,6 +99,53 @@ describe('схема скинов, миграции и валидация', () =
 
     const badBundle = parseSkinBundleJson('{broken');
     expect(badBundle.ok).toBe(false);
+  });
+
+  it('сохраняет и применяет порядок слоёв глубины (slotOrder) и масштаб частей (sx, sy)', () => {
+    expect(slotForSkinPart('headBlink')).toBe('head');
+    expect(slotForSkinPart('head_laugh')).toBe('head');
+    expect(slotForSkinPart('hat')).toBe('hat');
+
+    const normalized = normalizeSkinSlotOrder(['hat', 'head', 'hat', 'invalid_slot']);
+    expect(normalized).toHaveLength(DEFAULT_SKIN_SLOT_ORDER.length);
+    expect(normalized[0]).toBe('hat');
+    expect(normalized[1]).toBe('head');
+    expect(isDefaultSkinSlotOrder(normalized)).toBe(false);
+    expect(isDefaultSkinSlotOrder([...DEFAULT_SKIN_SLOT_ORDER])).toBe(true);
+
+    const slots = DEFAULT_SKIN_SLOT_ORDER.map((name) => ({ name, bone: name === 'shadow' ? 'root' as const : name, part: name }));
+    const reordered = resolveSkinSlotsOrdered(slots, ['torso', 'hat', 'head']);
+    expect(reordered.slice(0, 3).map((s) => s.name)).toEqual(['torso', 'hat', 'head']);
+
+    const v0 = {
+      id: 'scaled_hero',
+      name: 'Scaled Hero',
+      atlas: 'atlas.png',
+      rigScale: 0.5,
+      height: 30,
+      slotOrder: ['shadow', 'legL', 'legR', 'torso', 'head', 'hat', 'armL', 'armR', 'backAcc', 'faceAcc'],
+      parts: {
+        head: { x: 0, y: 0, w: 32, h: 34, ax: 16, ay: 29, sx: 1.35, sy: 0.85 },
+        torso: { x: 34, y: 0, w: 32, h: 26, ax: 16, ay: 21, sx: 1, sy: 1 },
+        legL: { x: 0, y: 36, w: 14, h: 22, ax: 7, ay: 4, sx: 20, sy: 0.01 },
+        legR: { x: 16, y: 36, w: 14, h: 22, ax: 7, ay: 4 },
+      },
+    };
+    const res = migrateSkinDocument(v0);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.doc.parts.head?.sx).toBe(1.35);
+      expect(res.doc.parts.head?.sy).toBe(0.85);
+      expect(res.doc.parts.torso?.sx).toBeUndefined();
+      expect(res.doc.parts.legL?.sx).toBe(8);
+      expect(res.doc.parts.legL?.sy).toBe(0.05);
+      expect(res.doc.slotOrder?.slice(-2)).toEqual(['backAcc', 'faceAcc']);
+
+      const manifest = skinDocToManifest(res.doc);
+      expect(manifest.parts.head?.sx).toBe(1.35);
+      expect(manifest.parts.head?.sy).toBe(0.85);
+      expect(manifest.slotOrder).toEqual(res.doc.slotOrder);
+    }
   });
 });
 

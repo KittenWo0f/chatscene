@@ -38,6 +38,10 @@ export interface AtlasRegion {
   /** Точка опоры (пивот) внутри фрагмента атласа, в пикселях. */
   ax: number;
   ay: number;
+  /** Неразрушающий масштаб элемента по оси X (по умолчанию 1). */
+  sx?: number;
+  /** Неразрушающий масштаб элемента по оси Y (по умолчанию 1). */
+  sy?: number;
 }
 
 export interface BoneDef {
@@ -91,10 +95,74 @@ export interface SkinManifest {
   height: number;
   /** Описание фрагментов в атласе. */
   parts: Partial<Record<RigPartName, AtlasRegion>>;
+  /** Пользовательский порядок отрисовки слоёв от заднего плана к переднему. */
+  slotOrder?: RigSlotName[];
   /** Скин-робот для ботов. */
   bot?: boolean;
   /** Закрытый скин. */
   private?: boolean;
+}
+
+/** Стандартный порядок отрисовки слоёв скина от заднего плана к переднему. */
+export const DEFAULT_SKIN_SLOT_ORDER: readonly RigSlotName[] = [
+  'shadow',
+  'backAcc',
+  'legL',
+  'legR',
+  'torso',
+  'armL',
+  'armR',
+  'head',
+  'faceAcc',
+  'hat',
+];
+
+const RIG_SLOT_SET = new Set<RigSlotName>(DEFAULT_SKIN_SLOT_ORDER);
+
+/** Возвращает слот рига, к которому относится указанная часть скина. */
+export function slotForSkinPart(part: RigPartName): RigSlotName {
+  if (part === 'headBlink' || part.startsWith('head_')) return 'head';
+  return part as RigSlotName;
+}
+
+/** Нормализует порядок слоёв скина: удаляет дубликаты и добавляет недостающие слоты по умолчанию. */
+export function normalizeSkinSlotOrder(order?: readonly unknown[] | null): RigSlotName[] {
+  const seen = new Set<RigSlotName>();
+  const out: RigSlotName[] = [];
+  if (Array.isArray(order)) {
+    for (const item of order) {
+      if (typeof item === 'string' && RIG_SLOT_SET.has(item as RigSlotName) && !seen.has(item as RigSlotName)) {
+        const slot = item as RigSlotName;
+        seen.add(slot);
+        out.push(slot);
+      }
+    }
+  }
+  for (const def of DEFAULT_SKIN_SLOT_ORDER) {
+    if (!seen.has(def)) {
+      seen.add(def);
+      out.push(def);
+    }
+  }
+  return out;
+}
+
+export function isDefaultSkinSlotOrder(order?: readonly RigSlotName[] | null): boolean {
+  if (!order || order.length === 0) return true;
+  const norm = normalizeSkinSlotOrder(order);
+  return DEFAULT_SKIN_SLOT_ORDER.every((s, i) => norm[i] === s);
+}
+
+/** Возвращает слоты скелета, отсортированные в заданном порядке глубины (от заднего к переднему). */
+export function resolveSkinSlotsOrdered(
+  slots: readonly SlotDef[],
+  customOrder?: readonly RigSlotName[] | null,
+): SlotDef[] {
+  if (!customOrder || customOrder.length === 0) return [...slots];
+  const order = normalizeSkinSlotOrder(customOrder);
+  const rank = new Map<RigSlotName, number>();
+  order.forEach((name, idx) => rank.set(name, idx));
+  return [...slots].sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999));
 }
 
 /** Индекс каталога: client/public/skins/index.json */

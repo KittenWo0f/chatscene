@@ -6,7 +6,7 @@ import {
 } from '@chatscene/shared';
 
 export type PartGraphicMap = Partial<Record<RigPartName, HTMLCanvasElement>>;
-export type PartPivotMap = Partial<Record<RigPartName, { ax: number; ay: number }>>;
+export type PartPivotMap = Partial<Record<RigPartName, { ax: number; ay: number; sx?: number; sy?: number }>>;
 
 export interface PackedAtlasResult {
   atlasCanvas: HTMLCanvasElement;
@@ -128,6 +128,8 @@ export function packSkinPartsToAtlas(
       h: p.h,
       ax: pv ? pv.ax : defaultAx,
       ay: pv ? pv.ay : defaultAy,
+      ...(pv?.sx !== undefined && Math.abs(pv.sx - 1) >= 0.001 ? { sx: pv.sx } : {}),
+      ...(pv?.sy !== undefined && Math.abs(pv.sy - 1) >= 0.001 ? { sy: pv.sy } : {}),
     };
   }
 

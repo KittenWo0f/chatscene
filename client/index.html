@@ -3621,6 +3621,90 @@
         font: 700 13px/1 var(--cs-font);
         cursor: pointer;
       }
+
+      .cs-skin-left-head-inner {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .cs-skin-layer-row {
+        cursor: grab;
+      }
+
+      .cs-skin-layer-row:active {
+        cursor: grabbing;
+      }
+
+      .cs-skin-depth-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--cs-border);
+        background: rgba(255, 255, 255, 0.03);
+      }
+
+      .cs-skin-depth-label {
+        font: 500 12px/1.25 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text);
+      }
+
+      .cs-skin-scale-box {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        border-radius: 8px;
+        border: 1px solid var(--cs-border);
+        background: rgba(255, 255, 255, 0.025);
+      }
+
+      .cs-skin-scale-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .cs-skin-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .cs-skin-range {
+        flex: 1;
+        min-width: 0;
+        accent-color: var(--cs-accent);
+        cursor: pointer;
+      }
+
+      .cs-skin-scale-readout {
+        font: 600 11.5px/1.2 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        color: var(--cs-text-muted);
+        white-space: nowrap;
+      }
+
+      .cs-skin-hud {
+        position: absolute;
+        left: 12px;
+        bottom: 12px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(11, 14, 20, 0.84);
+        backdrop-filter: blur(6px);
+        color: #cbd5e1;
+        font: 500 11.5px/1.3 var(--cs-font);
+        font-variant-numeric: tabular-nums;
+        pointer-events: none;
+        user-select: none;
+      }
     </style>
   </head>
   <body>

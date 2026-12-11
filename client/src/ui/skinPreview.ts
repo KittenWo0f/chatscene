@@ -1,4 +1,11 @@
-import { evaluateSkeletonMatrices, type AnimName, type ChatRole, type SkeletonData, type SkinManifest } from '@chatscene/shared';
+import {
+  evaluateSkeletonMatrices,
+  resolveSkinSlotsOrdered,
+  type AnimName,
+  type ChatRole,
+  type SkeletonData,
+  type SkinManifest,
+} from '@chatscene/shared';
 import { drawRoleOnPreview } from '../roleBadges.js';
 import { fetchSkinManifest, getSkinVersion, loadSkeleton, resolveSkinAtlasUrl, skinAssetUrl } from '../skins.js';
 
@@ -51,7 +58,8 @@ export function renderSkinPoseCanvas(
 
   const mats = evaluateSkeletonMatrices(skel, opts.anim ?? 'idle', opts.time ?? 0);
   const rigToCanvas = (manifest.rigScale || 0.5) * hdScale;
-  for (const slot of skel.slots) {
+  const orderedSlots = resolveSkinSlotsOrdered(skel.slots, manifest.slotOrder);
+  for (const slot of orderedSlots) {
     const region = manifest.parts[slot.part];
     if (!region || region.w <= 0 || region.h <= 0) continue;
     const mat = mats[slot.bone];
@@ -59,6 +67,9 @@ export function renderSkinPoseCanvas(
     ctx.translate(anchorX * hdScale, anchorY * hdScale);
     ctx.scale(rigToCanvas, rigToCanvas);
     ctx.transform(mat.a, mat.b, mat.c, mat.d, mat.tx, mat.ty);
+    if ((region.sx ?? 1) !== 1 || (region.sy ?? 1) !== 1) {
+      ctx.scale(region.sx ?? 1, region.sy ?? 1);
+    }
     ctx.drawImage(img, region.x, region.y, region.w, region.h, -region.ax, -region.ay, region.w, region.h);
     ctx.restore();
   }

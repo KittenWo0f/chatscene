@@ -1,4 +1,11 @@
-import type { AtlasRegion, RigPartName, SkinManifest } from './skins.js';
+import {
+  isDefaultSkinSlotOrder,
+  normalizeSkinSlotOrder,
+  type AtlasRegion,
+  type RigPartName,
+  type RigSlotName,
+  type SkinManifest,
+} from './skins.js';
 
 export const SKIN_SCHEMA_VERSION = 1;
 
@@ -86,6 +93,8 @@ export interface SkinDocument {
   height: number;
   atlasUrl: string;
   parts: Partial<Record<RigPartName, AtlasRegion>>;
+  /** Порядок отрисовки слоёв от заднего плана к переднему. */
+  slotOrder?: RigSlotName[];
   access: SkinAccessSettings;
 }
 
@@ -173,6 +182,9 @@ export function skinDocToManifest(doc: SkinDocument, atlasOverride?: string): Sk
     rigScale: doc.rigScale,
     height: doc.height,
     parts,
+    ...(doc.slotOrder && !isDefaultSkinSlotOrder(doc.slotOrder)
+      ? { slotOrder: normalizeSkinSlotOrder(doc.slotOrder) }
+      : {}),
     ...(doc.access.visibility === 'bot' ? { bot: true } : {}),
     ...(doc.access.visibility === 'private' ? { private: true } : {}),
   };
@@ -200,7 +212,22 @@ function parsePartRegion(v: unknown): AtlasRegion | null {
   const y = clamp(Math.round(v.y), 0, 4096);
   const ax = typeof v.ax === 'number' && Number.isFinite(v.ax) ? clamp(Math.round(v.ax * 10) / 10, -256, 2048) : Math.round(w / 2);
   const ay = typeof v.ay === 'number' && Number.isFinite(v.ay) ? clamp(Math.round(v.ay * 10) / 10, -256, 2048) : Math.round(h / 2);
-  return { x, y, w, h, ax, ay };
+  const sx = typeof v.sx === 'number' && Number.isFinite(v.sx)
+    ? clamp(Math.round(v.sx * 1000) / 1000, 0.05, 8)
+    : undefined;
+  const sy = typeof v.sy === 'number' && Number.isFinite(v.sy)
+    ? clamp(Math.round(v.sy * 1000) / 1000, 0.05, 8)
+    : undefined;
+  return {
+    x,
+    y,
+    w,
+    h,
+    ax,
+    ay,
+    ...(sx !== undefined && Math.abs(sx - 1) >= 0.001 ? { sx } : {}),
+    ...(sy !== undefined && Math.abs(sy - 1) >= 0.001 ? { sy } : {}),
+  };
 }
 
 export function migrateSkinDocument(raw: unknown): { ok: true; doc: SkinDocument } | { ok: false; errors: string[] } {
@@ -233,6 +260,7 @@ export function migrateSkinDocument(raw: unknown): { ok: true; doc: SkinDocument
       height: finiteNum(raw.height, 30),
       atlasUrl: typeof raw.atlas === 'string' ? raw.atlas : 'atlas.png',
       parts: raw.parts,
+      ...(Array.isArray(raw.slotOrder) ? { slotOrder: raw.slotOrder } : {}),
       access: {
         visibility,
         inDefaults: visibility === 'public',
@@ -308,6 +336,8 @@ export function migrateSkinDocument(raw: unknown): { ok: true; doc: SkinDocument
     twitchLogins: parseTwitchLoginList(rawAcc.twitchLogins),
   };
 
+  const slotOrder = Array.isArray(raw.slotOrder) ? normalizeSkinSlotOrder(raw.slotOrder) : undefined;
+
   if (errors.length > 0) return { ok: false, errors: [...new Set(errors)] };
   return {
     ok: true,
@@ -318,6 +348,7 @@ export function migrateSkinDocument(raw: unknown): { ok: true; doc: SkinDocument
       height,
       atlasUrl,
       parts,
+      ...(slotOrder && !isDefaultSkinSlotOrder(slotOrder) ? { slotOrder } : {}),
       access,
     },
   };

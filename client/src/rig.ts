@@ -1,6 +1,7 @@
 import { Container, Point, RenderLayer, Sprite, Texture } from 'pixi.js';
 import {
   isManualAnim,
+  resolveSkinSlotsOrdered,
   sampleBoneTrack,
   type AnimName,
   type BeerView,
@@ -30,7 +31,7 @@ export class SkeletalActor {
   readonly root = new Container();
 
   private readonly boneTree = new Container();
-  private readonly slotLayer = new RenderLayer();
+  private readonly slotLayer = new RenderLayer({ sortableChildren: true });
   private readonly actionEffects = new ActionEffects();
   private readonly effectPoint = new Point();
   private readonly bones = new Map<RigBoneName, Container>();
@@ -103,6 +104,7 @@ export class SkeletalActor {
       this.root.addChild(this.beer.flightRoot);
     }
     this.applyScale();
+    this.applySlotOrder();
     this.applySkinSlots();
   }
 
@@ -110,6 +112,7 @@ export class SkeletalActor {
     if (this.skin === skin) return;
     this.skin = skin;
     this.applyScale();
+    this.applySlotOrder();
     this.applySkinSlots();
   }
 
@@ -141,6 +144,19 @@ export class SkeletalActor {
     this.root.scale.set(scale);
   }
 
+  private applySlotOrder(): void {
+    if (!this.skeleton) return;
+    const ordered = resolveSkinSlotsOrdered(this.skeleton.slots, this.skin?.manifest.slotOrder);
+    ordered.forEach((s, idx) => {
+      const sprite = this.slots.get(s.name);
+      if (sprite) sprite.zIndex = idx * 10;
+      if (s.name === 'armR') {
+        this.beer.root.zIndex = idx * 10 + 1;
+      }
+    });
+    this.slotLayer.sortRenderLayerChildren();
+  }
+
   private applySkinSlots(forceBlinkOverride?: boolean): void {
     if (!this.skeleton) return;
     const isHitWince =
@@ -164,10 +180,12 @@ export class SkeletalActor {
       if (tex && region && region.w > 0 && region.h > 0) {
         sprite.texture = tex;
         sprite.anchor.set(region.ax / region.w, region.ay / region.h);
+        sprite.scale.set(region.sx ?? 1, region.sy ?? 1);
         sprite.tint = s.name === 'shadow' ? 0xffffff : this.tintColor;
         sprite.visible = true;
       } else {
         sprite.texture = Texture.EMPTY;
+        sprite.scale.set(1, 1);
         sprite.visible = false;
       }
     }
@@ -279,9 +297,12 @@ export class SkeletalActor {
 
     const shadow = this.slots.get('shadow');
     if (shadow && shadow.visible) {
+      const shadowRegion = this.skin?.manifest.parts.shadow;
+      const baseSx = shadowRegion?.sx ?? 1;
+      const baseSy = shadowRegion?.sy ?? 1;
       const lift = Math.max(0, -hipDelta);
       const s = Math.max(0.76, 1 - lift * 0.018);
-      shadow.scale.set(s, s);
+      shadow.scale.set(baseSx * s, baseSy * s);
       shadow.alpha = Math.max(0.6, 1 - lift * 0.02);
     }
   }
