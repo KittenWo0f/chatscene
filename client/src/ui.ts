@@ -20,7 +20,17 @@ import { collectMessagePreviews, extractLinksFromText } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
 import { ActionsMenuController } from './ui/actionsMenu.js';
 import { ChatMediaClient, formatChatTime } from './ui/chatMedia.js';
-import { chatIcon, exitFullscreenIcon, fullscreenIcon, menuIcon, slidersIcon, smileyIcon, uiButton } from './ui/icons.js';
+import {
+  chatIcon,
+  checkIcon,
+  copyIcon,
+  exitFullscreenIcon,
+  fullscreenIcon,
+  menuIcon,
+  slidersIcon,
+  smileyIcon,
+  uiButton,
+} from './ui/icons.js';
 import { renderModalContent, syncSceneUsersDatalist, type ModalKind, type SceneUserInfo } from './ui/modals.js';
 import {
   BUILTIN_EMOJIS,
@@ -1019,16 +1029,50 @@ export class Panel {
 
     row.appendChild(textWrap);
 
+    const actionsEl = document.createElement('span');
+    actionsEl.className = 'cs-chat-msg-actions';
+
     if (this.me?.canChat) {
       const replyBtn = document.createElement('button');
       replyBtn.type = 'button';
-      replyBtn.className = 'cs-chat-reply-btn';
+      replyBtn.className = 'cs-chat-msg-btn cs-chat-reply-btn';
       replyBtn.title = `Ответить ${item.name}`;
       replyBtn.setAttribute('aria-label', `Ответить на сообщение ${item.name}`);
       replyBtn.textContent = '↩';
       replyBtn.onclick = () => this.startReply(item);
-      row.appendChild(replyBtn);
+      actionsEl.appendChild(replyBtn);
     }
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'cs-chat-msg-btn cs-chat-copy-btn';
+    const copyTitle = 'Копировать сообщение';
+    const copyAria = `Копировать сообщение ${item.name}`;
+    copyBtn.title = copyTitle;
+    copyBtn.setAttribute('aria-label', copyAria);
+    copyBtn.appendChild(copyIcon());
+    let copiedTimer: number | null = null;
+    copyBtn.onclick = (e) => {
+      e.stopPropagation();
+      void copyTextToClipboard(item.text).then((ok) => {
+        if (!ok || !copyBtn.isConnected) return;
+        if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+        copyBtn.replaceChildren(checkIcon());
+        copyBtn.classList.add('is-copied');
+        copyBtn.title = 'Скопировано';
+        copyBtn.setAttribute('aria-label', 'Скопировано');
+        copiedTimer = window.setTimeout(() => {
+          copiedTimer = null;
+          if (!copyBtn.isConnected) return;
+          copyBtn.replaceChildren(copyIcon());
+          copyBtn.classList.remove('is-copied');
+          copyBtn.title = copyTitle;
+          copyBtn.setAttribute('aria-label', copyAria);
+        }, 1500);
+      });
+    };
+    actionsEl.appendChild(copyBtn);
+    row.appendChild(actionsEl);
 
     const previews = collectMessagePreviews(item.text, item.emotes, 2);
     if (previews.length > 0) {
@@ -1765,3 +1809,35 @@ export class Panel {
     this.modalHost.style.display = 'block';
   }
 }
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback (e.g. iframe permissions or insecure context)
+    }
+  }
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.className = 'cs-sr-clipboard';
+  textarea.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(textarea);
+  textarea.select();
+  textarea.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  textarea.remove();
+  if (active && active.isConnected) {
+    active.focus({ preventScroll: true });
+  }
+  return ok;
+}
+

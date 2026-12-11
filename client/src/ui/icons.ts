@@ -202,6 +202,20 @@ export function copyIcon(): SVGSVGElement {
   return svg;
 }
 
+export function checkIcon(): SVGSVGElement {
+  const svg = createSvg(14, 14, '0 0 16 16');
+  svg.appendChild(
+    svgEl('path', {
+      d: 'M3.2 8.4l3.1 3.1 6.5-6.8',
+      stroke: 'currentColor',
+      'stroke-width': 1.6,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+  );
+  return svg;
+}
+
 export function flipHIcon(): SVGSVGElement {
   const svg = createSvg(14, 14, '0 0 16 16');
   svg.append(
