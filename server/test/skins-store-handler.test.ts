@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createSessionToken } from '../src/auth/token.js';
 import { ClientHandler, type Conn } from '../src/net/clientHandler.js';
@@ -234,5 +237,117 @@ describe('чат с сайта и перемещение в ClientHandler и Sto
     await h.handle(conn, { type: 'logout' });
     expect(store.getChatToken('10')).toBeNull();
     expect(conn.session).toBeNull();
+  });
+});
+
+describe('Персистентность Store при перезапуске', () => {
+  const secret = 'z'.repeat(32);
+
+  it('сохраняет выбранные скины, права на скины, настройки и обратную связь между перезапусками', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'chatscene-store-'));
+    const dbFile = path.join(dir, 'chatscene.db');
+
+    const makeRuntime = () => {
+      const store = new Store(dbFile);
+      const world = makeWorld({ skinLookup: (id) => store.getSkin(id) });
+      const h = new ClientHandler({
+        store,
+        catalog: cat,
+        adminIds: new Set(['1']),
+        sessionSecret: secret,
+        applySkin: (id, s) => world.setSkin(id, s),
+        now: () => 10_000,
+      });
+      return { store, world, h };
+    };
+
+    try {
+      // Сессия 1: пользователь выбирает скин, админ выдаёт доступ и назначает скин, гости/пользователи шлют обратную связь
+      const r1 = makeRuntime();
+      const adminOut1: ServerMessage[] = [];
+      const adminConn1: Conn = { send: (m) => adminOut1.push(m), session: null };
+      await r1.h.handle(adminConn1, {
+        type: 'auth',
+        token: createSessionToken({ uid: '1', login: 'admin', name: 'Admin' }, secret, 10_000, 60_000),
+      });
+
+      const userOut1: ServerMessage[] = [];
+      const userConn1: Conn = { send: (m) => userOut1.push(m), session: null };
+      await r1.h.handle(userConn1, {
+        type: 'auth',
+        token: createSessionToken({ uid: '20', login: 'alice', name: 'Alice' }, secret, 10_000, 60_000),
+      });
+      await r1.h.handle(userConn1, { type: 'setSkin', skin: 'p3' });
+
+      await r1.h.handle(adminConn1, { type: 'admin', target: { userId: '21' }, action: { kind: 'grant', skin: 'gold', grant: true } });
+      await r1.h.handle(adminConn1, { type: 'admin', target: { userId: '21' }, action: { kind: 'setSkin', skin: 'gold' } });
+      await r1.h.handle(adminConn1, { type: 'admin', target: { login: 'x' }, action: { kind: 'hideSkin', skin: 'p2', hidden: true } });
+      r1.store.setSetting('location', 'winter');
+
+      const guestConn: Conn = { send: () => undefined, session: null };
+      await r1.h.handle(guestConn, { type: 'feedback', text: 'Очень крутая сцена!', name: 'Гость1' });
+      await r1.h.handle(userConn1, { type: 'feedback', text: 'Добавьте больше шляп' });
+      r1.store.close();
+
+      // Сессия 2 (имитация перезапуска сервера с нуля с тем же db_path)
+      const r2 = makeRuntime();
+      expect(r2.store.getSetting('location')).toBe('winter');
+      expect(r2.store.getSkin('20')).toBe('p3');
+      expect(r2.store.getSkin('21')).toBe('gold');
+      expect(r2.store.grantedSkins('21')).toEqual(['gold']);
+      expect(r2.store.hiddenSkins()).toEqual(['p2']);
+
+      // Повторный вход после перезапуска сразу возвращает сохранённый скин в me
+      const userOut2: ServerMessage[] = [];
+      const userConn2: Conn = { send: (m) => userOut2.push(m), session: null };
+      await r2.h.handle(userConn2, {
+        type: 'auth',
+        token: createSessionToken({ uid: '20', login: 'alice', name: 'Alice' }, secret, 10_000, 60_000),
+      });
+      expect(userOut2[0]).toMatchObject({ type: 'me', skin: 'p3' });
+      expect((userOut2[0] as { skins: string[] }).skins).not.toContain('p2');
+
+      // Персонаж, написавший в чат после перезапуска, появляется в World в выбранном скине
+      say(r2.world, '20', 'привет после рестарта', 11_000);
+      expect(r2.world.snapshot().find((c) => c.id === '20')?.skin).toBe('p3');
+
+      // Админ при входе видит всю сохранённую обратную связь
+      const adminOut2: ServerMessage[] = [];
+      const adminConn2: Conn = { send: (m) => adminOut2.push(m), session: null };
+      await r2.h.handle(adminConn2, {
+        type: 'auth',
+        token: createSessionToken({ uid: '1', login: 'admin', name: 'Admin' }, secret, 10_000, 60_000),
+      });
+      const adminState2 = adminOut2.find((m) => m.type === 'adminState') as {
+        feedback: { id: string; text: string; name: string }[];
+      };
+      expect(adminState2.feedback).toHaveLength(2);
+      expect(adminState2.feedback.map((f) => f.text)).toEqual([
+        'Добавьте больше шляп',
+        'Очень крутая сцена!',
+      ]);
+
+      // Новое обращение после перезапуска получает уникальный id (без коллизий с fb1/fb2), а удаление сохраняется
+      await r2.h.handle(userConn2, { type: 'feedback', text: 'Третье сообщение' });
+      const idsAfter = r2.store.listFeedback().map((f) => f.id);
+      expect(new Set(idsAfter).size).toBe(3);
+      const removedId = adminState2.feedback[1]!.id;
+      await r2.h.handle(adminConn2, {
+        type: 'admin',
+        target: { login: 'x' },
+        action: { kind: 'deleteFeedback', id: removedId },
+      });
+      r2.store.close();
+
+      // Сессия 3: удалённое обращение не возвращается
+      const r3 = makeRuntime();
+      expect(r3.store.listFeedback().map((f) => f.text)).toEqual([
+        'Третье сообщение',
+        'Добавьте больше шляп',
+      ]);
+      r3.store.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

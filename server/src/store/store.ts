@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ChatBadge, ChatRole, FeedbackItem } from '@chatscene/shared';
 
 interface UserRecord {
@@ -21,8 +23,38 @@ export interface TwitchChatTokenRecord {
   expiresAt: number;
 }
 
-/** MOCKED — in-memory Store replacing better-sqlite3 (data is lost on container sleep). */
+interface PersistedStoreState {
+  version: 1;
+  users: UserRecord[];
+  flags: FlagRecord[];
+  settings: Record<string, string>;
+  grants: Record<string, string[]>;
+  chatTokens: Record<string, TwitchChatTokenRecord>;
+  userColors: Record<string, string>;
+  userRoles: Record<string, ChatRole>;
+  userBadges: Record<string, ChatBadge[]>;
+  hiddenSkins: string[];
+  feedbackCounter: number;
+  feedbackItems: FeedbackItem[];
+}
+
+const VALID_ROLES = new Set<ChatRole>(['broadcaster', 'mod', 'vip']);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function badgesEqual(a: readonly ChatBadge[] | undefined, b: readonly ChatBadge[] | null): boolean {
+  if (!a || a.length === 0) return !b || b.length === 0;
+  if (!b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]!.id !== b[i]!.id || a[i]!.version !== b[i]!.version) return false;
+  }
+  return true;
+}
+
 export class Store {
+  private readonly persistPath: string | null;
   private readonly users = new Map<string, UserRecord>();
   private readonly flags = new Map<string, FlagRecord>();
   private readonly settings = new Map<string, string>();
@@ -36,8 +68,184 @@ export class Store {
   private feedbackCounter = 0;
 
   constructor(file: string) {
-    if (file !== ':memory:') {
-      console.warn('[AI Studio] SQLite mocked in-memory (better-sqlite3 stripped) — data will not persist across restarts');
+    this.persistPath = !file || file === ':memory:'
+      ? null
+      : path.resolve(file.endsWith('.json') ? file : `${file}.json`);
+    if (this.persistPath) {
+      mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      this.loadFromDisk();
+    }
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistPath || !existsSync(this.persistPath)) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.persistPath, 'utf8')) as Partial<PersistedStoreState>;
+      if (!isRecord(raw)) return;
+
+      if (Array.isArray(raw.users)) {
+        for (const u of raw.users) {
+          if (!isRecord(u) || typeof u.userId !== 'string' || !u.userId) continue;
+          this.users.set(u.userId, {
+            userId: u.userId,
+            login: typeof u.login === 'string' ? u.login : '',
+            displayName: typeof u.displayName === 'string' ? u.displayName : '',
+            skin: typeof u.skin === 'string' && u.skin ? u.skin : null,
+            lastLogin: typeof u.lastLogin === 'number' && Number.isFinite(u.lastLogin) ? u.lastLogin : 0,
+          });
+        }
+      }
+
+      if (Array.isArray(raw.flags)) {
+        for (const f of raw.flags) {
+          if (!isRecord(f) || typeof f.userId !== 'string' || !f.userId) continue;
+          this.flags.set(f.userId, {
+            userId: f.userId,
+            login: typeof f.login === 'string' ? f.login : '',
+            hidden: Boolean(f.hidden),
+            bot: typeof f.bot === 'boolean' ? f.bot : null,
+          });
+        }
+      }
+
+      if (isRecord(raw.settings)) {
+        for (const [k, v] of Object.entries(raw.settings)) {
+          if (typeof v === 'string') this.settings.set(k, v);
+        }
+      }
+
+      if (isRecord(raw.grants)) {
+        for (const [uid, list] of Object.entries(raw.grants)) {
+          if (!Array.isArray(list)) continue;
+          const clean = list.filter((s): s is string => typeof s === 'string' && s.length > 0);
+          if (clean.length > 0) this.grants.set(uid, new Set(clean));
+        }
+      }
+
+      if (isRecord(raw.chatTokens)) {
+        for (const [uid, tok] of Object.entries(raw.chatTokens)) {
+          if (
+            isRecord(tok) &&
+            typeof tok.accessToken === 'string' &&
+            typeof tok.refreshToken === 'string' &&
+            typeof tok.expiresAt === 'number' &&
+            Number.isFinite(tok.expiresAt)
+          ) {
+            this.chatTokens.set(uid, {
+              accessToken: tok.accessToken,
+              refreshToken: tok.refreshToken,
+              expiresAt: tok.expiresAt,
+            });
+          }
+        }
+      }
+
+      if (isRecord(raw.userColors)) {
+        for (const [uid, col] of Object.entries(raw.userColors)) {
+          if (typeof col === 'string' && col) this.userColors.set(uid, col);
+        }
+      }
+
+      if (isRecord(raw.userRoles)) {
+        for (const [uid, role] of Object.entries(raw.userRoles)) {
+          if (typeof role === 'string' && VALID_ROLES.has(role as ChatRole)) {
+            this.userRoles.set(uid, role as ChatRole);
+          }
+        }
+      }
+
+      if (isRecord(raw.userBadges)) {
+        for (const [uid, list] of Object.entries(raw.userBadges)) {
+          if (!Array.isArray(list)) continue;
+          const badges = list
+            .filter((b): b is ChatBadge => isRecord(b) && typeof b.id === 'string' && typeof b.version === 'string')
+            .map((b) => ({ id: b.id, version: b.version }));
+          if (badges.length > 0) this.userBadges.set(uid, badges);
+        }
+      }
+
+      if (Array.isArray(raw.hiddenSkins)) {
+        for (const s of raw.hiddenSkins) {
+          if (typeof s === 'string' && s) this.hiddenSkinsSet.add(s);
+        }
+      }
+
+      let maxFbNum = typeof raw.feedbackCounter === 'number' && Number.isFinite(raw.feedbackCounter) && raw.feedbackCounter >= 0
+        ? Math.floor(raw.feedbackCounter)
+        : 0;
+      if (Array.isArray(raw.feedbackItems)) {
+        for (const item of raw.feedbackItems.slice(0, 200)) {
+          if (
+            !isRecord(item) ||
+            typeof item.id !== 'string' ||
+            !item.id ||
+            typeof item.userId !== 'string' ||
+            typeof item.name !== 'string' ||
+            typeof item.text !== 'string' ||
+            typeof item.ts !== 'number' ||
+            !Number.isFinite(item.ts)
+          ) {
+            continue;
+          }
+          const clean: FeedbackItem = {
+            id: item.id,
+            userId: item.userId,
+            login: typeof item.login === 'string' ? item.login : '',
+            name: item.name,
+            text: item.text,
+            ts: item.ts,
+          };
+          this.feedbackItems.push(clean);
+          const m = /^fb(\d+)$/.exec(clean.id);
+          if (m) {
+            const n = Number(m[1]);
+            if (Number.isFinite(n) && n > maxFbNum) maxFbNum = n;
+          }
+        }
+      }
+      this.feedbackCounter = maxFbNum;
+    } catch (err) {
+      console.warn('[store] ошибка чтения сохранённого состояния:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    const grants: Record<string, string[]> = {};
+    for (const [uid, set] of this.grants) {
+      if (set.size > 0) grants[uid] = [...set].sort();
+    }
+    const userBadges: Record<string, ChatBadge[]> = {};
+    for (const [uid, list] of this.userBadges) {
+      if (list.length > 0) userBadges[uid] = list;
+    }
+    const payload: PersistedStoreState = {
+      version: 1,
+      users: [...this.users.values()],
+      flags: [...this.flags.values()],
+      settings: Object.fromEntries(this.settings),
+      grants,
+      chatTokens: Object.fromEntries(this.chatTokens),
+      userColors: Object.fromEntries(this.userColors),
+      userRoles: Object.fromEntries(this.userRoles),
+      userBadges,
+      hiddenSkins: [...this.hiddenSkinsSet].sort(),
+      feedbackCounter: this.feedbackCounter,
+      feedbackItems: this.feedbackItems,
+    };
+    const dir = path.dirname(this.persistPath);
+    mkdirSync(dir, { recursive: true });
+    const tmpPath = `${this.persistPath}.tmp-${process.pid}`;
+    try {
+      writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+      renameSync(tmpPath, this.persistPath);
+    } catch (err) {
+      try {
+        if (existsSync(tmpPath)) unlinkSync(tmpPath);
+      } catch {
+        /* ignore cleanup error */
+      }
+      console.warn('[store] ошибка записи состояния:', err instanceof Error ? err.message : err);
     }
   }
 
@@ -50,12 +258,14 @@ export class Store {
     } else {
       this.users.set(userId, { userId, login, displayName, skin: null, lastLogin: now });
     }
+    this.saveToDisk();
   }
 
   /** Создаёт запись пользователя, если её нет (для админских действий над не входившими). */
   ensureUser(userId: string, login: string, displayName: string): void {
     if (!this.users.has(userId)) {
       this.users.set(userId, { userId, login, displayName, skin: null, lastLogin: 0 });
+      this.saveToDisk();
     }
   }
 
@@ -72,26 +282,35 @@ export class Store {
     return u ? { id: u.userId, login: u.login, name: u.displayName } : null;
   }
 
-  private touchFlags(userId: string, login: string): FlagRecord {
+  private touchFlags(userId: string, login: string): { flag: FlagRecord; createdOrUpdatedLogin: boolean } {
     let f = this.flags.get(userId);
+    let createdOrUpdatedLogin = false;
     if (!f) {
       f = { userId, login, hidden: false, bot: null };
       this.flags.set(userId, f);
-    } else if (login !== '') {
+      createdOrUpdatedLogin = true;
+    } else if (login !== '' && f.login !== login) {
       f.login = login;
+      createdOrUpdatedLogin = true;
     }
-    return f;
+    return { flag: f, createdOrUpdatedLogin };
   }
 
   setHidden(userId: string, login: string, hidden: boolean): void {
-    const f = this.touchFlags(userId, login);
-    f.hidden = hidden;
+    const { flag, createdOrUpdatedLogin } = this.touchFlags(userId, login);
+    if (flag.hidden !== hidden || createdOrUpdatedLogin) {
+      flag.hidden = hidden;
+      this.saveToDisk();
+    }
   }
 
   /** Ручная пометка бота: true/false — поверх конфига, null — снять пометку. */
   setBotOverride(userId: string, login: string, bot: boolean | null): void {
-    const f = this.touchFlags(userId, login);
-    f.bot = bot;
+    const { flag, createdOrUpdatedLogin } = this.touchFlags(userId, login);
+    if (flag.bot !== bot || createdOrUpdatedLogin) {
+      flag.bot = bot;
+      this.saveToDisk();
+    }
   }
 
   hiddenUsers(): { id: string; login: string }[] {
@@ -115,7 +334,10 @@ export class Store {
   /** Сохраняет выбор скина (null — сброс). Пользователь должен существовать (вошёл хотя бы раз). */
   setSkin(userId: string, skin: string | null): void {
     const u = this.users.get(userId);
-    if (u) u.skin = skin;
+    if (u && u.skin !== skin) {
+      u.skin = skin;
+      this.saveToDisk();
+    }
   }
 
   grantedSkins(userId: string): string[] {
@@ -128,11 +350,16 @@ export class Store {
       set = new Set();
       this.grants.set(userId, set);
     }
-    set.add(skinId);
+    if (!set.has(skinId)) {
+      set.add(skinId);
+      this.saveToDisk();
+    }
   }
 
   revokeSkin(userId: string, skinId: string): void {
-    this.grants.get(userId)?.delete(skinId);
+    if (this.grants.get(userId)?.delete(skinId)) {
+      this.saveToDisk();
+    }
   }
 
   getSetting(key: string): string | null {
@@ -140,7 +367,10 @@ export class Store {
   }
 
   setSetting(key: string, value: string): void {
-    this.settings.set(key, value);
+    if (this.settings.get(key) !== value) {
+      this.settings.set(key, value);
+      this.saveToDisk();
+    }
   }
 
   getChatToken(userId: string): TwitchChatTokenRecord | null {
@@ -148,11 +378,23 @@ export class Store {
   }
 
   setChatToken(userId: string, token: TwitchChatTokenRecord): void {
-    this.chatTokens.set(userId, token);
+    const prev = this.chatTokens.get(userId);
+    if (
+      prev &&
+      prev.accessToken === token.accessToken &&
+      prev.refreshToken === token.refreshToken &&
+      prev.expiresAt === token.expiresAt
+    ) {
+      return;
+    }
+    this.chatTokens.set(userId, { ...token });
+    this.saveToDisk();
   }
 
   deleteChatToken(userId: string): void {
-    this.chatTokens.delete(userId);
+    if (this.chatTokens.delete(userId)) {
+      this.saveToDisk();
+    }
   }
 
   getColor(userId: string): string | null {
@@ -160,8 +402,11 @@ export class Store {
   }
 
   setColor(userId: string, color: string | null): void {
+    const prev = this.userColors.get(userId) ?? null;
+    if (prev === color) return;
     if (color === null) this.userColors.delete(userId);
     else this.userColors.set(userId, color);
+    this.saveToDisk();
   }
 
   getRole(userId: string): ChatRole | null {
@@ -169,8 +414,11 @@ export class Store {
   }
 
   setRole(userId: string, role: ChatRole | null): void {
+    const prev = this.userRoles.get(userId) ?? null;
+    if (prev === role) return;
     if (role === null) this.userRoles.delete(userId);
     else this.userRoles.set(userId, role);
+    this.saveToDisk();
   }
 
   getBadges(userId: string): ChatBadge[] | null {
@@ -178,8 +426,11 @@ export class Store {
   }
 
   setBadges(userId: string, badges: readonly ChatBadge[] | null): void {
+    const prev = this.userBadges.get(userId);
+    if (badgesEqual(prev, badges)) return;
     if (!badges || badges.length === 0) this.userBadges.delete(userId);
     else this.userBadges.set(userId, badges.map((b) => ({ id: b.id, version: b.version })));
+    this.saveToDisk();
   }
 
   hiddenSkins(): string[] {
@@ -187,14 +438,17 @@ export class Store {
   }
 
   setSkinHidden(skinId: string, hidden: boolean): void {
-    if (hidden) this.hiddenSkinsSet.add(skinId);
-    else this.hiddenSkinsSet.delete(skinId);
+    const changed = hidden
+      ? !this.hiddenSkinsSet.has(skinId) && (this.hiddenSkinsSet.add(skinId), true)
+      : this.hiddenSkinsSet.delete(skinId);
+    if (changed) this.saveToDisk();
   }
 
   addFeedback(entry: Omit<FeedbackItem, 'id'>): FeedbackItem {
     const item: FeedbackItem = { id: `fb${++this.feedbackCounter}`, ...entry };
     this.feedbackItems.unshift(item);
     while (this.feedbackItems.length > 200) this.feedbackItems.pop();
+    this.saveToDisk();
     return item;
   }
 
@@ -206,14 +460,17 @@ export class Store {
     const idx = this.feedbackItems.findIndex((item) => item.id === id);
     if (idx < 0) return false;
     this.feedbackItems.splice(idx, 1);
+    this.saveToDisk();
     return true;
   }
 
   clearFeedback(): void {
+    if (this.feedbackItems.length === 0) return;
     this.feedbackItems.length = 0;
+    this.saveToDisk();
   }
 
   close(): void {
-    // no-op for in-memory store
+    this.saveToDisk();
   }
 }

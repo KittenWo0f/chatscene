@@ -89,6 +89,7 @@ export function parseConfig(yamlText: string, env: NodeJS.ProcessEnv = process.e
   if (env.ADMIN_IDS?.trim()) {
     merged.admin_ids = env.ADMIN_IDS.split(',').map((s) => s.trim()).filter(Boolean);
   }
+  if (env.DB_PATH?.trim()) merged.db_path = env.DB_PATH.trim();
   if (env.ALLOWED_ORIGINS?.trim()) {
     merged.allowed_origins = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
   }
