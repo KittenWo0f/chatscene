@@ -149,7 +149,7 @@ export class SceneApiClient {
     return this.request('/api/admin/assets');
   }
 
-  async uploadAsset(file: File): Promise<{ asset: CustomAssetEntry }> {
+  async uploadAsset(file: File, usage: 'asset' | 'background' = 'asset'): Promise<{ asset: CustomAssetEntry }> {
     const buf = await file.arrayBuffer();
     const bytes = new Uint8Array(buf);
     let bin = '';
@@ -157,13 +157,22 @@ export class SceneApiClient {
       bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     }
     const dataBase64 = btoa(bin);
+    const lower = file.name.toLowerCase();
+    const fallbackMime = lower.endsWith('.svg')
+      ? 'image/svg+xml'
+      : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+        ? 'image/jpeg'
+        : lower.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/png';
     return this.request('/api/admin/assets/upload', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         name: file.name,
-        mime: file.type || (file.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'),
+        mime: file.type || fallbackMime,
         dataBase64,
+        usage,
       }),
     });
   }

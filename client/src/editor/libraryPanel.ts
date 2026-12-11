@@ -44,9 +44,10 @@ export class LibraryPanelView {
   readonly el = document.createElement('aside');
   private tab: LibraryTab = 'assets';
   private search = '';
-  private category: AssetCategory | 'all' | 'uploads' = 'all';
+  private category: AssetCategory | 'all' | 'interactive' | 'uploads' = 'all';
   private customAssets: CustomAssetEntry[] = [];
-  private uploading = false;
+  private uploadingAsset = false;
+  private uploadingBg = false;
 
   constructor(private readonly opt: LibraryPanelOptions) {
     this.el.className = 'cs-studio-left';
@@ -62,18 +63,35 @@ export class LibraryPanelView {
     }
   }
 
-  private async handleUpload(file: File): Promise<void> {
-    this.uploading = true;
+  private async handleUpload(file: File, usage: 'asset' | 'background' = 'asset'): Promise<void> {
+    if (usage === 'background') this.uploadingBg = true;
+    else this.uploadingAsset = true;
     this.render();
     try {
-      const res = await this.opt.api.uploadAsset(file);
+      const res = await this.opt.api.uploadAsset(file, usage);
       this.customAssets.unshift(res.asset);
-      this.category = 'uploads';
-      this.opt.onNotify(`Загружен ассет «${res.asset.name}»`);
+      if (usage === 'background') {
+        const bg = this.opt.getDoc()?.background;
+        this.opt.onSetBackground(
+          {
+            kind: 'image',
+            src: res.asset.url,
+            fit: 'cover',
+            blur: bg?.blur ?? 0,
+            dim: bg?.dim ?? 0,
+          },
+          true,
+        );
+        this.opt.onNotify(`Загружен фон «${res.asset.name}»`);
+      } else {
+        this.category = 'uploads';
+        this.opt.onNotify(`Загружен ассет «${res.asset.name}»`);
+      }
     } catch (err) {
       showErrorDialog('Ошибка загрузки файла', err instanceof Error ? err.message : 'Не удалось загрузить файл');
     } finally {
-      this.uploading = false;
+      this.uploadingAsset = false;
+      this.uploadingBg = false;
       this.render();
     }
   }
@@ -158,8 +176,9 @@ export class LibraryPanelView {
 
     const cats = document.createElement('div');
     cats.className = 'cs-studio-cat-row';
-    const catList: ReadonlyArray<[AssetCategory | 'all' | 'uploads', string]> = [
+    const catList: ReadonlyArray<[AssetCategory | 'all' | 'interactive' | 'uploads', string]> = [
       ['all', 'Все'],
+      ['interactive', 'Интерактивные'],
       ['holiday', ASSET_CATEGORY_LABELS.holiday],
       ['nature', ASSET_CATEGORY_LABELS.nature],
       ['street', ASSET_CATEGORY_LABELS.street],
@@ -179,20 +198,20 @@ export class LibraryPanelView {
 
     const uploadInput = document.createElement('input');
     uploadInput.type = 'file';
-    uploadInput.accept = '.png,.svg,image/png,image/svg+xml';
+    uploadInput.accept = '.png,.svg,.jpg,.jpeg,.webp,image/png,image/svg+xml,image/jpeg,image/webp';
     uploadInput.style.display = 'none';
     uploadInput.onchange = () => {
       const f = uploadInput.files?.[0];
-      if (f) void this.handleUpload(f);
+      if (f) void this.handleUpload(f, 'asset');
       uploadInput.value = '';
     };
     const uploadBtn = uiButton(
-      this.uploading ? 'Загрузка…' : '+ Загрузить PNG / SVG',
+      this.uploadingAsset ? 'Загрузка…' : '+ Загрузить изображение',
       () => uploadInput.click(),
       'default',
       true,
     );
-    uploadBtn.disabled = this.uploading;
+    uploadBtn.disabled = this.uploadingAsset;
     uploadBtn.style.width = '100%';
 
     topControls.append(search, cats, uploadInput, uploadBtn);
@@ -212,6 +231,7 @@ export class LibraryPanelView {
       title: string,
       imgUrl: string,
       payload: DropAssetPayload,
+      roleHint?: string,
       onDelete?: () => void,
     ): HTMLElement => {
       const card = document.createElement('div');
@@ -238,6 +258,12 @@ export class LibraryPanelView {
       lbl.textContent = title;
 
       preview.append(img, lbl);
+      if (roleHint) {
+        const roleEl = document.createElement('span');
+        roleEl.className = 'cs-studio-asset-role';
+        roleEl.textContent = roleHint;
+        preview.appendChild(roleEl);
+      }
       card.appendChild(preview);
 
       if (onDelete) {
@@ -257,8 +283,9 @@ export class LibraryPanelView {
       return card;
     };
 
+    const uploadedAssets = this.customAssets.filter((u) => u.usage !== 'background');
     if (this.category === 'all' || this.category === 'uploads') {
-      for (const u of this.customAssets) {
+      for (const u of uploadedAssets) {
         if (q && !u.name.toLowerCase().includes(q)) continue;
         grid.appendChild(
           makeCard(
@@ -271,6 +298,7 @@ export class LibraryPanelView {
               width: Math.min(240, Math.max(24, u.width)),
               height: Math.min(240, Math.max(24, u.height)),
             },
+            undefined,
             () => void this.handleDeleteAsset(u),
           ),
         );
@@ -279,17 +307,26 @@ export class LibraryPanelView {
 
     if (this.category !== 'uploads') {
       for (const p of BUILTIN_ASSET_PRESETS) {
-        if (this.category !== 'all' && p.category !== this.category) continue;
+        if (this.category === 'interactive') {
+          if (!p.interactive) continue;
+        } else if (this.category !== 'all' && p.category !== this.category) {
+          continue;
+        }
         if (q && !p.name.toLowerCase().includes(q) && !p.description.toLowerCase().includes(q)) continue;
         grid.appendChild(
-          makeCard(p.name, getBuiltinAssetThumbUrl(p.id), {
-            kind: 'preset',
-            assetKey: p.id,
-            name: p.name,
-            width: p.width,
-            height: p.height,
-            variant: p.defaultVariant,
-          }),
+          makeCard(
+            p.name,
+            getBuiltinAssetThumbUrl(p.id),
+            {
+              kind: 'preset',
+              assetKey: p.id,
+              name: p.name,
+              width: p.width,
+              height: p.height,
+              variant: p.defaultVariant,
+            },
+            p.interactive ? 'Интерактивный' : undefined,
+          ),
         );
       }
     }
@@ -306,6 +343,76 @@ export class LibraryPanelView {
     const doc = this.opt.getDoc();
     if (!doc) return;
     const bg = doc.background;
+
+    const uploadWrap = document.createElement('div');
+    uploadWrap.className = 'cs-studio-lib-controls';
+    const bgInput = document.createElement('input');
+    bgInput.type = 'file';
+    bgInput.accept = '.png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml';
+    bgInput.style.display = 'none';
+    bgInput.onchange = () => {
+      const f = bgInput.files?.[0];
+      if (f) void this.handleUpload(f, 'background');
+      bgInput.value = '';
+    };
+    const uploadBgBtn = uiButton(
+      this.uploadingBg ? 'Загрузка фона…' : '+ Загрузить свой фон',
+      () => bgInput.click(),
+      'primary',
+      true,
+    );
+    uploadBgBtn.disabled = this.uploadingBg;
+    uploadBgBtn.style.width = '100%';
+    const bgHint = document.createElement('div');
+    bgHint.className = 'cs-hint';
+    bgHint.textContent = 'PNG, JPEG, WebP или SVG (до 5 МБ)';
+    uploadWrap.append(bgInput, uploadBgBtn, bgHint);
+    body.appendChild(uploadWrap);
+
+    const customBgs = this.customAssets.filter((u) => u.usage === 'background');
+    if (customBgs.length > 0) {
+      const customTitle = document.createElement('div');
+      customTitle.className = 'cs-label';
+      customTitle.textContent = 'Загруженные фоны';
+      const customGrid = document.createElement('div');
+      customGrid.className = 'cs-studio-bg-grid';
+
+      for (const u of customBgs) {
+        const wrap = document.createElement('div');
+        wrap.className = 'cs-studio-bg-wrap';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = bg.kind === 'image' && bg.src === u.url ? 'cs-studio-bg-card is-active' : 'cs-studio-bg-card';
+        const swatch = document.createElement('div');
+        swatch.className = 'cs-studio-bg-swatch';
+        swatch.style.backgroundImage = `url(${resolveAssetSrcUrl(u.url, this.opt.httpBase)})`;
+        swatch.style.backgroundSize = 'cover';
+        swatch.style.backgroundPosition = 'center';
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-studio-asset-name';
+        lbl.textContent = u.name;
+        btn.append(swatch, lbl);
+        btn.onclick = () => {
+          this.opt.onSetBackground({ kind: 'image', src: u.url, fit: 'cover', blur: bg.blur ?? 0, dim: bg.dim ?? 0 }, true);
+        };
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'cs-studio-asset-del';
+        delBtn.title = 'Удалить фон';
+        delBtn.setAttribute('aria-label', `Удалить фон ${u.name}`);
+        delBtn.appendChild(trashIcon());
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          void this.handleDeleteAsset(u);
+        };
+
+        wrap.append(btn, delBtn);
+        customGrid.appendChild(wrap);
+      }
+      body.append(customTitle, customGrid);
+    }
 
     const presetsTitle = document.createElement('div');
     presetsTitle.className = 'cs-label';
@@ -351,24 +458,6 @@ export class LibraryPanelView {
         } else {
           this.opt.onSetBackground({ kind: 'solid', color: p.color ?? '#14161a', blur: bg.blur ?? 0, dim: bg.dim ?? 0 }, true);
         }
-      };
-      grid.appendChild(btn);
-    }
-
-    for (const u of this.customAssets) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = bg.kind === 'image' && bg.src === u.url ? 'cs-studio-bg-card is-active' : 'cs-studio-bg-card';
-      const swatch = document.createElement('div');
-      swatch.className = 'cs-studio-bg-swatch';
-      swatch.style.backgroundImage = `url(${resolveAssetSrcUrl(u.url, this.opt.httpBase)})`;
-      swatch.style.backgroundSize = 'cover';
-      const lbl = document.createElement('span');
-      lbl.className = 'cs-studio-asset-name';
-      lbl.textContent = u.name;
-      btn.append(swatch, lbl);
-      btn.onclick = () => {
-        this.opt.onSetBackground({ kind: 'image', src: u.url, fit: 'cover', blur: bg.blur ?? 0, dim: bg.dim ?? 0 }, true);
       };
       grid.appendChild(btn);
     }

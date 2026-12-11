@@ -17,7 +17,12 @@ import {
 } from '@chatscene/shared';
 import { createSessionToken } from '../src/auth/token.js';
 import { createSceneHttpHandler } from '../src/scenes/http.js';
-import { sanitizeSvgText, validatePngBuffer } from '../src/scenes/sanitize.js';
+import {
+  sanitizeSvgText,
+  validateJpegBuffer,
+  validatePngBuffer,
+  validateWebpBuffer,
+} from '../src/scenes/sanitize.js';
 import { SceneStore } from '../src/scenes/sceneStore.js';
 
 function makeMinimalPng(width = 2, height = 2): Buffer {
@@ -35,6 +40,34 @@ function makeMinimalPng(width = 2, height = 2): Buffer {
   const magic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const iend = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
   return Buffer.concat([magic, ihdrChunk, iend]);
+}
+
+function makeMinimalJpeg(width = 640, height = 360): Buffer {
+  // SOI + SOF0 segment (len=11, precision=8, H, W, 3 components) + EOI
+  const sof = Buffer.alloc(13);
+  sof[0] = 0xff;
+  sof[1] = 0xc0;
+  sof.writeUInt16BE(11, 2);
+  sof[4] = 8;
+  sof.writeUInt16BE(height, 5);
+  sof.writeUInt16BE(width, 7);
+  sof[9] = 3;
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), sof, Buffer.from([0xff, 0xd9])]);
+}
+
+function makeMinimalWebp(width = 640, height = 360): Buffer {
+  const buf = Buffer.alloc(30);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(22, 4);
+  buf.write('WEBP', 8, 'ascii');
+  buf.write('VP8 ', 12, 'ascii');
+  buf.writeUInt32LE(10, 16);
+  buf[23] = 0x9d;
+  buf[24] = 0x01;
+  buf[25] = 0x2a;
+  buf.writeUInt16LE(width & 0x3fff, 26);
+  buf.writeUInt16LE(height & 0x3fff, 28);
+  return buf;
 }
 
 describe('единая схема сцен и миграция', () => {
@@ -169,6 +202,72 @@ describe('санитайзер загружаемых изображений (PN
       expect(clean.width).toBe(64);
       expect(clean.height).toBe(64);
     }
+  });
+
+  it('проверяет заголовки и размеры JPEG и WebP', () => {
+    expect(validateJpegBuffer(Buffer.from('bad')).ok).toBe(false);
+    const jpg = validateJpegBuffer(makeMinimalJpeg(1280, 720));
+    expect(jpg.ok).toBe(true);
+    if (jpg.ok) {
+      expect(jpg.mime).toBe('image/jpeg');
+      expect(jpg.width).toBe(1280);
+      expect(jpg.height).toBe(720);
+    }
+
+    expect(validateWebpBuffer(Buffer.from('RIFF0000XXXX')).ok).toBe(false);
+    const webp = validateWebpBuffer(makeMinimalWebp(800, 450));
+    expect(webp.ok).toBe(true);
+    if (webp.ok) {
+      expect(webp.mime).toBe('image/webp');
+      expect(webp.width).toBe(800);
+      expect(webp.height).toBe(450);
+    }
+  });
+});
+
+describe('многоэкземплярные интерактивные ассеты сцены', () => {
+  it('преобразует несколько ёлок, скамеек и снеговиков из ассетов в Location', () => {
+    const doc = structuredClone(BUILTIN_TOWN_SCENE);
+    const makePreset = (id: string, assetKey: string, x: number, y: number): SceneAssetInstance => ({
+      id,
+      name: id,
+      kind: 'preset',
+      assetKey,
+      unit: 'px',
+      anchor: 'bottom-center',
+      x,
+      y,
+      width: 60,
+      height: 50,
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      opacity: 1,
+      flipX: false,
+      flipY: false,
+      hidden: false,
+      locked: false,
+      zOrder: 50,
+    });
+    doc.assets.push(
+      makePreset('bench-a', 'bench', 200, 315),
+      makePreset('bench-b', 'bench', 490, 290),
+      makePreset('snow-a', 'snowman', 220, 215),
+      makePreset('snow-b', 'snowman', 380, 215),
+      makePreset('tree-a', 'tree', 90, 230),
+      makePreset('tree-b', 'tree', 540, 230),
+      { ...makePreset('custom-bench', 'street_lamp', 360, 345), interactive: 'bench' },
+    );
+
+    const loc = sceneToLocation(doc);
+    expect(validateLocation(loc)).toEqual([]);
+    expect(loc.benches).toHaveLength(3);
+    expect(loc.snowmen).toHaveLength(2);
+    expect(loc.snowmen?.map((s) => s.id)).toEqual(['snow-a', 'snow-b']);
+    expect(loc.christmasTrees).toHaveLength(2);
+    expect(loc.enableSnowballs).toBe(true);
+    // У всех интерактивных элементов сгенерированы препятствия
+    expect(loc.obstacles.length).toBeGreaterThanOrEqual(7);
   });
 });
 
@@ -402,6 +501,62 @@ describe('HTTP API и RBAC редактора сцен', () => {
       });
       expect(adminPreflightDenied.status).toBe(403);
       expect(adminPreflightDenied.headers.get('access-control-allow-origin')).toBeNull();
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('загружает свой фон JPEG/WebP с usage=background и применяет его к сцене', async () => {
+    const ctx = await startServer();
+    try {
+      const jpgRes = await fetch(`${ctx.baseUrl}/api/admin/assets/upload`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ctx.adminToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'bg-sky.jpg',
+          mime: 'image/jpeg',
+          usage: 'background',
+          dataBase64: makeMinimalJpeg(1280, 720).toString('base64'),
+        }),
+      });
+      expect(jpgRes.status).toBe(201);
+      const { asset: bgAsset } = (await jpgRes.json()) as {
+        asset: { id: string; url: string; usage?: string; width: number; height: number };
+      };
+      expect(bgAsset.url).toMatch(/^\/api\/scene-assets\/uploads\/.+\.jpg$/);
+      expect(bgAsset.usage).toBe('background');
+      expect(bgAsset.width).toBe(1280);
+      expect(bgAsset.height).toBe(720);
+
+      const fileRes = await fetch(`${ctx.baseUrl}${bgAsset.url}`);
+      expect(fileRes.status).toBe(200);
+      expect(fileRes.headers.get('content-type')).toBe('image/jpeg');
+
+      // Создаём сцену и назначаем загруженный фон -> без force=1 удалить фон нельзя
+      const createRes = await fetch(`${ctx.baseUrl}/api/admin/scenes`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ctx.adminToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'blank', name: 'Свой фон' }),
+      });
+      expect(createRes.status).toBe(201);
+      const { scene: created } = (await createRes.json()) as { scene: { id: string } };
+      const draftRes = await fetch(`${ctx.baseUrl}/api/admin/scenes/${created.id}`, {
+        headers: { authorization: `Bearer ${ctx.adminToken}` },
+      });
+      const { draft } = (await draftRes.json()) as { draft: typeof BUILTIN_TOWN_SCENE };
+      draft.background = { kind: 'image', src: bgAsset.url, fit: 'cover' };
+      const putRes = await fetch(`${ctx.baseUrl}/api/admin/scenes/${created.id}/draft`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${ctx.adminToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      expect(putRes.status).toBe(200);
+
+      const conflictDel = await fetch(`${ctx.baseUrl}/api/admin/assets/${bgAsset.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${ctx.adminToken}` },
+      });
+      expect(conflictDel.status).toBe(409);
     } finally {
       await ctx.close();
     }

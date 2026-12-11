@@ -259,6 +259,16 @@ export class SceneStudioController {
         this.inspector?.render();
       },
       onPatchDoc: (mutator, commit) => this.patchDoc(mutator, commit),
+      onFocusAssetInDecor: (assetId) => {
+        this.mode = 'decor';
+        this.selectedAssetIds = [assetId];
+        this.selectedZone = null;
+        this.canvas?.setMode('decor');
+        this.canvas?.setSelection([assetId], null);
+        this.renderTopbar();
+        this.inspector?.render();
+        this.library?.render();
+      },
       onDuplicateSelected: () => this.duplicateSelected(),
       onDeleteSelected: () => this.deleteSelected(),
       onAlignGroup: (op) => this.alignSelected(op),
@@ -576,7 +586,23 @@ export class SceneStudioController {
     this.selectedAssetIds = [id];
     this.canvas?.setMode('decor');
     this.canvas?.setSelection([id], this.selectedZone);
-    this.patchDoc((d) => { d.assets.push(nextAsset); }, true);
+    this.patchDoc((d) => {
+      d.assets.push(nextAsset);
+      if (payload.kind === 'preset' && payload.assetKey === 'tree' && (payload.variant ?? 'decorated') === 'decorated') {
+        d.effects.push({
+          id: makeUid('fx'),
+          name: 'Гирлянда ёлки',
+          type: 'twinkle',
+          target: 'asset',
+          assetId: id,
+          enabled: true,
+          params: { shape: 'tree_garland', speed: 3.1, intensity: 1, mode: 'wave', star: true },
+        });
+      }
+      if (payload.kind === 'preset' && payload.assetKey === 'snowman' && !d.settings.enableSnowballs) {
+        d.settings.enableSnowballs = true;
+      }
+    }, true);
   }
 
   private updateBackground(bg: SceneBackground, commit: boolean): void {

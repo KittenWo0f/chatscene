@@ -2,16 +2,20 @@ import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Text
 import {
   BUILTIN_SCENES,
   SNOWBALL_COOLDOWN_MS,
+  deriveAssetInteraction,
   ensureReadableColor,
   migrateSceneDocument,
+  resolveAssetRect,
   sceneToLocation,
   type AnimName,
   type CharacterView,
   type ChatRole,
   type Location,
+  type SceneAssetInstance,
   type SceneDocument,
   type SkeletonData,
   type SnowSplashView,
+  type SnowmanSpec,
   type SnowmanView,
   type SnowballView,
 } from '@chatscene/shared';
@@ -132,8 +136,9 @@ export class Scene {
   private readonly overlay = new Container();
   private readonly nodes = new Map<string, CharacterNode>();
   private readonly snowballs: SnowballController;
-  private snowman: SnowmanActor | null = null;
+  private snowmen: Array<{ id: string; x: number; y: number; actor: SnowmanActor }> = [];
   private snowmanView: SnowmanView | undefined;
+  private snowmenViews: SnowmanView[] | undefined;
   private readonly sceneRenderer: SceneRenderer;
 
   private location: Location | null = null;
@@ -505,20 +510,34 @@ export class Scene {
     for (const n of this.nodes.values()) n.destroy();
     this.nodes.clear();
     this.snowballs.clear();
-    this.snowman?.destroy();
-    this.snowman = null;
+    for (const sm of this.snowmen) sm.actor.destroy();
+    this.snowmen = [];
     this.snowmanView = undefined;
+    this.snowmenViews = undefined;
     this.sceneRenderer.clear();
     this.bgHit?.destroy();
     this.bgHit = null;
 
-    const hasCustomSnowmanAsset = doc.assets.some((a) => !a.hidden && a.assetKey === 'snowman');
+    const groupHidden = new Set(doc.groups.filter((g) => g.hidden).map((g) => g.id));
+    const derivedSnowmen: Array<{ asset: SceneAssetInstance; spec: SnowmanSpec }> = [];
+    for (const a of doc.assets) {
+      if (a.hidden || (a.groupId && groupHidden.has(a.groupId))) continue;
+      const d = deriveAssetInteraction(a, doc.settings.width, doc.settings.height);
+      if (d?.kind === 'snowman') {
+        derivedSnowmen.push({ asset: a, spec: d.snowman });
+      }
+    }
+
+    const legacySnowmen = derivedSnowmen.length === 0
+      ? (loc.snowmen ?? (loc.snowman ? [{ id: 'legacy-snowman', x: loc.snowman.x, y: loc.snowman.y, scale: 1 }] : []))
+      : [];
+
     const snowmanPromise =
-      loc.snowman && !hasCustomSnowmanAsset
+      legacySnowmen.length > 0
         ? Assets.load<Texture>({ src: `${import.meta.env.BASE_URL}locations/winter/snowman.png`, data: { scaleMode: 'nearest' } }).catch(() => null)
         : Promise.resolve(null);
 
-    const [, snowmanTexture] = await Promise.all([this.sceneRenderer.applyScene(doc), snowmanPromise]);
+    const [, fallbackSnowmanTexture] = await Promise.all([this.sceneRenderer.applyScene(doc), snowmanPromise]);
     if (this.loadSeq !== seq) return;
 
     this.bgHit = new Graphics()
@@ -548,11 +567,52 @@ export class Scene {
     this.syncNodeInteraction();
     this.world.addChild(this.bgHit);
 
-    if (loc.snowman && snowmanTexture) {
-      this.snowman = new SnowmanActor(this.world, loc.snowman, snowmanTexture);
-      if (this.snowmanView) this.snowman.sync(this.snowmanView);
+    if (derivedSnowmen.length > 0) {
+      for (const { asset, spec } of derivedSnowmen) {
+        const handle = this.sceneRenderer.getAssetHandle(asset.id);
+        const tex = handle?.sprite.texture;
+        if (!handle || !tex || tex === Texture.EMPTY) continue;
+        const rect = resolveAssetRect(asset, doc.settings.width, doc.settings.height);
+        const tintNum = asset.tint && /^#([0-9a-fA-F]{6})$/.test(asset.tint) ? parseInt(asset.tint.slice(1), 16) : 0xffffff;
+        const anchorY = Math.max(0.1, Math.min(1, (spec.y - rect.top) / Math.max(1, rect.scaledHeight)));
+        const actor = new SnowmanActor(this.world, { x: spec.x, y: spec.y }, tex, {
+          anchorX: 0.5,
+          anchorY,
+          displayWidth: rect.scaledWidth,
+          displayHeight: rect.scaledHeight,
+          flipX: asset.flipX,
+          flipY: asset.flipY,
+          rotationDeg: asset.rotation,
+          opacity: asset.opacity,
+          tint: tintNum,
+        });
+        handle.container.visible = false;
+        this.snowmen.push({ id: spec.id, x: spec.x, y: spec.y, actor });
+      }
+    } else if (fallbackSnowmanTexture) {
+      for (const spec of legacySnowmen) {
+        const actor = new SnowmanActor(this.world, { x: spec.x, y: spec.y }, fallbackSnowmanTexture);
+        this.snowmen.push({ id: spec.id, x: spec.x, y: spec.y, actor });
+      }
     }
+    this.syncSnowmenViews();
     this.layout();
+  }
+
+  private syncSnowmenViews(): void {
+    if (this.snowmen.length === 0) return;
+    if (this.snowmenViews && this.snowmenViews.length > 0) {
+      for (const entry of this.snowmen) {
+        const match =
+          this.snowmenViews.find((v) => v.id && v.id === entry.id) ??
+          this.snowmenViews.find((v) => v.x !== undefined && v.y !== undefined && Math.hypot(v.x - entry.x, v.y - entry.y) < 3);
+        if (match) entry.actor.sync(match);
+      }
+      return;
+    }
+    if (this.snowmanView) {
+      this.snowmen[0]?.actor.sync(this.snowmanView);
+    }
   }
 
   private sendMoveThrottled(x: number, y: number): void {
@@ -611,9 +671,11 @@ export class Scene {
     snowballs: SnowballView[] = [],
     splashes: SnowSplashView[] = [],
     snowman = this.snowmanView,
+    snowmen = this.snowmenViews,
   ): void {
     this.snowmanView = snowman;
-    if (snowman) this.snowman?.sync(snowman);
+    this.snowmenViews = snowmen;
+    this.syncSnowmenViews();
     this.lastSnapshot = chars;
     const visible = this.filter ? chars.filter(this.filter) : chars;
     const alive = new Set<string>();
@@ -741,7 +803,7 @@ export class Scene {
 
     const selfNode = this.selfId ? this.nodes.get(this.selfId) : null;
     const showSnowAim = this.snowballMode && this.isSnowballLocation() && selfNode !== null;
-    this.snowman?.update(dt);
+    for (const sm of this.snowmen) sm.actor.update(dt);
     this.snowballs.update(dt, showSnowAim, selfNode ? { x: selfNode.x, y: selfNode.y, facing: selfNode.facing } : null);
     this.sceneRenderer.update(dt, this.pointerNorm);
   }

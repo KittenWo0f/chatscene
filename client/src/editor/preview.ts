@@ -1,5 +1,5 @@
 import { Application, Container, Graphics } from 'pixi.js';
-import type { SceneDocument } from '@chatscene/shared';
+import { deriveAssetInteraction, type SceneDocument } from '@chatscene/shared';
 import { SceneRenderer } from '../scene/renderer.js';
 import { uiButton } from '../ui/icons.js';
 
@@ -55,6 +55,24 @@ export async function openScenePreviewModal(doc: SceneDocument, httpBase = ''): 
       zoneGfx.rect(b.x, b.y, b.w, b.h).stroke({ color: 0xfbbf24, width: 1.5 });
       for (const s of doc.navigation.bench.seats) {
         zoneGfx.circle(s.x, s.y, 4).fill(0x38bdf8);
+      }
+    }
+    const groupHidden = new Set(doc.groups.filter((g) => g.hidden).map((g) => g.id));
+    for (const a of doc.assets) {
+      if (a.hidden || (a.groupId && groupHidden.has(a.groupId))) continue;
+      const d = deriveAssetInteraction(a, doc.settings.width, doc.settings.height);
+      if (!d) continue;
+      if (d.obstacle) {
+        zoneGfx.rect(d.obstacle.x, d.obstacle.y, d.obstacle.w, d.obstacle.h).fill({ color: 0xf97316, alpha: 0.2 }).stroke({ color: 0xfb923c, width: 1.4 });
+      }
+      if (d.kind === 'bench') {
+        const b = d.bench.hitArea;
+        zoneGfx.rect(b.x, b.y, b.w, b.h).stroke({ color: 0xfbbf24, width: 1.5 });
+        for (const s of d.bench.seats) zoneGfx.circle(s.x, s.y, 4).fill(0x38bdf8);
+      } else if (d.kind === 'snowman') {
+        zoneGfx.circle(d.snowman.x, d.snowman.y, 5).fill(0x22d3ee);
+      } else if (d.kind === 'christmasTree') {
+        zoneGfx.circle(d.pos.x, d.pos.y, 5).fill(0xfacc15);
       }
     }
     zoneGfx.circle(doc.navigation.entrance.x, doc.navigation.entrance.y, 5).fill(0x22c55e);

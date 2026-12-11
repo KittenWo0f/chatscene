@@ -11,10 +11,13 @@ export interface AssetVariantSpec {
   label: string;
 }
 
+export type InteractiveBehavior = 'bench' | 'snowman' | 'christmasTree';
+
 export interface BuiltinAssetPreset {
   id: string;
   name: string;
   category: AssetCategory;
+  interactive?: InteractiveBehavior;
   width: number;
   height: number;
   variants: readonly AssetVariantSpec[];
@@ -44,6 +47,7 @@ export const BUILTIN_ASSET_PRESETS: readonly BuiltinAssetPreset[] = [
     id: 'tree',
     name: 'Ёлка',
     category: 'holiday',
+    interactive: 'christmasTree',
     width: 72,
     height: 102,
     defaultVariant: 'decorated',
@@ -59,12 +63,13 @@ export const BUILTIN_ASSET_PRESETS: readonly BuiltinAssetPreset[] = [
       { key: 'star', label: 'Звезда', defaultColor: '#ffe67a' },
       { key: 'ornaments', label: 'Игрушки', defaultColor: '#ff5964' },
     ],
-    description: 'Праздничная ель с настраиваемой хвоей, звездой и шарами',
+    description: 'Интерактивная новогодняя ель с препятствием и гирляндой',
   },
   {
     id: 'snowman',
     name: 'Снеговик',
     category: 'holiday',
+    interactive: 'snowman',
     width: 30,
     height: 36,
     defaultVariant: 'scarf',
@@ -78,7 +83,7 @@ export const BUILTIN_ASSET_PRESETS: readonly BuiltinAssetPreset[] = [
       { key: 'hat', label: 'Шляпа', defaultColor: '#2c3447' },
       { key: 'nose', label: 'Морковка', defaultColor: '#f97316' },
     ],
-    description: 'Зимний снеговик с цветным шарфом и цилиндром',
+    description: 'Интерактивный снеговик — реагирует на попадания снежков',
   },
   {
     id: 'sleigh',
@@ -265,6 +270,7 @@ export const BUILTIN_ASSET_PRESETS: readonly BuiltinAssetPreset[] = [
     id: 'bench',
     name: 'Скамейка',
     category: 'street',
+    interactive: 'bench',
     width: 48,
     height: 28,
     defaultVariant: 'wood',
@@ -277,7 +283,7 @@ export const BUILTIN_ASSET_PRESETS: readonly BuiltinAssetPreset[] = [
       { key: 'frame', label: 'Каркас', defaultColor: '#334155' },
       { key: 'snow', label: 'Снег', defaultColor: '#e8f4ff' },
     ],
-    description: 'Парковая скамейка для отдыха персонажей',
+    description: 'Интерактивная скамейка — персонажи могут на неё садиться',
   },
   {
     id: 'lantern',
@@ -355,6 +361,17 @@ export const BUILTIN_ASSET_PRESETS: readonly BuiltinAssetPreset[] = [
 export const BUILTIN_ASSET_BY_ID = new Map<string, BuiltinAssetPreset>(
   BUILTIN_ASSET_PRESETS.map((p) => [p.id, p]),
 );
+
+export function defaultInteractiveForAsset(kind: 'preset' | 'upload' | 'legacy', assetKey: string): InteractiveBehavior | null {
+  if (kind === 'preset') {
+    return BUILTIN_ASSET_BY_ID.get(assetKey)?.interactive ?? null;
+  }
+  if (kind === 'legacy') {
+    if (assetKey === 'locations/winter/tree.png') return 'christmasTree';
+    if (assetKey === 'locations/winter/snowman.png') return 'snowman';
+  }
+  return null;
+}
 
 export const BUILTIN_BACKGROUNDS: readonly BuiltinBackgroundPreset[] = [
   { id: 'bg-town', name: 'Городская площадь', kind: 'image', src: 'locations/town/bg.png' },

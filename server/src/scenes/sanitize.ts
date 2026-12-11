@@ -1,15 +1,20 @@
-export const MAX_PNG_UPLOAD_BYTES = 2 * 1024 * 1024;
+export const MAX_PNG_UPLOAD_BYTES = 5 * 1024 * 1024;
+export const MAX_JPEG_UPLOAD_BYTES = 5 * 1024 * 1024;
+export const MAX_WEBP_UPLOAD_BYTES = 5 * 1024 * 1024;
 export const MAX_SVG_UPLOAD_BYTES = 512 * 1024;
+export const MAX_IMAGE_DIM = 4096;
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+export type ValidatedImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml';
+
 export type ValidatedUploadResult =
-  | { ok: true; mime: 'image/png' | 'image/svg+xml'; buffer: Buffer; width: number; height: number }
+  | { ok: true; mime: ValidatedImageMime; buffer: Buffer; width: number; height: number }
   | { ok: false; error: string };
 
 export function validatePngBuffer(buf: Buffer): ValidatedUploadResult {
   if (buf.length === 0) return { ok: false, error: 'Файл пустой' };
-  if (buf.length > MAX_PNG_UPLOAD_BYTES) return { ok: false, error: 'PNG слишком большой (максимум 2 МБ)' };
+  if (buf.length > MAX_PNG_UPLOAD_BYTES) return { ok: false, error: 'PNG слишком большой (максимум 5 МБ)' };
   if (buf.length < 24 || !buf.subarray(0, 8).equals(PNG_MAGIC)) {
     return { ok: false, error: 'Файл не является корректным PNG-изображением' };
   }
@@ -19,10 +24,98 @@ export function validatePngBuffer(buf: Buffer): ValidatedUploadResult {
   }
   const width = buf.readUInt32BE(16);
   const height = buf.readUInt32BE(20);
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 2048 || height > 2048) {
-    return { ok: false, error: 'Недопустимые размеры PNG (от 1×1 до 2048×2048)' };
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) {
+    return { ok: false, error: `Недопустимые размеры PNG (от 1×1 до ${MAX_IMAGE_DIM}×${MAX_IMAGE_DIM})` };
   }
   return { ok: true, mime: 'image/png', buffer: buf, width, height };
+}
+
+const JPEG_SOF_MARKERS = new Set([
+  0xc0, 0xc1, 0xc2, 0xc3,
+  0xc5, 0xc6, 0xc7,
+  0xc9, 0xca, 0xcb,
+  0xcd, 0xce, 0xcf,
+]);
+
+export function validateJpegBuffer(buf: Buffer): ValidatedUploadResult {
+  if (buf.length === 0) return { ok: false, error: 'Файл пустой' };
+  if (buf.length > MAX_JPEG_UPLOAD_BYTES) return { ok: false, error: 'JPEG слишком большой (максимум 5 МБ)' };
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) {
+    return { ok: false, error: 'Файл не является корректным JPEG-изображением' };
+  }
+  let offset = 2;
+  while (offset + 1 < buf.length) {
+    while (offset < buf.length && buf[offset] !== 0xff) offset++;
+    while (offset < buf.length && buf[offset] === 0xff) offset++;
+    if (offset >= buf.length) break;
+    const marker = buf[offset++]!;
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (offset + 2 > buf.length) break;
+    const segLen = buf.readUInt16BE(offset);
+    if (segLen < 2 || offset + segLen > buf.length) break;
+    if (JPEG_SOF_MARKERS.has(marker)) {
+      if (offset + 7 > buf.length) break;
+      const height = buf.readUInt16BE(offset + 3);
+      const width = buf.readUInt16BE(offset + 5);
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) {
+        return { ok: false, error: `Недопустимые размеры JPEG (от 1×1 до ${MAX_IMAGE_DIM}×${MAX_IMAGE_DIM})` };
+      }
+      return { ok: true, mime: 'image/jpeg', buffer: buf, width, height };
+    }
+    offset += segLen;
+  }
+  return { ok: false, error: 'Не удалось определить размеры JPEG-изображения' };
+}
+
+export function validateWebpBuffer(buf: Buffer): ValidatedUploadResult {
+  if (buf.length === 0) return { ok: false, error: 'Файл пустой' };
+  if (buf.length > MAX_WEBP_UPLOAD_BYTES) return { ok: false, error: 'WebP слишком большой (максимум 5 МБ)' };
+  if (
+    buf.length < 25 ||
+    buf.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+    buf.subarray(8, 12).toString('ascii') !== 'WEBP'
+  ) {
+    return { ok: false, error: 'Файл не является корректным WebP-изображением' };
+  }
+  const chunk = buf.subarray(12, 16).toString('ascii');
+  let width = 0;
+  let height = 0;
+  if (chunk === 'VP8 ') {
+    if (buf.length < 30 || buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) {
+      return { ok: false, error: 'Повреждённый кадр WebP VP8' };
+    }
+    width = buf.readUInt16LE(26) & 0x3fff;
+    height = buf.readUInt16LE(28) & 0x3fff;
+  } else if (chunk === 'VP8L') {
+    if (buf.length < 25 || buf[20] !== 0x2f) {
+      return { ok: false, error: 'Повреждённый кадр WebP VP8L' };
+    }
+    const bits = buf.readUInt32LE(21);
+    width = (bits & 0x3fff) + 1;
+    height = ((bits >> 14) & 0x3fff) + 1;
+  } else if (chunk === 'VP8X') {
+    if (buf.length < 30) {
+      return { ok: false, error: 'Повреждённый заголовок WebP VP8X' };
+    }
+    width = 1 + (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16));
+    height = 1 + (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16));
+  } else {
+    return { ok: false, error: 'Неподдерживаемый формат контейнера WebP' };
+  }
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) {
+    return { ok: false, error: `Недопустимые размеры WebP (от 1×1 до ${MAX_IMAGE_DIM}×${MAX_IMAGE_DIM})` };
+  }
+  return { ok: true, mime: 'image/webp', buffer: buf, width, height };
+}
+
+export function validateUploadedImage(mime: string, buf: Buffer): ValidatedUploadResult {
+  const m = mime.trim().toLowerCase();
+  if (m === 'image/png') return validatePngBuffer(buf);
+  if (m === 'image/jpeg' || m === 'image/jpg') return validateJpegBuffer(buf);
+  if (m === 'image/webp') return validateWebpBuffer(buf);
+  if (m === 'image/svg+xml') return sanitizeSvgText(buf.toString('utf8'));
+  return { ok: false, error: 'Поддерживаются только PNG, JPEG, WebP и SVG файлы' };
 }
 
 const ALLOWED_SVG_TAGS = new Set([

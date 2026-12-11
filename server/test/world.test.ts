@@ -285,6 +285,30 @@ describe('скамейка на зимней локации', () => {
     run(w, t, 10_000);
     expect(w.snapshot()[2]).toMatchObject({ x: 210, y: 354, a: 'sit' });
   });
+
+  it('поддерживает несколько скамеек одновременно через location.benches', () => {
+    const multiBenchLoc = {
+      ...winter,
+      obstacles: [...winter.obstacles, { x: 480, y: 332, w: 60, h: 16 }],
+      benches: [
+        winter.bench!,
+        {
+          hitArea: { x: 478, y: 318, w: 64, h: 42 },
+          seats: [
+            { x: 496, y: 350 },
+            { x: 524, y: 350 },
+          ],
+        },
+      ],
+    };
+    const w = makeWorld({ location: multiBenchLoc, manualMoveTtlMs: 20_000, presenceTtlMs: 60_000 });
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 210, y: 330, now: 0 });
+    w.moveCharacter({ userId: '2', login: 'u2', displayName: 'U2', x: 496, y: 330, now: 0 });
+    run(w, 0, 20_000);
+    const snap = Object.fromEntries(w.snapshot().map((c) => [c.id, c]));
+    expect(snap['1']).toMatchObject({ x: 210, y: 354, a: 'sit' });
+    expect(snap['2']).toMatchObject({ x: 496, y: 350, a: 'sit' });
+  });
 });
 
 describe('поиск пути вокруг препятствий (ёлка на зимней локации)', () => {

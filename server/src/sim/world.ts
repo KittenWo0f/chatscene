@@ -172,7 +172,7 @@ export class World {
 
   constructor(opt: WorldOptions) {
     this.opt = { ...opt };
-    this.snowballSim = new SnowballSim(opt.location.snowman);
+    this.snowballSim = new SnowballSim(opt.location.snowmen ?? opt.location.snowman);
   }
 
   get locationId(): string {
@@ -186,7 +186,7 @@ export class World {
   setLocation(loc: Location): void {
     this.opt.location = loc;
     this.groups = new Map();
-    this.snowballSim.clear(loc.snowman);
+    this.snowballSim.clear(loc.snowmen ?? loc.snowman);
     this.lastGroupApply = Number.NEGATIVE_INFINITY;
     for (const c of this.chars.values()) {
       c.groupId = null;
@@ -384,14 +384,20 @@ export class World {
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     const point = { x: input.x, y: input.y };
-    const { bench } = this.opt.location;
-    if (bench && pointInRect(point, bench.hitArea)) {
-      if (!ch.manualTarget || !bench.seats.includes(ch.manualTarget)) {
-        const reserved = new Set([...this.chars.values()].map((c) => c.manualTarget));
-        const free = bench.seats.filter((seat) => !reserved.has(seat));
+    const benches = this.opt.location.benches ?? (this.opt.location.bench ? [this.opt.location.bench] : []);
+    const matchedBench = benches.find((b) => pointInRect(point, b.hitArea));
+    if (matchedBench) {
+      const samePoint = (a: Vec2, b: Vec2): boolean => Math.hypot(a.x - b.x, a.y - b.y) < 0.001;
+      const alreadyOnMatchedBench =
+        ch.manualTarget !== null && matchedBench.seats.some((s) => samePoint(s, ch.manualTarget!));
+      if (!alreadyOnMatchedBench) {
+        const reserved = [...this.chars.values()]
+          .map((c) => c.manualTarget)
+          .filter((t): t is Vec2 => t !== null);
+        const free = matchedBench.seats.filter((seat) => !reserved.some((r) => samePoint(seat, r)));
         free.sort((a, b) => Math.abs(a.x - point.x) - Math.abs(b.x - point.x));
         if (!free[0]) return;
-        ch.manualTarget = free[0];
+        ch.manualTarget = { ...free[0] };
       }
     } else {
       ch.manualTarget = clampToWalkable(this.opt.location, point, ch.pos);
@@ -584,7 +590,7 @@ export class World {
       });
   }
 
-  snapshotFrame(now = this.lastTick ?? 0): Pick<SnapshotMessage, 'characters' | 'snowballs' | 'splashes' | 'snowman'> {
+  snapshotFrame(now = this.lastTick ?? 0): Pick<SnapshotMessage, 'characters' | 'snowballs' | 'splashes' | 'snowman' | 'snowmen'> {
     return {
       characters: this.snapshotCharacters(now),
       ...this.snowballSim.snapshot(now),
@@ -794,8 +800,10 @@ export class World {
 
   private isSeated(ch: Character): boolean {
     const target = ch.manualTarget;
-    return target !== null && this.opt.location.bench?.seats.includes(target) === true &&
-      Math.hypot(ch.pos.x - target.x, ch.pos.y - target.y) < 0.001;
+    if (target === null) return false;
+    const benches = this.opt.location.benches ?? (this.opt.location.bench ? [this.opt.location.bench] : []);
+    const isSeat = benches.some((b) => b.seats.some((s) => Math.hypot(s.x - target.x, s.y - target.y) < 0.001));
+    return isSeat && Math.hypot(ch.pos.x - target.x, ch.pos.y - target.y) < 0.001;
   }
 
   private targetOf(ch: Character): Vec2 {

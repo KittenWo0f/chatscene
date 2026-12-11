@@ -277,7 +277,24 @@ export async function renderSceneThumbnailDataUrl(doc: SceneDocument, httpBase =
       : `${import.meta.env.BASE_URL}${doc.background.src.replace(/^\/+/, '')}`;
     const img = await loadHtmlImage(src);
     if (img) {
-      ctx.drawImage(img, 0, 0, outW, outH);
+      const iw = Math.max(1, img.naturalWidth || img.width);
+      const ih = Math.max(1, img.naturalHeight || img.height);
+      const fit = doc.background.fit ?? 'stretch';
+      if (fit === 'cover') {
+        const s = Math.max(outW / iw, outH / ih);
+        const dw = iw * s;
+        const dh = ih * s;
+        ctx.drawImage(img, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+      } else if (fit === 'contain') {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, outW, outH);
+        const s = Math.min(outW / iw, outH / ih);
+        const dw = iw * s;
+        const dh = ih * s;
+        ctx.drawImage(img, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+      } else {
+        ctx.drawImage(img, 0, 0, outW, outH);
+      }
     } else {
       ctx.fillStyle = '#14161a';
       ctx.fillRect(0, 0, outW, outH);

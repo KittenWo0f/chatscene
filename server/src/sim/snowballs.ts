@@ -8,6 +8,7 @@ import {
   type Facing,
   type SnowSplashView,
   type SnowballView,
+  type SnowmanSpec,
   type SnowmanView,
   type Vec2,
 } from '@chatscene/shared';
@@ -39,29 +40,46 @@ export interface SnowballCharacterTarget {
 }
 
 interface Snowman {
+  id: string;
   pos: Vec2;
+  scale: number;
   hits: number;
   breakingAt: number | null;
 }
 
 const MAX_SNOWBALLS = 40;
 
+function normalizeSnowmenInput(spec?: Vec2 | SnowmanSpec | readonly (Vec2 | SnowmanSpec)[]): Snowman[] {
+  if (!spec) return [];
+  const rawList: readonly (Vec2 | SnowmanSpec)[] = Array.isArray(spec) ? spec : [spec as Vec2 | SnowmanSpec];
+  return rawList.map((entry, idx) => {
+    const id = 'id' in entry && typeof entry.id === 'string' && entry.id ? entry.id : `snowman_${idx}`;
+    const scale = 'scale' in entry && typeof entry.scale === 'number' && Number.isFinite(entry.scale) ? entry.scale : 1;
+    return {
+      id,
+      pos: { x: entry.x, y: entry.y },
+      scale,
+      hits: 0,
+      breakingAt: null,
+    };
+  });
+}
+
 /** Изолированная симуляция полёта снежков и всплесков при попадании/приземлении. */
 export class SnowballSim {
   private counter = 0;
   private snowballs: Snowball[] = [];
   private splashes: SnowSplash[] = [];
+  private snowmen: Snowman[] = [];
 
-  private snowman: Snowman | null = null;
-
-  constructor(snowman?: Vec2) {
+  constructor(snowman?: Vec2 | SnowmanSpec | readonly (Vec2 | SnowmanSpec)[]) {
     this.clear(snowman);
   }
 
-  clear(snowman?: Vec2): void {
+  clear(snowman?: Vec2 | SnowmanSpec | readonly (Vec2 | SnowmanSpec)[]): void {
     this.snowballs = [];
     this.splashes = [];
-    this.snowman = snowman ? { pos: snowman, hits: 0, breakingAt: null } : null;
+    this.snowmen = normalizeSnowmenInput(snowman);
   }
 
   throwFrom(
@@ -76,8 +94,9 @@ export class SnowballSim {
     now: number,
   ): Facing {
     let dx = targetX - sx;
-    const aimedAtSnowman = this.snowman?.breakingAt === null &&
-      hitsSnowman(this.snowman.pos, this.snowman.hits, targetX, targetY);
+    const aimedAtSnowman = this.snowmen.some(
+      (sm) => sm.breakingAt === null && hitsSnowman(sm.pos, sm.hits, targetX, targetY, 0, sm.scale),
+    );
     let dy = targetY - sy + (aimedAtSnowman ? SNOWBALL_LANDING_HEIGHT : 0);
     const rawDist = Math.hypot(dx, dy);
     if (rawDist < 4) {
@@ -111,10 +130,11 @@ export class SnowballSim {
 
   update(now: number, chars: Iterable<SnowballCharacterTarget>): void {
     this.splashes = this.splashes.filter((s) => s.endsAt > now);
-    const snowman = this.snowman;
-    if (snowman?.breakingAt != null && now - snowman.breakingAt >= SNOWMAN_RESET_MS) {
-      snowman.hits = 0;
-      snowman.breakingAt = null;
+    for (const sm of this.snowmen) {
+      if (sm.breakingAt != null && now - sm.breakingAt >= SNOWMAN_RESET_MS) {
+        sm.hits = 0;
+        sm.breakingAt = null;
+      }
     }
     if (this.snowballs.length === 0) return;
 
@@ -140,11 +160,16 @@ export class SnowballSim {
               break;
             }
           }
-          if (!hit && snowman?.breakingAt === null &&
-            hitsSnowman(snowman.pos, snowman.hits, bx, by - snowballHeight(su, distance), 2)) {
-            snowmanHit = true;
-            snowman.hits++;
-            if (snowman.hits === SNOWMAN_HITS_TO_BREAK) snowman.breakingAt = now;
+          if (!hit) {
+            const airY = by - snowballHeight(su, distance);
+            for (const sm of this.snowmen) {
+              if (sm.breakingAt === null && hitsSnowman(sm.pos, sm.hits, bx, airY, 2, sm.scale)) {
+                snowmanHit = true;
+                sm.hits++;
+                if (sm.hits === SNOWMAN_HITS_TO_BREAK) sm.breakingAt = now;
+                break;
+              }
+            }
           }
         }
       }
@@ -161,7 +186,12 @@ export class SnowballSim {
     this.snowballs = remaining;
   }
 
-  snapshot(now: number): { snowballs?: SnowballView[]; splashes?: SnowSplashView[]; snowman?: SnowmanView } {
+  snapshot(now: number): {
+    snowballs?: SnowballView[];
+    splashes?: SnowSplashView[];
+    snowman?: SnowmanView;
+    snowmen?: SnowmanView[];
+  } {
     const snowballs: SnowballView[] = this.snowballs.map((b) => {
       const elapsedMs = Math.max(0, Math.min(b.durationMs, now - b.startAt));
       const u = elapsedMs / b.durationMs;
@@ -189,12 +219,24 @@ export class SnowballSim {
         y: Math.round(s.y * 10) / 10,
         ...(s.hitId ? { hitId: s.hitId } : {}),
       }));
-    const snowman = this.snowman;
+    const first = this.snowmen[0];
+    const snowmenViews: SnowmanView[] = this.snowmen.map((sm) => ({
+      id: sm.id,
+      x: sm.pos.x,
+      y: sm.pos.y,
+      hits: sm.hits,
+      ...(sm.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - sm.breakingAt) } : {}),
+    }));
     return {
-      ...(snowman ? { snowman: {
-        hits: snowman.hits,
-        ...(snowman.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - snowman.breakingAt) } : {}),
-      } } : {}),
+      ...(first
+        ? {
+            snowman: {
+              hits: first.hits,
+              ...(first.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - first.breakingAt) } : {}),
+            },
+          }
+        : {}),
+      ...(snowmenViews.length > 0 ? { snowmen: snowmenViews } : {}),
       ...(snowballs.length > 0 ? { snowballs } : {}),
       ...(splashes.length > 0 ? { splashes } : {}),
     };

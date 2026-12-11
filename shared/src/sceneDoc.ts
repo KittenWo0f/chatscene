@@ -1,4 +1,14 @@
-import { isWalkable, pointInRect, validateLocation, type Location, type Rect, type Vec2 } from './location.js';
+import {
+  isWalkable,
+  pointInRect,
+  validateLocation,
+  type BenchSpec,
+  type Location,
+  type Rect,
+  type SnowmanSpec,
+  type Vec2,
+} from './location.js';
+import { defaultInteractiveForAsset, type InteractiveBehavior } from './sceneAssets.js';
 
 export const SCENE_SCHEMA_VERSION = 1;
 export const SCENE_BASE_WIDTH = 640;
@@ -56,6 +66,8 @@ export type SceneBackground =
       dim?: number;
     };
 
+export type SceneAssetInteractiveKind = 'none' | InteractiveBehavior;
+
 export interface SceneAssetInstance {
   id: string;
   name: string;
@@ -77,6 +89,8 @@ export interface SceneAssetInstance {
   tint?: string;
   variant?: string;
   partColors?: Record<string, string>;
+  interactive?: SceneAssetInteractiveKind;
+  interactiveObstacle?: boolean;
   hidden: boolean;
   locked: boolean;
   zOrder: number;
@@ -169,7 +183,8 @@ export interface SceneRouteConfig {
 export interface CustomAssetEntry {
   id: string;
   name: string;
-  mime: 'image/png' | 'image/svg+xml';
+  mime: 'image/png' | 'image/svg+xml' | 'image/jpeg' | 'image/webp';
+  usage?: 'asset' | 'background';
   url: string;
   width: number;
   height: number;
@@ -286,32 +301,203 @@ export function isAllowedSceneMediaUrl(src: string): boolean {
   if (!s || s.length > 300) return false;
   if (s.includes('..') || s.includes('\\')) return false;
   if (/^locations\/[a-z0-9_-]+\/[a-z0-9_.-]+\.(png|svg|webp|jpg|jpeg)$/i.test(s)) return true;
-  if (/^\/api\/scene-assets\/uploads\/[a-z0-9_-]+\.(png|svg)$/i.test(s)) return true;
+  if (/^\/api\/scene-assets\/uploads\/[a-z0-9_-]+\.(png|svg|webp|jpg|jpeg)$/i.test(s)) return true;
   return false;
+}
+
+export function effectiveAssetInteractive(
+  asset: Pick<SceneAssetInstance, 'kind' | 'assetKey' | 'interactive'>,
+): InteractiveBehavior | null {
+  if (asset.interactive === 'none') return null;
+  if (asset.interactive === 'bench' || asset.interactive === 'snowman' || asset.interactive === 'christmasTree') {
+    return asset.interactive;
+  }
+  return defaultInteractiveForAsset(asset.kind, asset.assetKey);
+}
+
+export type DerivedAssetInteraction =
+  | { kind: 'bench'; assetId: string; obstacle: Rect | null; bench: BenchSpec }
+  | { kind: 'snowman'; assetId: string; obstacle: Rect | null; snowman: SnowmanSpec }
+  | { kind: 'christmasTree'; assetId: string; obstacle: Rect | null; pos: Vec2 };
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+export function deriveAssetInteraction(
+  asset: SceneAssetInstance,
+  sceneW = SCENE_BASE_WIDTH,
+  sceneH = SCENE_BASE_HEIGHT,
+): DerivedAssetInteraction | null {
+  if (asset.hidden) return null;
+  const kind = effectiveAssetInteractive(asset);
+  if (!kind) return null;
+
+  const r = resolveAssetRect(asset, sceneW, sceneH);
+  const left = r.left;
+  const top = r.top;
+  const w = r.scaledWidth;
+  const h = r.scaledHeight;
+  const cx = left + w / 2;
+  const bottom = top + h;
+  const withObstacle = asset.interactiveObstacle !== false;
+
+  if (kind === 'bench') {
+    const obsH = Math.max(6, Math.min(20, round1(h * 0.38)));
+    const obsW = Math.max(12, round1(w * 0.84));
+    const obsX = round1(left + (w - obsW) / 2);
+    const maxObsY = Math.max(0, sceneH - 4 - obsH);
+    const obsY = Math.min(maxObsY, round1(bottom - obsH - Math.min(4, h * 0.06)));
+    const obstacle: Rect | null = withObstacle ? { x: obsX, y: obsY, w: obsW, h: obsH } : null;
+
+    const seatY = Math.min(sceneH - 2, round1(obsY + obsH + 2));
+    const seatCount = w >= 74 ? 3 : w >= 36 ? 2 : 1;
+    const seats: Vec2[] = [];
+    for (let i = 0; i < seatCount; i++) {
+      const t = seatCount === 1 ? 0.5 : 0.28 + (i / (seatCount - 1)) * 0.44;
+      seats.push({ x: round1(left + w * t), y: seatY });
+    }
+    const hitArea: Rect = {
+      x: round1(Math.max(0, left - 2)),
+      y: round1(Math.max(0, top - 2)),
+      w: round1(w + 4),
+      h: round1(Math.max(h + 6, seatY - top + 6)),
+    };
+    return { kind: 'bench', assetId: asset.id, obstacle, bench: { hitArea, seats } };
+  }
+
+  if (kind === 'snowman') {
+    if (asset.kind === 'legacy' && asset.assetKey === 'locations/winter/snowman.png') {
+      const posY = round1(bottom - h * (5 / 31));
+      const scale = Math.round((h / 31) * 100) / 100;
+      const obstacle: Rect | null = withObstacle
+        ? {
+            x: round1(cx - w * 0.5),
+            y: round1(posY - h * (24 / 31)),
+            w: round1(w),
+            h: round1(h * (24 / 31)),
+          }
+        : null;
+      return {
+        kind: 'snowman',
+        assetId: asset.id,
+        obstacle,
+        snowman: { id: asset.id, x: round1(cx), y: posY, scale },
+      };
+    }
+    const posY = round1(bottom - h * 0.08);
+    const scale = Math.max(0.5, Math.min(3, Math.round((h / 34) * 100) / 100));
+    const obstacle: Rect | null = withObstacle
+      ? {
+          x: round1(cx - w * 0.36),
+          y: round1(bottom - h * 0.68),
+          w: round1(Math.max(10, w * 0.72)),
+          h: round1(Math.max(8, h * 0.58)),
+        }
+      : null;
+    return {
+      kind: 'snowman',
+      assetId: asset.id,
+      obstacle,
+      snowman: { id: asset.id, x: round1(cx), y: posY, scale },
+    };
+  }
+
+  // christmasTree
+  if (asset.kind === 'legacy' && asset.assetKey === 'locations/winter/tree.png') {
+    const pos: Vec2 = { x: round1(left + w * 0.5), y: round1(top + h * (256 / 360)) };
+    const obstacle: Rect | null = withObstacle
+      ? {
+          x: round1(pos.x - w * (36 / 640)),
+          y: round1(pos.y - h * (12 / 360)),
+          w: round1(w * (72 / 640)),
+          h: round1(h * (18 / 360)),
+        }
+      : null;
+    return { kind: 'christmasTree', assetId: asset.id, obstacle, pos };
+  }
+
+  const pos: Vec2 = { x: round1(cx), y: round1(bottom - h * 0.06) };
+  const obstacle: Rect | null = withObstacle
+    ? {
+        x: round1(cx - w * 0.34),
+        y: round1(bottom - h * 0.22),
+        w: round1(Math.max(12, w * 0.68)),
+        h: round1(Math.max(8, h * 0.18)),
+      }
+    : null;
+  return { kind: 'christmasTree', assetId: asset.id, obstacle, pos };
 }
 
 export function sceneToLocation(doc: SceneDocument): Location {
   const bgSrc = doc.background.kind === 'image' ? doc.background.src : 'locations/town/bg.png';
   const nav = doc.navigation;
+  const groupHidden = new Set(doc.groups.filter((g) => g.hidden).map((g) => g.id));
+
+  const obstacles: Rect[] = nav.obstacles.map((r) => ({ ...r }));
+  const snowmen: SnowmanSpec[] = [];
+  const christmasTrees: Vec2[] = [];
+  const rawBenches: BenchSpec[] = [];
+
+  if (nav.bench) {
+    rawBenches.push({
+      hitArea: { ...nav.bench.hitArea },
+      seats: nav.bench.seats.map((s) => ({ ...s })),
+    });
+  }
+
+  const derivedBenches: BenchSpec[] = [];
+  for (const a of doc.assets) {
+    if (a.hidden || (a.groupId && groupHidden.has(a.groupId))) continue;
+    const d = deriveAssetInteraction(a, doc.settings.width, doc.settings.height);
+    if (!d) continue;
+    if (d.obstacle) obstacles.push(d.obstacle);
+    if (d.kind === 'bench') derivedBenches.push(d.bench);
+    else if (d.kind === 'snowman') snowmen.push(d.snowman);
+    else if (d.kind === 'christmasTree') christmasTrees.push(d.pos);
+  }
+
+  for (const b of derivedBenches) {
+    const validSeats = b.seats.filter(
+      (s) => nav.walkable.some((r) => pointInRect(s, r)) && !obstacles.some((o) => pointInRect(s, o)),
+    );
+    if (validSeats.length > 0) {
+      rawBenches.push({ hitArea: b.hitArea, seats: validSeats });
+    }
+  }
+
+  if (snowmen.length === 0 && nav.snowman) {
+    snowmen.push({ id: 'legacy-snowman', x: nav.snowman.x, y: nav.snowman.y, scale: 1 });
+  }
+  if (nav.christmasTree && !christmasTrees.some((t) => Math.hypot(t.x - nav.christmasTree!.x, t.y - nav.christmasTree!.y) < 4)) {
+    christmasTrees.push({ ...nav.christmasTree });
+  }
+
+  const primarySnowman: Vec2 | undefined = snowmen[0]
+    ? { x: snowmen[0].x, y: snowmen[0].y }
+    : nav.snowman
+      ? { ...nav.snowman }
+      : undefined;
+  const primaryTree: Vec2 | undefined = christmasTrees[0]
+    ? { ...christmasTrees[0] }
+    : nav.christmasTree
+      ? { ...nav.christmasTree }
+      : undefined;
+  const primaryBench = rawBenches[0];
+
   return {
     id: doc.meta.id,
     name: doc.meta.name,
     width: doc.settings.width,
     height: doc.settings.height,
     background: bgSrc,
-    enableSnowballs: doc.settings.enableSnowballs,
-    ...(nav.christmasTree ? { christmasTree: { ...nav.christmasTree } } : {}),
-    ...(nav.snowman ? { snowman: { ...nav.snowman } } : {}),
+    enableSnowballs: doc.settings.enableSnowballs || snowmen.length > 0,
+    ...(primaryTree ? { christmasTree: primaryTree } : {}),
+    ...(christmasTrees.length > 0 ? { christmasTrees } : {}),
+    ...(primarySnowman ? { snowman: primarySnowman } : {}),
+    ...(snowmen.length > 0 ? { snowmen } : {}),
     walkable: nav.walkable.map((r) => ({ ...r })),
-    obstacles: nav.obstacles.map((r) => ({ ...r })),
-    ...(nav.bench
-      ? {
-          bench: {
-            hitArea: { ...nav.bench.hitArea },
-            seats: nav.bench.seats.map((s) => ({ ...s })),
-          },
-        }
-      : {}),
+    obstacles,
+    ...(primaryBench ? { bench: primaryBench } : {}),
+    ...(rawBenches.length > 0 ? { benches: rawBenches } : {}),
     entrance: { ...nav.entrance },
     exit: { ...nav.exit },
     idleSpots: nav.idleSpots.map((p) => ({ ...p })),
@@ -556,6 +742,13 @@ export function migrateSceneDocument(raw: unknown): { ok: true; doc: SceneDocume
           if (typeof pv === 'string' && HEX_RE.test(pv)) partColors[pk.slice(0, 32)] = pv;
         }
       }
+      const interactive =
+        item.interactive === 'none' ||
+        item.interactive === 'bench' ||
+        item.interactive === 'snowman' ||
+        item.interactive === 'christmasTree'
+          ? item.interactive
+          : undefined;
       assets.push({
         id: aid,
         name: typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 64) : assetKey,
@@ -577,6 +770,8 @@ export function migrateSceneDocument(raw: unknown): { ok: true; doc: SceneDocume
         ...(typeof item.tint === 'string' && HEX_RE.test(item.tint) ? { tint: item.tint } : {}),
         ...(typeof item.variant === 'string' && item.variant ? { variant: item.variant.slice(0, 32) } : {}),
         ...(Object.keys(partColors).length > 0 ? { partColors } : {}),
+        ...(interactive ? { interactive } : {}),
+        ...(typeof item.interactiveObstacle === 'boolean' ? { interactiveObstacle: item.interactiveObstacle } : {}),
         hidden: Boolean(item.hidden),
         locked: Boolean(item.locked),
         zOrder: Math.round(finiteNum(item.zOrder, assets.length * 10)),
@@ -958,9 +1153,34 @@ export const BUILTIN_WINTER_SCENE: SceneDocument = {
       opacity: 1,
       flipX: false,
       flipY: false,
+      interactive: 'christmasTree',
+      interactiveObstacle: true,
       hidden: false,
       locked: true,
       zOrder: 256,
+    },
+    {
+      id: 'winter-snowman',
+      name: 'Снеговик',
+      kind: 'legacy',
+      assetKey: 'locations/winter/snowman.png',
+      unit: 'px',
+      anchor: 'bottom-center',
+      x: 432,
+      y: 353,
+      width: 24,
+      height: 31,
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      opacity: 1,
+      flipX: false,
+      flipY: false,
+      interactive: 'snowman',
+      interactiveObstacle: true,
+      hidden: false,
+      locked: false,
+      zOrder: 348,
     },
   ],
   groups: [],
@@ -1043,14 +1263,10 @@ export const BUILTIN_WINTER_SCENE: SceneDocument = {
     },
   ],
   navigation: {
-    christmasTree: { x: 320, y: 256 },
-    snowman: { x: 432, y: 348 },
     walkable: [{ x: 0, y: 160, w: 640, h: 200 }],
     obstacles: [
-      { x: 284, y: 244, w: 72, h: 18 },
       { x: 96, y: 168, w: 28, h: 24 },
       { x: 516, y: 168, w: 28, h: 24 },
-      { x: 420, y: 324, w: 24, h: 24 },
       { x: 200, y: 336, w: 40, h: 16 },
     ],
     bench: {

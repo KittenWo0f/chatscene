@@ -13,7 +13,7 @@ import {
   type SceneRouteConfig,
   type SceneSummary,
 } from '@chatscene/shared';
-import { MAX_PNG_UPLOAD_BYTES, MAX_SVG_UPLOAD_BYTES, sanitizeSvgText, validatePngBuffer } from './sanitize.js';
+import { validateUploadedImage, type ValidatedImageMime } from './sanitize.js';
 
 interface StoredCustomScene {
   draft: SceneDocument;
@@ -443,7 +443,12 @@ export class SceneStore {
     return [...this.assets.values()].sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  uploadAsset(input: { name: string; mime: string; dataBase64: string }): StoreOutcome<CustomAssetEntry> {
+  uploadAsset(input: {
+    name: string;
+    mime: string;
+    dataBase64: string;
+    usage?: 'asset' | 'background';
+  }): StoreOutcome<CustomAssetEntry> {
     if (!input || typeof input.dataBase64 !== 'string' || typeof input.mime !== 'string') {
       return { ok: false, status: 400, error: 'Некорректные данные файла' };
     }
@@ -456,37 +461,23 @@ export class SceneStore {
       return { ok: false, status: 400, error: 'Ошибка декодирования файла' };
     }
 
-    let ext: 'png' | 'svg';
-    let validatedBuf: Buffer;
-    let width = 64;
-    let height = 64;
-    let mime: 'image/png' | 'image/svg+xml';
-
-    if (input.mime === 'image/png') {
-      if (rawBuf.length > MAX_PNG_UPLOAD_BYTES) {
-        return { ok: false, status: 400, error: 'PNG слишком большой (максимум 2 МБ)' };
-      }
-      const check = validatePngBuffer(rawBuf);
-      if (!check.ok) return { ok: false, status: 400, error: check.error };
-      ext = 'png';
-      validatedBuf = check.buffer;
-      width = check.width;
-      height = check.height;
-      mime = 'image/png';
-    } else if (input.mime === 'image/svg+xml') {
-      if (rawBuf.length > MAX_SVG_UPLOAD_BYTES) {
-        return { ok: false, status: 400, error: 'SVG слишком большой (максимум 512 КБ)' };
-      }
-      const check = sanitizeSvgText(rawBuf.toString('utf8'));
-      if (!check.ok) return { ok: false, status: 400, error: check.error };
-      ext = 'svg';
-      validatedBuf = check.buffer;
-      width = check.width;
-      height = check.height;
-      mime = 'image/svg+xml';
-    } else {
-      return { ok: false, status: 400, error: 'Поддерживаются только PNG и SVG файлы' };
+    const check = validateUploadedImage(input.mime, rawBuf);
+    if (!check.ok) {
+      return { ok: false, status: 400, error: check.error };
     }
+
+    const extByMime: Record<ValidatedImageMime, 'png' | 'jpg' | 'webp' | 'svg'> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/webp': 'webp',
+      'image/svg+xml': 'svg',
+    };
+    const ext = extByMime[check.mime];
+    const validatedBuf = check.buffer;
+    const width = check.width;
+    const height = check.height;
+    const mime = check.mime;
+    const usage: 'asset' | 'background' = input.usage === 'background' ? 'background' : 'asset';
 
     const id = `ast_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const filename = `${id}.${ext}`;
@@ -504,6 +495,7 @@ export class SceneStore {
       id,
       name: cleanName,
       mime,
+      usage,
       url: `/api/scene-assets/uploads/${filename}`,
       width,
       height,
@@ -515,9 +507,16 @@ export class SceneStore {
   }
 
   readUploadedFile(filename: string): { mime: string; buffer: Buffer } | null {
-    if (!/^[a-z0-9_-]+\.(png|svg)$/i.test(filename)) return null;
+    if (!/^[a-z0-9_-]+\.(png|svg|jpe?g|webp)$/i.test(filename)) return null;
     const ext = path.extname(filename).toLowerCase();
-    const mime = ext === '.svg' ? 'image/svg+xml; charset=utf-8' : 'image/png';
+    const mime =
+      ext === '.svg'
+        ? 'image/svg+xml; charset=utf-8'
+        : ext === '.jpg' || ext === '.jpeg'
+          ? 'image/jpeg'
+          : ext === '.webp'
+            ? 'image/webp'
+            : 'image/png';
     if (this.uploadsDir) {
       const target = path.resolve(this.uploadsDir, filename);
       if (!target.startsWith(this.uploadsDir + path.sep) || !existsSync(target)) return null;

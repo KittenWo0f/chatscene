@@ -139,6 +139,9 @@ export interface SnowSplashView {
 }
 
 export interface SnowmanView {
+  id?: string;
+  x?: number;
+  y?: number;
   hits: number;
   /** Время с последнего попадания, начавшего разрушение, мс. */
   breakElapsedMs?: number;
@@ -154,6 +157,7 @@ export interface SnapshotMessage {
   /** Недавние всплески снега от попаданий/приземления. */
   splashes?: SnowSplashView[];
   snowman?: SnowmanView;
+  snowmen?: SnowmanView[];
 }
 
 export interface ErrorMessage {

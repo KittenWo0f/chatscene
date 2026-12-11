@@ -101,6 +101,7 @@ function getRadialGlowTexture(): Texture {
 export class SceneEffectsController {
   private readonly backLayer = new Container({ eventMode: 'none' });
   private readonly frontLayer = new Container({ eventMode: 'none' });
+  private worldLayers: Container[] = [];
   private snowMask: Graphics | null = null;
   private vignetteOverlay: Graphics | null = null;
   private gradingTintOverlay: Sprite | null = null;
@@ -160,6 +161,8 @@ export class SceneEffectsController {
     }
     for (const child of this.backLayer.removeChildren()) child.destroy({ children: true });
     for (const child of this.frontLayer.removeChildren()) child.destroy({ children: true });
+    for (const wl of this.worldLayers) wl.destroy({ children: true });
+    this.worldLayers = [];
     this.snowflakes = [];
     this.smokePuffs = [];
     this.garlandLights = [];
@@ -338,24 +341,35 @@ export class SceneEffectsController {
     }
 
     if (shape === 'tree_garland') {
-      const treeBase = (ef.params.treeBase as Vec2 | undefined) ?? { x: 320, y: 256 };
+      const rect = asset ? resolveAssetRect(asset, this.sceneWidth, this.sceneHeight) : null;
+      const isLegacyWinterTree = asset?.kind === 'legacy' && asset.assetKey === 'locations/winter/tree.png';
+      const treeBase = rect && !isLegacyWinterTree
+        ? { x: rect.left + rect.scaledWidth * 0.5, y: rect.top + rect.scaledHeight * 0.94 }
+        : ((ef.params.treeBase as Vec2 | undefined) ?? { x: 320, y: 256 });
       const treeLayer = new Container({ eventMode: 'none' });
-      treeLayer.zIndex = treeBase.y + 1;
+      treeLayer.zIndex = asset ? asset.zOrder + 1 : treeBase.y + 1;
       this.world.addChild(treeLayer);
-      this.frontLayer.parent?.addChild(treeLayer);
-      // Помещаем в frontLayer/backLayer: используем backLayer с отдельным zIndex через world
-      const garlandRows = [
-        { y: treeBase.y - 62, hw: 10 },
-        { y: treeBase.y - 47, hw: 17 },
-        { y: treeBase.y - 31, hw: 24 },
-        { y: treeBase.y - 14, hw: 31 },
-      ];
+      this.worldLayers.push(treeLayer);
+
+      const garlandRows = rect && !isLegacyWinterTree
+        ? [
+            { y: rect.top + rect.scaledHeight * 0.34, hw: Math.max(6, Math.round(rect.scaledWidth * 0.14)) },
+            { y: rect.top + rect.scaledHeight * 0.49, hw: Math.max(10, Math.round(rect.scaledWidth * 0.22)) },
+            { y: rect.top + rect.scaledHeight * 0.64, hw: Math.max(14, Math.round(rect.scaledWidth * 0.30)) },
+            { y: rect.top + rect.scaledHeight * 0.78, hw: Math.max(18, Math.round(rect.scaledWidth * 0.38)) },
+          ]
+        : [
+            { y: treeBase.y - 62, hw: 10 },
+            { y: treeBase.y - 47, hw: 17 },
+            { y: treeBase.y - 31, hw: 24 },
+            { y: treeBase.y - 14, hw: 31 },
+          ];
       garlandRows.forEach((g, rowIdx) => {
         for (let x = -g.hw + 3; x <= g.hw - 3; x += 4) {
           if (Math.abs(x) % 8 === 3) {
             const droop = Math.round(Math.cos((x / g.hw) * 1.3) * 3);
             this.addBulb(
-              layer,
+              treeLayer,
               treeBase.x + x - 1,
               g.y + droop,
               palette[(Math.abs(x) + rowIdx) % palette.length]!,
@@ -369,14 +383,14 @@ export class SceneEffectsController {
       if (ef.params.star !== false) {
         const star = new Sprite(Texture.WHITE);
         star.anchor.set(0.5);
-        star.position.set(treeBase.x, treeBase.y - 90);
+        const starY = rect && !isLegacyWinterTree ? rect.top + rect.scaledHeight * 0.1 : treeBase.y - 90;
+        star.position.set(treeBase.x, starY);
         star.width = 14;
         star.height = 14;
         star.tint = 0xffe67a;
-        layer.addChild(star);
+        treeLayer.addChild(star);
         this.starGlows.push(star);
       }
-      treeLayer.destroy();
       return;
     }
 

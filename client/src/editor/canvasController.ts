@@ -1,5 +1,6 @@
 import { Application, Container, Graphics } from 'pixi.js';
 import {
+  deriveAssetInteraction,
   resolveAssetRect,
   type Rect,
   type SceneAssetInstance,
@@ -17,6 +18,7 @@ export type ZoneSelection =
   | { kind: 'benchSeat'; index: number }
   | { kind: 'snowman' }
   | { kind: 'christmasTree' }
+  | { kind: 'assetInteractive'; assetId: string }
   | { kind: 'entrance' }
   | { kind: 'exit' }
   | { kind: 'idleSpot'; index: number }
@@ -470,6 +472,36 @@ export class EditorCanvasController {
     if (nav.christmasTree) drawPoint(nav.christmasTree, 0xfacc15, isSelected('christmasTree'), 6.5);
     drawPoint(nav.entrance, 0x16a34a, isSelected('entrance'), 7);
     drawPoint(nav.exit, 0xf97316, isSelected('exit'), 7);
+
+    // Интерактивные зоны, автоматически вычисляемые из размещённых объектов (ёлки, скамейки, снеговики)
+    const groupHidden = new Set(this.doc.groups.filter((gr) => gr.hidden).map((gr) => gr.id));
+    for (const a of this.doc.assets) {
+      if (a.hidden || (a.groupId && groupHidden.has(a.groupId))) continue;
+      const derived = deriveAssetInteraction(a, this.doc.settings.width, this.doc.settings.height);
+      if (!derived) continue;
+      const active = this.selectedZone?.kind === 'assetInteractive' && this.selectedZone.assetId === derived.assetId;
+      if (derived.obstacle) {
+        const r = derived.obstacle;
+        g.rect(r.x, r.y, r.w, r.h)
+          .fill({ color: 0xf97316, alpha: active ? 0.34 : 0.16 })
+          .stroke({ color: 0xfb923c, width: (active ? 2.2 : 1.2) * inv });
+      }
+      if (derived.kind === 'bench') {
+        const hb = derived.bench.hitArea;
+        g.rect(hb.x, hb.y, hb.w, hb.h)
+          .fill({ color: 0xf59e0b, alpha: active ? 0.24 : 0.1 })
+          .stroke({ color: 0xfbbf24, width: (active ? 2.2 : 1.2) * inv });
+        for (const s of derived.bench.seats) {
+          g.circle(s.x, s.y, (active ? 5.5 : 4.2) * inv)
+            .fill(0x38bdf8)
+            .stroke({ color: 0xffffff, width: (active ? 1.8 : 1) * inv });
+        }
+      } else if (derived.kind === 'snowman') {
+        drawPoint({ x: derived.snowman.x, y: derived.snowman.y }, 0x22d3ee, active, 6.5);
+      } else if (derived.kind === 'christmasTree') {
+        drawPoint(derived.pos, 0xfacc15, active, 6.5);
+      }
+    }
 
     this.zoneLayer.addChild(g);
   }

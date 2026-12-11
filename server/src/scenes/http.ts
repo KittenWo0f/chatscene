@@ -17,7 +17,7 @@ export interface SceneHttpOptions {
 }
 
 const MAX_JSON_BODY = 3 * 1024 * 1024;
-const MAX_UPLOAD_BODY = 3.5 * 1024 * 1024;
+const MAX_UPLOAD_BODY = 7.5 * 1024 * 1024;
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -253,11 +253,12 @@ export function createSceneHttpHandler(opt: SceneHttpOptions): (req: IncomingMes
     if (pathname === '/api/admin/assets/upload' && method === 'POST') {
       void readJsonBody(req, MAX_UPLOAD_BODY)
         .then((body) => {
-          const b = (body ?? {}) as { name?: string; mime?: string; dataBase64?: string; contentBase64?: string };
+          const b = (body ?? {}) as { name?: string; mime?: string; dataBase64?: string; contentBase64?: string; usage?: unknown };
           const outcome = opt.store.uploadAsset({
             name: b.name ?? 'asset',
             mime: b.mime ?? '',
             dataBase64: b.dataBase64 ?? b.contentBase64 ?? '',
+            usage: b.usage === 'background' ? 'background' : 'asset',
           });
           if (!outcome.ok) {
             sendJson(res, outcome.status, { error: outcome.error });

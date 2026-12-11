@@ -66,4 +66,38 @@ describe('снеговик на зимней площади', () => {
     world.setLocation(winter);
     expect(world.snapshotFrame(802).snowman).toEqual({ hits: 0 });
   });
+
+  it('поддерживает несколько снеговиков с раздельным счётом попаданий', () => {
+    const s1 = { id: 'sm_left', x: 200, y: 330, scale: 1 };
+    const s2 = { id: 'sm_right', x: 450, y: 330, scale: 1.5 };
+    const sim = new SnowballSim([s1, s2]);
+
+    // Попадание в левого снеговика не затрагивает правого
+    sim.throwFrom('p1', 140, 330, 'r', s1.x, s1.y - 16, winter.width, winter.height, 0);
+    sim.update(800, []);
+    let snap = sim.snapshot(800);
+    expect(snap.snowmen).toEqual([
+      { id: 'sm_left', x: s1.x, y: s1.y, hits: 1 },
+      { id: 'sm_right', x: s2.x, y: s2.y, hits: 0 },
+    ]);
+
+    // Попадание в правого снеговика увеличивает только его счётчик
+    sim.throwFrom('p2', 390, 330, 'r', s2.x, s2.y - 20, winter.width, winter.height, 900);
+    sim.update(1700, []);
+    snap = sim.snapshot(1700);
+    expect(snap.snowmen).toEqual([
+      { id: 'sm_left', x: s1.x, y: s1.y, hits: 1 },
+      { id: 'sm_right', x: s2.x, y: s2.y, hits: 1 },
+    ]);
+
+    // Интеграция с World: передаётся массив snowmen для нескольких снеговиков на локации
+    const multiWinter = { ...winter, entrance: { x: 140, y: 330 }, snowmen: [s1, s2] };
+    const world = makeWorld({ location: multiWinter });
+    world.throwSnowball({ userId: 'p1', login: 'p1', displayName: 'P1', x: s1.x, y: s1.y - 16, now: 0 });
+    world.tick(800);
+    expect(world.snapshotFrame(800).snowmen).toEqual([
+      { id: 'sm_left', x: s1.x, y: s1.y, hits: 1 },
+      { id: 'sm_right', x: s2.x, y: s2.y, hits: 0 },
+    ]);
+  });
 });

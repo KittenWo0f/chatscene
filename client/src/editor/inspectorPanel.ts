@@ -1,12 +1,15 @@
 import {
   BUILTIN_ASSET_BY_ID,
   convertAssetUnit,
+  deriveAssetInteraction,
+  effectiveAssetInteractive,
   ensureNavigationDefaults,
   sceneToLocation,
   validateLocation,
   type Rect,
   type SceneAnchor,
   type SceneAssetInstance,
+  type SceneAssetInteractiveKind,
   type SceneDocument,
   type SceneGroup,
   type Vec2,
@@ -22,6 +25,7 @@ export interface InspectorPanelOptions {
   onSelectAssets: (ids: string[]) => void;
   onSelectZone: (zone: ZoneSelection) => void;
   onPatchDoc: (mutator: (doc: SceneDocument) => void, commit: boolean) => void;
+  onFocusAssetInDecor?: (assetId: string) => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onAlignGroup: (op: 'left' | 'cx' | 'right' | 'top' | 'cy' | 'bottom' | 'distX' | 'distY') => void;
@@ -607,6 +611,77 @@ export class InspectorPanelView {
         }
       }
     }
+
+    // Интерактивность объекта (ёлка, скамейка, снеговик в любом количестве экземпляров)
+    const interSec = document.createElement('div');
+    interSec.className = 'cs-section';
+    const interTitle = document.createElement('div');
+    interTitle.className = 'cs-label';
+    interTitle.textContent = 'Интерактивность';
+    interSec.appendChild(interTitle);
+
+    const activeKind = effectiveAssetInteractive(asset) ?? 'none';
+    const kindRow = document.createElement('div');
+    kindRow.className = 'cs-studio-prop-row';
+    const kindLbl = document.createElement('span');
+    kindLbl.textContent = 'Роль на сцене';
+    const kindSel = document.createElement('select');
+    kindSel.className = 'cs-select';
+    for (const [val, lbl] of [
+      ['none', 'Обычный декор'],
+      ['bench', 'Скамейка (можно сидеть)'],
+      ['snowman', 'Снеговик (снежки)'],
+      ['christmasTree', 'Новогодняя ёлка'],
+    ] as const) {
+      const o = document.createElement('option');
+      o.value = val;
+      o.textContent = lbl;
+      o.selected = activeKind === val;
+      kindSel.appendChild(o);
+    }
+    kindSel.onchange = () => {
+      const chosen = kindSel.value as SceneAssetInteractiveKind;
+      this.opt.onPatchDoc((d) => {
+        const f = d.assets.find((x) => x.id === asset.id);
+        if (!f) return;
+        f.interactive = chosen;
+        if (chosen === 'snowman' && !d.settings.enableSnowballs) {
+          d.settings.enableSnowballs = true;
+        }
+      }, true);
+    };
+    kindRow.append(kindLbl, kindSel);
+    interSec.appendChild(kindRow);
+
+    if (activeKind !== 'none') {
+      const obsRow = document.createElement('label');
+      obsRow.className = 'cs-checkbox-row';
+      const obsChk = document.createElement('input');
+      obsChk.type = 'checkbox';
+      obsChk.checked = asset.interactiveObstacle !== false;
+      obsChk.onchange = () => {
+        this.opt.onPatchDoc((d) => {
+          const f = d.assets.find((x) => x.id === asset.id);
+          if (f) f.interactiveObstacle = obsChk.checked;
+        }, true);
+      };
+      const obsSpan = document.createElement('span');
+      obsSpan.textContent = 'Блокировать проход (препятствие)';
+      obsRow.append(obsChk, obsSpan);
+      interSec.appendChild(obsRow);
+
+      const hint = document.createElement('div');
+      hint.className = 'cs-hint';
+      hint.textContent =
+        activeKind === 'bench'
+          ? 'Персонажи смогут садиться на любую размещённую скамейку.'
+          : activeKind === 'snowman'
+            ? 'Каждый снеговик отдельно растёт от снежков и рассыпается на 20-м попадании.'
+            : 'Отображается на сцене как интерактивная новогодняя ёлка с препятствием у основания.';
+      interSec.appendChild(hint);
+    }
+
+    host.appendChild(interSec);
   }
 
   private renderZonesList(host: HTMLElement, doc: SceneDocument): void {
@@ -653,33 +728,13 @@ export class InspectorPanelView {
           this.opt.onSelectZone({ kind: 'gatherSpot', index: d.navigation.gatherSpots.length - 1 });
         }, true);
       }, 'default', true),
-      uiButton(doc.navigation.bench ? 'Убрать скамейку' : '+ Скамейка', () => {
-        this.opt.onPatchDoc((d) => {
-          if (d.navigation.bench) {
-            delete d.navigation.bench;
-            this.opt.onSelectZone(null);
-          } else {
-            d.navigation.bench = {
-              hitArea: { x: 200, y: 310, w: 46, h: 28 },
-              seats: [{ x: 212, y: 334 }, { x: 234, y: 334 }],
-            };
-            this.opt.onSelectZone({ kind: 'benchHit' });
-          }
-        }, true);
-      }, 'default', true),
-      uiButton(doc.navigation.snowman ? 'Убрать снеговика' : '+ Точка снеговика', () => {
-        this.opt.onPatchDoc((d) => {
-          if (d.navigation.snowman) {
-            delete d.navigation.snowman;
-            this.opt.onSelectZone(null);
-          } else {
-            d.navigation.snowman = { x: 420, y: 315 };
-            this.opt.onSelectZone({ kind: 'snowman' });
-          }
-        }, true);
-      }, 'default', true),
     );
     host.appendChild(addBar);
+
+    const hintEl = document.createElement('div');
+    hintEl.className = 'cs-hint';
+    hintEl.textContent = 'Ёлки, скамейки и снеговики добавляются в любом количестве через вкладку «Ассеты».';
+    host.appendChild(hintEl);
 
     const list = document.createElement('div');
     list.className = 'cs-studio-layers-list';
@@ -701,18 +756,34 @@ export class InspectorPanelView {
       addItem(`Препятствие #${i + 1} (${r.w}×${r.h})`, { kind: 'obstacle', index: i }, sel?.kind === 'obstacle' && sel.index === i),
     );
     if (doc.navigation.bench) {
-      addItem('Скамейка (область)', { kind: 'benchHit' }, sel?.kind === 'benchHit');
+      addItem('Скамейка фона (область)', { kind: 'benchHit' }, sel?.kind === 'benchHit');
       doc.navigation.bench.seats.forEach((s, i) =>
-        addItem(`Место скамейки #${i + 1} (${s.x},${s.y})`, { kind: 'benchSeat', index: i }, sel?.kind === 'benchSeat' && sel.index === i),
+        addItem(`Место скамейки фона #${i + 1} (${s.x},${s.y})`, { kind: 'benchSeat', index: i }, sel?.kind === 'benchSeat' && sel.index === i),
       );
     }
+
+    const groupHidden = new Set(doc.groups.filter((g) => g.hidden).map((g) => g.id));
+    for (const a of doc.assets) {
+      if (a.hidden || (a.groupId && groupHidden.has(a.groupId))) continue;
+      const d = deriveAssetInteraction(a, doc.settings.width, doc.settings.height);
+      if (!d) continue;
+      const active = sel?.kind === 'assetInteractive' && sel.assetId === a.id;
+      if (d.kind === 'bench') {
+        addItem(`Скамейка: ${a.name} (${d.bench.seats.length} мест)`, { kind: 'assetInteractive', assetId: a.id }, active);
+      } else if (d.kind === 'snowman') {
+        addItem(`Снеговик: ${a.name} (${d.snowman.x},${d.snowman.y})`, { kind: 'assetInteractive', assetId: a.id }, active);
+      } else if (d.kind === 'christmasTree') {
+        addItem(`Ёлка: ${a.name} (${d.pos.x},${d.pos.y})`, { kind: 'assetInteractive', assetId: a.id }, active);
+      }
+    }
+
     addItem(`Вход (${doc.navigation.entrance.x},${doc.navigation.entrance.y})`, { kind: 'entrance' }, sel?.kind === 'entrance');
     addItem(`Выход (${doc.navigation.exit.x},${doc.navigation.exit.y})`, { kind: 'exit' }, sel?.kind === 'exit');
     if (doc.navigation.snowman) {
-      addItem(`Снеговик (${doc.navigation.snowman.x},${doc.navigation.snowman.y})`, { kind: 'snowman' }, sel?.kind === 'snowman');
+      addItem(`Снеговик (точка) (${doc.navigation.snowman.x},${doc.navigation.snowman.y})`, { kind: 'snowman' }, sel?.kind === 'snowman');
     }
     if (doc.navigation.christmasTree) {
-      addItem(`Ёлка (${doc.navigation.christmasTree.x},${doc.navigation.christmasTree.y})`, { kind: 'christmasTree' }, sel?.kind === 'christmasTree');
+      addItem(`Ёлка (точка) (${doc.navigation.christmasTree.x},${doc.navigation.christmasTree.y})`, { kind: 'christmasTree' }, sel?.kind === 'christmasTree');
     }
     doc.navigation.idleSpots.forEach((p, i) =>
       addItem(`Ожидание #${i + 1} (${p.x},${p.y})`, { kind: 'idleSpot', index: i }, sel?.kind === 'idleSpot' && sel.index === i),
@@ -731,6 +802,34 @@ export class InspectorPanelView {
       p.className = 'cs-hint';
       p.textContent = 'Выберите зону или точку на холсте либо в списке выше, чтобы перетащить её или изменить размеры.';
       host.appendChild(p);
+      return;
+    }
+
+    if (sel.kind === 'assetInteractive') {
+      const asset = doc.assets.find((a) => a.id === sel.assetId);
+      if (!asset) return;
+      const derived = deriveAssetInteraction(asset, doc.settings.width, doc.settings.height);
+      const title = document.createElement('div');
+      title.className = 'cs-label';
+      title.textContent = `Объект: ${asset.name}`;
+      host.appendChild(title);
+
+      const info = document.createElement('p');
+      info.className = 'cs-hint';
+      if (derived?.kind === 'bench') {
+        info.textContent = `Интерактивная скамейка · мест: ${derived.bench.seats.length}. Переместите или масштабируйте сам объект на вкладке «Декор».`;
+      } else if (derived?.kind === 'snowman') {
+        info.textContent = `Интерактивный снеговик (${derived.snowman.x}, ${derived.snowman.y}). Положение и размер задаются на вкладке «Декор».`;
+      } else if (derived?.kind === 'christmasTree') {
+        info.textContent = `Интерактивная ёлка (${derived.pos.x}, ${derived.pos.y}). Положение и размер задаются на вкладке «Декор».`;
+      } else {
+        info.textContent = 'Параметры зоны привязаны к объекту на холсте.';
+      }
+      host.appendChild(info);
+
+      if (this.opt.onFocusAssetInDecor) {
+        host.appendChild(uiButton('Редактировать в «Декоре»', () => this.opt.onFocusAssetInDecor?.(asset.id), 'primary', true));
+      }
       return;
     }
 

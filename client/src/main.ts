@@ -292,7 +292,7 @@ async function main(): Promise<void> {
         panel.setSelfAnim(selfAnim);
         panel.setSelfBeer(selfChar?.beer !== undefined, typeof selfChar?.beer === 'object');
         panel.setSceneUsers(latestSceneUsers);
-        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman);
+        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman, msg.snowmen);
       } else if (msg.type === 'me') {
         selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
         panel.setMe(msg);

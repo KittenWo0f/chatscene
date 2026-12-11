@@ -10,12 +10,26 @@ interface Fragment {
   spin: number;
 }
 
+export interface SnowmanActorOptions {
+  anchorX?: number;
+  anchorY?: number;
+  displayWidth?: number;
+  displayHeight?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  rotationDeg?: number;
+  opacity?: number;
+  tint?: number;
+}
+
 /** Рисует общий для всех игроков размер снеговика и разлетающиеся обломки. */
 export class SnowmanActor {
   private readonly root = new Container({ eventMode: 'none' });
   private readonly sprite: Sprite;
   private readonly debris = new Container();
   private readonly fragments: Fragment[];
+  private readonly baseScaleX: number;
+  private readonly baseScaleY: number;
   private hits = 0;
   private baseScale = 1;
   private hasSnapshot = false;
@@ -23,11 +37,23 @@ export class SnowmanActor {
   private ageSinceHit = Infinity;
   private ageSinceRespawn = Infinity;
 
-  constructor(world: Container, pos: Vec2, texture: Texture) {
+  constructor(world: Container, pos: Vec2, texture: Texture, opt: SnowmanActorOptions = {}) {
     this.root.position.set(pos.x, pos.y);
     this.root.zIndex = pos.y;
+    if (opt.rotationDeg) this.root.rotation = (opt.rotationDeg * Math.PI) / 180;
+    if (typeof opt.opacity === 'number') this.root.alpha = opt.opacity;
+
     this.sprite = new Sprite(texture);
-    this.sprite.anchor.set(0.5, 26 / 31);
+    this.sprite.anchor.set(opt.anchorX ?? 0.5, opt.anchorY ?? 26 / 31);
+    if (opt.tint !== undefined) this.sprite.tint = opt.tint;
+
+    const texW = Math.max(1, texture.width);
+    const texH = Math.max(1, texture.height);
+    const sx = opt.displayWidth ? opt.displayWidth / texW : 1;
+    const sy = opt.displayHeight ? opt.displayHeight / texH : 1;
+    this.baseScaleX = sx * (opt.flipX ? -1 : 1);
+    this.baseScaleY = sy * (opt.flipY ? -1 : 1);
+
     this.fragments = this.makeFragments();
     this.debris.visible = false;
     this.root.addChild(this.sprite, this.debris);
@@ -78,8 +104,8 @@ export class SnowmanActor {
       : 1;
     const windup = (this.breakElapsedMs ?? 0) / SNOWMAN_BREAK_WINDUP_MS;
     this.sprite.scale.set(
-      this.baseScale * respawn * (1 + pulse * 0.65 + windup * 0.11),
-      this.baseScale * respawn * (1 + pulse - windup * 0.12),
+      this.baseScaleX * this.baseScale * respawn * (1 + pulse * 0.65 + windup * 0.11),
+      this.baseScaleY * this.baseScale * respawn * (1 + pulse - windup * 0.12),
     );
     this.sprite.rotation = windup * 0.12 * Math.sin(windup * Math.PI * 5);
   }

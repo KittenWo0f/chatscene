@@ -15,8 +15,8 @@ export function snowballHeight(progress: number, distance: number): number {
 }
 
 /** Проверяет силуэт снеговика в координатах, в которых игрок видит цель. */
-export function hitsSnowman(pos: Vec2, hits: number, x: number, y: number, radius = 0): boolean {
-  const scale = snowmanScale(hits);
+export function hitsSnowman(pos: Vec2, hits: number, x: number, y: number, radius = 0, baseScale = 1): boolean {
+  const scale = snowmanScale(hits) * Math.max(0.4, baseScale);
   const localX = (x - pos.x) / scale;
   const localY = (y - pos.y) / scale;
   const margin = radius / scale;
