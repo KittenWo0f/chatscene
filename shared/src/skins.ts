@@ -1,4 +1,4 @@
-import type { AnimName, ManualAnimName } from './protocol.js';
+import type { AnimName, ExpressionAnimName } from './protocol.js';
 
 /** Манифест скелетного скина и общий формат 2D-скелета. Каталог: client/public/skins/ */
 
@@ -27,7 +27,7 @@ export type RigSlotName =
   | 'faceAcc'
   | 'hat';
 
-export type ExpressionPartName = `head_${ManualAnimName}`;
+export type ExpressionPartName = `head_${ExpressionAnimName}`;
 export type RigPartName = RigSlotName | 'headBlink' | ExpressionPartName;
 
 export interface AtlasRegion {

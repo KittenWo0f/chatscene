@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MANUAL_ANIMS,
   evaluateSkeletonMatrices,
+  expressionForAnim,
   sampleBoneTrack,
   type AnimName,
   type SkeletonData,
@@ -32,16 +33,8 @@ describe('скелетная математика', () => {
       'walk',
       'throw',
       'hit',
-      'wave',
-      'dance',
       'sit',
-      'sad',
-      'laugh',
-      'cheer',
-      'angry',
-      'sleep',
-      'love',
-      'panic',
+      ...MANUAL_ANIMS,
     ];
     for (const anim of expectedAnims) {
       expect(skel.animations[anim]?.duration ?? 0, anim).toBeGreaterThan(0);
@@ -103,7 +96,9 @@ describe('4x HD скелетные атласы скинов', () => {
       expect(m.parts.headBlink).toBeDefined();
       const head = m.parts.head!;
       for (const anim of MANUAL_ANIMS) {
-        expect(m.parts[`head_${anim}`], `${id}.${anim}`).toMatchObject({
+        const expression = expressionForAnim(anim);
+        if (!expression) throw new Error(`У анимации ${anim} нет выражения лица`);
+        expect(m.parts[`head_${expression}`], `${id}.${anim}`).toMatchObject({
           w: head.w, h: head.h, ax: head.ax, ay: head.ay,
         });
       }
