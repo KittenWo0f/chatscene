@@ -29,7 +29,9 @@ export class ActionsMenuController {
   private actionsMenuOpen = false;
   private beerHeld = false;
   private beerBusy = false;
+  private selfKo = false;
   private beerBtn: HTMLButtonElement | null = null;
+  private snowBtn: HTMLButtonElement | null = null;
   private selfAnim: ManualAnimName | null = null;
   private actionsToggleBtn: HTMLButtonElement | null = null;
   private animStopBtn: HTMLButtonElement | null = null;
@@ -81,11 +83,18 @@ export class ActionsMenuController {
       this.selfAnim = null;
       this.beerHeld = false;
       this.beerBusy = false;
+      this.selfKo = false;
       if (this.snowballMode) {
         this.snowballMode = false;
         this.opt.onToggleSnowballMode(false);
       }
     }
+  }
+
+  setSelfKo(ko: boolean): void {
+    if (this.selfKo === ko) return;
+    this.selfKo = ko;
+    this.render();
   }
 
   setBeer(held: boolean, busy: boolean): void {
@@ -130,20 +139,26 @@ export class ActionsMenuController {
   private syncUi(): void {
     if (this.actionsToggleBtn) {
       const hasAnimOrOpen = this.actionsMenuOpen || this.selfAnim !== null;
-      this.actionsToggleBtn.classList.toggle('is-snow', this.snowballMode);
-      this.actionsToggleBtn.classList.toggle('is-active', !this.snowballMode && hasAnimOrOpen);
+      this.actionsToggleBtn.classList.toggle('is-snow', !this.selfKo && this.snowballMode);
+      this.actionsToggleBtn.classList.toggle('is-active', !this.selfKo && !this.snowballMode && hasAnimOrOpen);
+      this.actionsToggleBtn.classList.toggle('is-ko', this.selfKo);
       this.actionsToggleBtn.setAttribute('aria-expanded', String(this.actionsMenuOpen));
     }
+    if (this.snowBtn) {
+      this.snowBtn.disabled = this.selfKo;
+    }
     if (this.beerBtn) {
-      this.beerBtn.disabled = this.beerBusy;
+      this.beerBtn.disabled = this.beerBusy || this.selfKo;
       this.beerBtn.textContent = this.beerHeld ? '🍺 Убрать пиво' : '🍺 Достать пиво';
       this.beerBtn.setAttribute('aria-pressed', String(this.beerHeld));
     }
     if (this.animStopBtn) {
+      this.animStopBtn.disabled = this.selfKo;
       this.animStopBtn.style.display = this.selfAnim ? '' : 'none';
     }
     for (const [anim, btn] of this.animMenuBtns) {
       const isActive = this.selfAnim === anim;
+      btn.disabled = this.selfKo;
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-pressed', String(isActive));
     }
@@ -159,6 +174,7 @@ export class ActionsMenuController {
     this.animStopBtn = null;
     this.animMenuBtns.clear();
     this.beerBtn = null;
+    this.snowBtn = null;
 
     const box = document.createElement('div');
     box.className = 'cs-snow-box';
@@ -166,7 +182,7 @@ export class ActionsMenuController {
     const actionsBtn = document.createElement('button');
     actionsBtn.type = 'button';
     actionsBtn.className = 'cs-btn cs-actions-btn';
-    actionsBtn.textContent = 'Действия';
+    actionsBtn.textContent = this.selfKo ? '😴 Без сознания' : 'Действия';
     actionsBtn.onclick = () => {
       if (!this.opt.isAuthenticated()) {
         this.opt.onRequireAuth();
@@ -185,6 +201,13 @@ export class ActionsMenuController {
       menu.setAttribute('role', 'region');
       menu.setAttribute('aria-label', 'Действия персонажа');
 
+      if (this.selfKo) {
+        const koNote = document.createElement('div');
+        koNote.className = 'cs-actions-ko-note';
+        koNote.textContent = 'Персонаж сбит снежками и отдыхает 10 с — действия временно недоступны.';
+        menu.appendChild(koNote);
+      }
+
       if (this.snowballsEnabled) {
         const snowBtn = document.createElement('button');
         snowBtn.type = 'button';
@@ -194,11 +217,13 @@ export class ActionsMenuController {
         snowBtn.setAttribute('aria-pressed', String(this.snowballMode));
         snowBtn.textContent = this.snowballMode ? '❄️ Выйти из снежков' : '❄️ Бросить снежок';
         snowBtn.onclick = () => {
+          if (this.selfKo) return;
           this.snowballMode = !this.snowballMode;
           this.actionsMenuOpen = false;
           this.opt.onToggleSnowballMode(this.snowballMode);
           this.render();
         };
+        this.snowBtn = snowBtn;
         menu.appendChild(snowBtn);
 
         const divider = document.createElement('div');
@@ -207,7 +232,7 @@ export class ActionsMenuController {
       }
 
       const beer = uiButton('🍺 Достать пиво', () => {
-        if (this.beerBusy) return;
+        if (this.beerBusy || this.selfKo) return;
         this.actionsMenuOpen = false;
         if (!this.beerHeld && this.snowballMode) {
           this.snowballMode = false;
@@ -227,6 +252,7 @@ export class ActionsMenuController {
       title.textContent = 'Анимации';
 
       const stopBtn = uiButton('Сбросить', () => {
+        if (this.selfKo) return;
         this.actionsMenuOpen = false;
         this.setSelfAnim(null);
         this.opt.onPlayAnim('idle');
@@ -250,6 +276,7 @@ export class ActionsMenuController {
         lbl.textContent = item.label;
         b.append(em, lbl);
         b.onclick = () => {
+          if (this.selfKo) return;
           const next = this.selfAnim === item.anim ? 'idle' : item.anim;
           this.actionsMenuOpen = false;
           this.setSelfAnim(next === 'idle' ? null : next);
@@ -266,7 +293,7 @@ export class ActionsMenuController {
 
     this.syncUi();
 
-    if (this.snowballsEnabled && this.snowballMode && authed && !this.actionsMenuOpen) {
+    if (this.snowballsEnabled && this.snowballMode && authed && !this.actionsMenuOpen && !this.selfKo) {
       const charge = document.createElement('div');
       charge.className = 'cs-snow-charge';
       const head = document.createElement('div');

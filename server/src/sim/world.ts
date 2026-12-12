@@ -1,6 +1,12 @@
 import {
   BEER_TOAST_MS,
   BEER_TOAST_RANGE,
+  CHARACTER_MAX_HP,
+  HP_REGEN_DELAY_MS,
+  HP_REGEN_PER_SEC,
+  KNOCKOUT_DURATION_MS,
+  KNOCKOUT_REVIVE_HP,
+  SNOWBALL_DAMAGE,
   defaultSkinFor,
   detectEmoteAnimation,
   isHexColor,
@@ -137,6 +143,9 @@ interface Character {
   queue: Bubble[];
   beer: { toast: BeerToast | null } | null;
   emoteAnim: { anim: AnimName; remainingMs: number; maxAt: number } | null;
+  hp: number;
+  lastDamageAt: number;
+  koUntil: number | null;
 }
 
 interface Group {
@@ -194,6 +203,10 @@ export class World {
       c.manualUntil = 0;
       c.direction = null;
       c.beer = null;
+      c.emoteAnim = null;
+      c.hp = CHARACTER_MAX_HP;
+      c.lastDamageAt = Number.NEGATIVE_INFINITY;
+      c.koUntil = null;
       c.pos = { ...loc.entrance };
       c.idleSpot = { x: 0, y: 0 };
     }
@@ -336,7 +349,7 @@ export class World {
       const durationMs = bubbleDurationMs(text, this.opt.bubble);
       ch.queue.push({ text, emotes: built.emotes, durationMs, emoteAnim });
       while (ch.queue.length > MAX_QUEUE) ch.queue.shift();
-      if (!ch.bubble && ch.queue.length === 1 && emoteAnim) {
+      if (!ch.bubble && ch.queue.length === 1 && emoteAnim && ch.koUntil === null) {
         this.startEmoteAnim(ch, emoteAnim, durationMs, msg.now);
       }
       const replyName = (msg.replyToName ?? msg.replyToLogin)?.trim();
@@ -378,7 +391,7 @@ export class World {
   /** Перемещение персонажа кликом по сцене (появляется у входа, если его ещё не было на сцене). */
   moveCharacter(input: MoveInput): void {
     const ch = this.characterForControl(input);
-    if (!ch || ch.beer?.toast) return;
+    if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
     ch.direction = null;
     ch.emoteAnim = null;
     ch.lastSeen = input.now;
@@ -410,7 +423,7 @@ export class World {
     const snowEnabled = this.opt.location.enableSnowballs ?? (this.opt.location.id === 'winter');
     if (!snowEnabled) return;
     const ch = this.characterForControl(input);
-    if (!ch || ch.beer?.toast) return;
+    if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     ch.facing = this.snowballSim.throwFrom(
@@ -430,11 +443,11 @@ export class World {
     const length = Math.hypot(input.x, input.y);
     if (length === 0) {
       const ch = this.chars.get(input.userId);
-      if (ch?.direction) this.stopDirection(ch, input.now);
+      if (ch?.direction && ch.koUntil === null) this.stopDirection(ch, input.now);
       return;
     }
     const ch = this.characterForControl(input);
-    if (!ch || ch.beer?.toast) return;
+    if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
     ch.emoteAnim = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
@@ -445,7 +458,7 @@ export class World {
 
   playAnimation(input: AnimInput): void {
     const ch = this.characterForControl(input);
-    if (!ch || ch.beer?.toast) return;
+    if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     if (input.anim === 'idle') {
@@ -458,7 +471,7 @@ export class World {
   useBeer(input: ControlInput, action: BeerAction): void {
     if (action.kind === 'hold') {
       const ch = action.hold ? this.characterForControl(input) : this.chars.get(input.userId);
-      if (!ch || ch.leaving || ch.beer?.toast) return;
+      if (!ch || ch.leaving || ch.beer?.toast || ch.koUntil !== null) return;
       ch.beer = action.hold ? { toast: null } : null;
       ch.lastSeen = input.now;
       return;
@@ -467,6 +480,7 @@ export class World {
     const first = this.chars.get(input.userId);
     const other = this.chars.get(action.targetId);
     if (!first?.beer || !other?.beer || first === other || first.leaving || other.leaving ||
+      first.koUntil !== null || other.koUntil !== null ||
       first.beer.toast || other.beer.toast ||
       Math.hypot(first.pos.x - other.pos.x, first.pos.y - other.pos.y) > BEER_TOAST_RANGE) return;
 
@@ -532,6 +546,19 @@ export class World {
 
     for (const ch of this.chars.values()) {
       if (ch.beer?.toast && now - ch.beer.toast.startedAt >= BEER_TOAST_MS) ch.beer = null;
+      if (ch.koUntil !== null) {
+        if (now >= ch.koUntil) {
+          ch.koUntil = null;
+          ch.hp = KNOCKOUT_REVIVE_HP;
+        } else {
+          ch.hp = 0;
+        }
+      } else if (!ch.leaving && ch.hp < CHARACTER_MAX_HP && dt > 0) {
+        const regenMs = Math.min(dt * 1000, now - (ch.lastDamageAt + HP_REGEN_DELAY_MS));
+        if (regenMs > 0) {
+          ch.hp = Math.min(CHARACTER_MAX_HP, ch.hp + HP_REGEN_PER_SEC * (regenMs / 1000));
+        }
+      }
     }
 
     for (const ch of this.chars.values()) {
@@ -544,14 +571,41 @@ export class World {
 
     for (const ch of [...this.chars.values()]) {
       if (ch.direction && now >= ch.manualUntil) this.stopDirection(ch, now);
-      if (!ch.beer?.toast) this.move(ch, dt);
+      if (ch.koUntil !== null) {
+        ch.moving = false;
+      } else if (!ch.beer?.toast) {
+        this.move(ch, dt);
+      }
       this.updateBubble(ch, now);
       this.updateEmoteAnim(ch, dt, now);
       if (ch.leaving && Math.hypot(ch.pos.x - this.opt.location.exit.x, ch.pos.y - this.opt.location.exit.y) < 2) {
         this.dropCharacter(ch.id);
       }
     }
-    this.snowballSim.update(now, this.chars.values());
+    const snowballTargets = [...this.chars.values()].map((c) => ({
+      id: c.id,
+      pos: c.pos,
+      leaving: c.leaving,
+      ko: c.koUntil !== null,
+    }));
+    this.snowballSim.update(now, snowballTargets, (hitId) => this.applySnowballDamage(hitId, now));
+  }
+
+  private applySnowballDamage(userId: string, now: number): void {
+    const ch = this.chars.get(userId);
+    if (!ch || ch.leaving || ch.koUntil !== null) return;
+    ch.lastDamageAt = now;
+    ch.hp = Math.max(0, ch.hp - SNOWBALL_DAMAGE);
+    if (ch.hp <= 0) {
+      ch.hp = 0;
+      ch.koUntil = now + KNOCKOUT_DURATION_MS;
+      ch.moving = false;
+      ch.direction = null;
+      ch.manualTarget = null;
+      ch.manualUntil = 0;
+      ch.emoteAnim = null;
+      this.clearBeer(ch);
+    }
   }
 
   snapshot(): CharacterView[] {
@@ -562,14 +616,20 @@ export class World {
     return [...this.chars.values()]
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .map((c) => {
-        const seated = this.isSeated(c);
-        const emote = !c.leaving && !c.moving && !c.beer?.toast ? (c.emoteAnim?.anim ?? null) : null;
-        const toast = c.beer?.toast;
-        const beer: BeerView | undefined = toast ? {
-          startedAt: toast.startedAt, elapsedMs: Math.max(0, now - toast.startedAt), spark: toast.firstId === c.id,
-        } : c.beer ? 'held' : undefined;
-        const a: AnimName = seated ? 'sit' : c.moving ? 'walk' : (emote ?? 'idle');
+        const ko = c.koUntil !== null;
+        const seated = !ko && this.isSeated(c);
+        const emote = !ko && !c.leaving && !c.moving && !c.beer?.toast ? (c.emoteAnim?.anim ?? null) : null;
+        const toast = ko ? undefined : c.beer?.toast;
+        const beer: BeerView | undefined = ko
+          ? undefined
+          : toast
+            ? { startedAt: toast.startedAt, elapsedMs: Math.max(0, now - toast.startedAt), spark: toast.firstId === c.id }
+            : c.beer
+              ? 'held'
+              : undefined;
+        const a: AnimName = ko ? 'idle' : seated ? 'sit' : c.moving ? 'walk' : (emote ?? 'idle');
         const ea = seated && emote ? emote : undefined;
+        const hp = ko ? 0 : Math.round(c.hp * 10) / 10;
         return {
           id: c.id,
           name: c.name,
@@ -578,6 +638,8 @@ export class World {
           y: Math.round(c.pos.y * 10) / 10,
           f: c.facing,
           a,
+          hp,
+          ...(ko ? { ko: true } : {}),
           ...(ea ? { ea } : {}),
           ...(beer ? { beer } : {}),
           g: c.groupId,
@@ -644,6 +706,9 @@ export class World {
       queue: [],
       beer: null,
       emoteAnim: null,
+      hp: CHARACTER_MAX_HP,
+      lastDamageAt: Number.NEGATIVE_INFINITY,
+      koUntil: null,
     };
     this.chars.set(ch.id, ch);
     this.loginIndex.set(login, ch.id);
@@ -691,6 +756,7 @@ export class World {
   private startLeaving(ch: Character): void {
     this.clearBeer(ch);
     ch.leaving = true;
+    ch.koUntil = null;
     ch.manualTarget = null;
     ch.manualUntil = 0;
     ch.direction = null;
@@ -880,7 +946,7 @@ export class World {
     if (!ch.bubble && ch.queue.length > 0) {
       const b = ch.queue.shift()!;
       ch.bubble = { text: b.text, emotes: b.emotes, endsAt: now + b.durationMs };
-      if (b.emoteAnim) this.startEmoteAnim(ch, b.emoteAnim, b.durationMs, now);
+      if (b.emoteAnim && ch.koUntil === null) this.startEmoteAnim(ch, b.emoteAnim, b.durationMs, now);
     }
   }
 }

@@ -56,6 +56,9 @@ export class SkeletalActor {
   private blinkOpen = true;
   private tintColor = 0xffffff;
   private headBobWorldY = 0;
+  private ko = false;
+  private koBlend = 0;
+  private koTime = 0;
 
   constructor() {
     this.root.eventMode = 'none';
@@ -139,6 +142,10 @@ export class SkeletalActor {
     return this.headBobWorldY;
   }
 
+  getKoBlend(): number {
+    return this.ko ? 1 - (1 - this.koBlend) * (1 - this.koBlend) : this.koBlend;
+  }
+
   private applyScale(): void {
     const scale = this.skin?.manifest.rigScale ?? this.skeleton?.rigScale ?? 0.5;
     this.root.scale.set(scale);
@@ -160,11 +167,16 @@ export class SkeletalActor {
   private applySkinSlots(forceBlinkOverride?: boolean): void {
     if (!this.skeleton) return;
     const isHitWince =
-      (this.oneShotAnim === 'hit' && this.oneShotTime < 0.26) ||
-      (this.oneShotAnim === null && this.baseAnim === 'hit' && (this.baseTime % 0.6) < 0.26);
+      !this.ko &&
+      ((this.oneShotAnim === 'hit' && this.oneShotTime < 0.26) ||
+        (this.oneShotAnim === null && this.baseAnim === 'hit' && (this.baseTime % 0.6) < 0.26));
     const activeAnim = this.oneShotAnim ?? this.baseAnim;
-    const expression: ExpressionPartName | null = isManualAnim(activeAnim) ? `head_${activeAnim}` : null;
-    const isSleeping = activeAnim === 'sleep';
+    const expression: ExpressionPartName | null = this.ko
+      ? 'head_sleep'
+      : isManualAnim(activeAnim)
+        ? `head_${activeAnim}`
+        : null;
+    const isSleeping = this.ko || activeAnim === 'sleep';
     const showBlink = forceBlinkOverride ?? (!this.blinkOpen || isHitWince || isSleeping);
 
     for (const s of this.skeleton.slots) {
@@ -191,10 +203,23 @@ export class SkeletalActor {
     }
   }
 
-  update(nextBaseAnim: AnimName, rawDt: number, nextEmoteAnim: AnimName | null = null, facingLeft = false): void {
+  update(nextBaseAnim: AnimName, rawDt: number, nextEmoteAnim: AnimName | null = null, facingLeft = false, isKo = false): void {
     const skel = this.skeleton;
     if (!skel) return;
     const dt = Math.min(Math.max(rawDt, 0), 0.1);
+
+    if (isKo && !this.ko) {
+      this.oneShotAnim = null;
+      this.oneShotTime = 0;
+    }
+    this.ko = isKo;
+    if (isKo) {
+      this.koBlend = Math.min(1, this.koBlend + dt / 0.24);
+      this.koTime += dt;
+    } else if (this.koBlend > 0) {
+      this.koBlend = Math.max(0, this.koBlend - dt / 0.22);
+      if (this.koBlend === 0) this.koTime = 0;
+    }
 
     const isSeated = nextBaseAnim === 'sit';
     const targetAnim: AnimName = isSeated && nextEmoteAnim ? nextEmoteAnim : nextBaseAnim;
@@ -247,6 +272,9 @@ export class SkeletalActor {
     const fromClip = fromAnim ? skel.animations[fromAnim] : undefined;
 
     const beerArm = this.beer.update(dt);
+    const koWeight = this.getKoBlend();
+    const breath = Math.sin(this.koTime * 2.1);
+
     for (const boneDef of skel.bones) {
       const container = this.bones.get(boneDef.name);
       if (!container) continue;
@@ -274,16 +302,33 @@ export class SkeletalActor {
       if (boneDef.name === 'armR' && beerArm !== undefined && (!this.oneShotAnim || this.beer.toasting)) {
         pose = { ...pose, x: boneDef.x, y: boneDef.y, rot: beerArm };
       }
+
+      if (koWeight > 0) {
+        const koPose = this.sampleKoPose(boneDef, breath);
+        pose = {
+          x: lerp(pose.x, koPose.x, koWeight),
+          y: lerp(pose.y, koPose.y, koWeight),
+          rot: lerp(pose.rot, koPose.rot, koWeight),
+          sx: lerp(pose.sx, koPose.sx, koWeight),
+          sy: lerp(pose.sy, koPose.sy, koWeight),
+        };
+      }
+
       container.position.set(pose.x, pose.y);
       container.rotation = (pose.rot * Math.PI) / 180;
       if (boneDef.name === 'armR') this.beer.align(container);
       container.scale.set(pose.sx, pose.sy);
     }
 
-    const action = this.skin && isManualAnim(activeAnim) ? activeAnim : null;
+    const action = this.ko ? 'sleep' : (this.skin && isManualAnim(activeAnim) ? activeAnim : null);
     this.actionEffects.update(action, dt, facingLeft, (origin) => {
       const bone = this.bones.get(origin.bone);
-      return bone ? this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone) : null;
+      if (!bone) return null;
+      if (this.ko) {
+        const p = this.root.toLocal(this.effectPoint.set(0, 0), bone);
+        return { x: p.x + 2, y: p.y - 12 };
+      }
+      return this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone);
     });
 
     const hipContainer = this.bones.get('hip');
@@ -302,8 +347,38 @@ export class SkeletalActor {
       const baseSy = shadowRegion?.sy ?? 1;
       const lift = Math.max(0, -hipDelta);
       const s = Math.max(0.76, 1 - lift * 0.018);
-      shadow.scale.set(baseSx * s, baseSy * s);
+      shadow.scale.set(baseSx * s * (1 + 0.45 * koWeight), baseSy * s * (1 - 0.1 * koWeight));
       shadow.alpha = Math.max(0.6, 1 - lift * 0.02);
+    }
+  }
+
+  private sampleKoPose(boneDef: BoneDef, breath: number): BoneTransform {
+    const base: BoneTransform = {
+      x: boneDef.x,
+      y: boneDef.y,
+      rot: boneDef.rot ?? 0,
+      sx: boneDef.sx ?? 1,
+      sy: boneDef.sy ?? 1,
+    };
+    switch (boneDef.name) {
+      case 'hip':
+        return { ...base, x: boneDef.x + 4, y: boneDef.y + 11.5, rot: -86 };
+      case 'torso':
+        return { ...base, rot: 2 * breath, sx: 1 + 0.02 * breath, sy: 0.98 - 0.02 * breath };
+      case 'head':
+        return { ...base, y: boneDef.y + 0.5, rot: -4 + 3 * breath };
+      case 'armL':
+        return { ...base, rot: 28 + 4 * breath };
+      case 'armR':
+        return { ...base, rot: -22 - 4 * breath };
+      case 'legL':
+        return { ...base, rot: -8 };
+      case 'legR':
+        return { ...base, rot: 10 };
+      case 'backAcc':
+        return { ...base, rot: 6 };
+      default:
+        return base;
     }
   }
 

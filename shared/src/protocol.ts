@@ -45,6 +45,19 @@ export const SNOWBALL_MAX_RANGE = 180;
 /** Минимальный интервал между бросками снежка, мс (согласован с лимитом WS-сервера). */
 export const SNOWBALL_COOLDOWN_MS = 1200;
 
+/** Максимальное здоровье персонажа (полный запас). */
+export const CHARACTER_MAX_HP = 100;
+/** Урон от одного попадания снежком (10 попаданий снимают всё здоровье). */
+export const SNOWBALL_DAMAGE = 10;
+/** Задержка до начала регенерации здоровья после последнего урона, мс. */
+export const HP_REGEN_DELAY_MS = 5000;
+/** Скорость регенерации здоровья, ед./с. */
+export const HP_REGEN_PER_SEC = 10;
+/** Длительность нокаута при падении здоровья до нуля, мс. */
+export const KNOCKOUT_DURATION_MS = 10_000;
+/** Здоровье персонажа при подъёме после нокаута (половина). */
+export const KNOCKOUT_REVIVE_HP = 50;
+
 /** Роль пользователя в чате Twitch для визуального значка на сцене. */
 export type ChatRole = 'broadcaster' | 'mod' | 'vip';
 
@@ -85,6 +98,10 @@ export interface CharacterView {
   role?: ChatRole;
   /** Беджи пользователя с Twitch (broadcaster, moderator, vip, subscriber и др.). */
   badges?: ChatBadge[];
+  /** Текущее здоровье персонажа (0..CHARACTER_MAX_HP). */
+  hp?: number;
+  /** Персонаж сбит с ног и временно спит без возможности действовать. */
+  ko?: boolean;
 }
 
 export interface HelloMessage {

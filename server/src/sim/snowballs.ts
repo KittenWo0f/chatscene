@@ -37,6 +37,7 @@ export interface SnowballCharacterTarget {
   id: string;
   pos: Vec2;
   leaving: boolean;
+  ko?: boolean;
 }
 
 interface Snowman {
@@ -128,7 +129,7 @@ export class SnowballSim {
     return nextFacing;
   }
 
-  update(now: number, chars: Iterable<SnowballCharacterTarget>): void {
+  update(now: number, chars: Iterable<SnowballCharacterTarget>, onHit?: (hitId: string) => void): void {
     this.splashes = this.splashes.filter((s) => s.endsAt > now);
     for (const sm of this.snowmen) {
       if (sm.breakingAt != null && now - sm.breakingAt >= SNOWMAN_RESET_MS) {
@@ -154,7 +155,7 @@ export class SnowballSim {
           const bx = b.sx + (b.tx - b.sx) * su;
           const by = b.sy + (b.ty - b.sy) * su;
           for (const c of targets) {
-            if (c.id === b.fromId || c.leaving) continue;
+            if (c.id === b.fromId || c.leaving || c.ko) continue;
             if (Math.hypot(bx - c.pos.x, by - c.pos.y) <= 13) {
               hit = { c, x: bx, y: by };
               break;
@@ -177,6 +178,7 @@ export class SnowballSim {
       if (snowmanHit) continue;
       if (hit) {
         this.splashes.push({ id: `sp${++this.counter}`, x: hit.x, y: hit.y, hitId: hit.c.id, endsAt: now + 380 });
+        onHit?.(hit.c.id);
       } else if (u >= 1) {
         this.splashes.push({ id: `sp${++this.counter}`, x: b.tx, y: b.ty, endsAt: now + 320 });
       } else {
