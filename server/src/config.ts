@@ -70,6 +70,7 @@ export interface Secrets {
   twitchClientId: string | undefined;
   twitchClientSecret: string | undefined;
   sessionSecret: string | undefined;
+  tokenEncryptionKey: string | undefined;
 }
 
 export function loadSecrets(env: NodeJS.ProcessEnv = process.env): Secrets {
@@ -77,6 +78,7 @@ export function loadSecrets(env: NodeJS.ProcessEnv = process.env): Secrets {
     twitchClientId: env.TWITCH_CLIENT_ID,
     twitchClientSecret: env.TWITCH_CLIENT_SECRET,
     sessionSecret: env.SESSION_SECRET,
+    tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY?.trim() || undefined,
   };
 }
 

@@ -54,7 +54,9 @@ async function main(): Promise<void> {
   }
 
   const secrets = loadSecrets();
-  const store = new Store(config.db_path);
+  const store = new Store(config.db_path, {
+    tokenSecret: secrets.tokenEncryptionKey ?? secrets.sessionSecret,
+  });
   const sceneDataDir = config.db_path === ':memory:'
     ? null
     : path.resolve(path.dirname(config.db_path), 'scene-studio');

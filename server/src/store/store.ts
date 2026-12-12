@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ChatBadge, ChatRole, FeedbackItem } from '@chatscene/shared';
@@ -23,13 +24,26 @@ export interface TwitchChatTokenRecord {
   expiresAt: number;
 }
 
+export interface EncryptedTokenEnvelope {
+  v: 1;
+  alg: 'aes-256-gcm';
+  iv: string;
+  tag: string;
+  data: string;
+}
+
+export interface StoreOptions {
+  /** Серверный секрет для шифрования токенов на диске (при отсутствии используется эфемерный ключ в памяти). */
+  tokenSecret?: string;
+}
+
 interface PersistedStoreState {
   version: 1;
   users: UserRecord[];
   flags: FlagRecord[];
   settings: Record<string, string>;
   grants: Record<string, string[]>;
-  chatTokens: Record<string, TwitchChatTokenRecord>;
+  chatTokens: Record<string, EncryptedTokenEnvelope>;
   userColors: Record<string, string>;
   userRoles: Record<string, ChatRole>;
   userBadges: Record<string, ChatBadge[]>;
@@ -53,8 +67,23 @@ function badgesEqual(a: readonly ChatBadge[] | undefined, b: readonly ChatBadge[
   return true;
 }
 
+function deriveTokenKey(secret?: string): Buffer {
+  const trimmed = secret?.trim();
+  if (!trimmed) return randomBytes(32);
+  return Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(trimmed, 'utf8'),
+      Buffer.from('chatscene.store.chatTokens.v1', 'utf8'),
+      Buffer.from('aes-256-gcm', 'utf8'),
+      32,
+    ),
+  );
+}
+
 export class Store {
   private readonly persistPath: string | null;
+  private readonly tokenKey: Buffer;
   private readonly users = new Map<string, UserRecord>();
   private readonly flags = new Map<string, FlagRecord>();
   private readonly settings = new Map<string, string>();
@@ -67,7 +96,8 @@ export class Store {
   private readonly feedbackItems: FeedbackItem[] = [];
   private feedbackCounter = 0;
 
-  constructor(file: string) {
+  constructor(file: string, options?: StoreOptions) {
+    this.tokenKey = deriveTokenKey(options?.tokenSecret);
     this.persistPath = !file || file === ':memory:'
       ? null
       : path.resolve(file.endsWith('.json') ? file : `${file}.json`);
@@ -77,8 +107,69 @@ export class Store {
     }
   }
 
+  private encryptChatToken(userId: string, token: TwitchChatTokenRecord): EncryptedTokenEnvelope {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.tokenKey, iv);
+    cipher.setAAD(Buffer.from(`chat-token:${userId}`, 'utf8'));
+    const plaintext = JSON.stringify({
+      accessToken: token.accessToken,
+      refreshToken: token.refreshToken,
+      expiresAt: token.expiresAt,
+    });
+    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+      v: 1,
+      alg: 'aes-256-gcm',
+      iv: iv.toString('base64url'),
+      tag: tag.toString('base64url'),
+      data: encrypted.toString('base64url'),
+    };
+  }
+
+  private decryptChatToken(userId: string, raw: unknown): TwitchChatTokenRecord | null {
+    if (
+      !isRecord(raw) ||
+      raw.v !== 1 ||
+      raw.alg !== 'aes-256-gcm' ||
+      typeof raw.iv !== 'string' ||
+      typeof raw.tag !== 'string' ||
+      typeof raw.data !== 'string'
+    ) {
+      return null;
+    }
+    try {
+      const iv = Buffer.from(raw.iv, 'base64url');
+      const tag = Buffer.from(raw.tag, 'base64url');
+      const ciphertext = Buffer.from(raw.data, 'base64url');
+      if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) return null;
+      const decipher = createDecipheriv('aes-256-gcm', this.tokenKey, iv);
+      decipher.setAAD(Buffer.from(`chat-token:${userId}`, 'utf8'));
+      decipher.setAuthTag(tag);
+      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+      const parsed = JSON.parse(plaintext) as unknown;
+      if (
+        !isRecord(parsed) ||
+        typeof parsed.accessToken !== 'string' ||
+        typeof parsed.refreshToken !== 'string' ||
+        typeof parsed.expiresAt !== 'number' ||
+        !Number.isFinite(parsed.expiresAt)
+      ) {
+        return null;
+      }
+      return {
+        accessToken: parsed.accessToken,
+        refreshToken: parsed.refreshToken,
+        expiresAt: parsed.expiresAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private loadFromDisk(): void {
     if (!this.persistPath || !existsSync(this.persistPath)) return;
+    let prunedUnreadableTokens = false;
     try {
       const raw = JSON.parse(readFileSync(this.persistPath, 'utf8')) as Partial<PersistedStoreState>;
       if (!isRecord(raw)) return;
@@ -124,18 +215,11 @@ export class Store {
 
       if (isRecord(raw.chatTokens)) {
         for (const [uid, tok] of Object.entries(raw.chatTokens)) {
-          if (
-            isRecord(tok) &&
-            typeof tok.accessToken === 'string' &&
-            typeof tok.refreshToken === 'string' &&
-            typeof tok.expiresAt === 'number' &&
-            Number.isFinite(tok.expiresAt)
-          ) {
-            this.chatTokens.set(uid, {
-              accessToken: tok.accessToken,
-              refreshToken: tok.refreshToken,
-              expiresAt: tok.expiresAt,
-            });
+          const decrypted = this.decryptChatToken(uid, tok);
+          if (decrypted) {
+            this.chatTokens.set(uid, decrypted);
+          } else {
+            prunedUnreadableTokens = true;
           }
         }
       }
@@ -207,6 +291,9 @@ export class Store {
     } catch (err) {
       console.warn('[store] ошибка чтения сохранённого состояния:', err instanceof Error ? err.message : err);
     }
+    if (prunedUnreadableTokens) {
+      this.saveToDisk();
+    }
   }
 
   private saveToDisk(): void {
@@ -219,13 +306,17 @@ export class Store {
     for (const [uid, list] of this.userBadges) {
       if (list.length > 0) userBadges[uid] = list;
     }
+    const encryptedChatTokens: Record<string, EncryptedTokenEnvelope> = {};
+    for (const [uid, tok] of this.chatTokens) {
+      encryptedChatTokens[uid] = this.encryptChatToken(uid, tok);
+    }
     const payload: PersistedStoreState = {
       version: 1,
       users: [...this.users.values()],
       flags: [...this.flags.values()],
       settings: Object.fromEntries(this.settings),
       grants,
-      chatTokens: Object.fromEntries(this.chatTokens),
+      chatTokens: encryptedChatTokens,
       userColors: Object.fromEntries(this.userColors),
       userRoles: Object.fromEntries(this.userRoles),
       userBadges,
@@ -374,7 +465,8 @@ export class Store {
   }
 
   getChatToken(userId: string): TwitchChatTokenRecord | null {
-    return this.chatTokens.get(userId) ?? null;
+    const tok = this.chatTokens.get(userId);
+    return tok ? { ...tok } : null;
   }
 
   setChatToken(userId: string, token: TwitchChatTokenRecord): void {
