@@ -1,6 +1,6 @@
 import { Container, Point, RenderLayer, Sprite, Texture } from 'pixi.js';
 import {
-  isManualAnim,
+  expressionForAnim,
   resolveSkinSlotsOrdered,
   sampleBoneTrack,
   type AnimName,
@@ -170,11 +170,8 @@ export class SkeletalActor {
       ((this.oneShotAnim === 'hit' && this.oneShotTime < 0.26) ||
         (this.oneShotAnim === null && this.baseAnim === 'hit' && (this.baseTime % 0.6) < 0.26));
     const activeAnim = this.oneShotAnim ?? this.baseAnim;
-    const expression: ExpressionPartName | null = this.ko
-      ? 'head_sleep'
-      : isManualAnim(activeAnim)
-        ? `head_${activeAnim}`
-        : null;
+    const action = this.ko ? 'sleep' : expressionForAnim(activeAnim);
+    const expression: ExpressionPartName | null = action ? `head_${action}` : null;
     const isSleeping = this.ko || activeAnim === 'sleep';
     const showBlink = forceBlinkOverride ?? (!this.blinkOpen || isHitWince || isSleeping);
 
@@ -319,7 +316,7 @@ export class SkeletalActor {
       container.scale.set(pose.sx, pose.sy);
     }
 
-    const action = this.ko ? 'sleep' : (this.skin && isManualAnim(activeAnim) ? activeAnim : null);
+    const action = this.ko ? 'sleep' : this.skin ? expressionForAnim(activeAnim) : null;
     this.actionEffects.update(action, dt, facingLeft, (origin) => {
       const bone = this.bones.get(origin.bone);
       if (!bone) return null;
@@ -403,7 +400,7 @@ export class SkeletalActor {
       container.scale.set(pose.sx, pose.sy);
     }
 
-    const action = this.skin && isManualAnim(anim) ? anim : null;
+    const action = this.skin ? expressionForAnim(anim) : null;
     this.actionEffects.update(action, opts?.actionDt ?? 0, Boolean(opts?.facingLeft), (origin) => {
       const bone = this.bones.get(origin.bone);
       return bone ? this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone) : null;

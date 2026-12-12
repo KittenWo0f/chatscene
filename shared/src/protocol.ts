@@ -23,6 +23,7 @@ export type AnimName =
   | 'hit'
   | 'wave'
   | 'dance'
+  | DanceStyle
   | 'sad'
   | 'laugh'
   | 'cheer'
@@ -31,12 +32,31 @@ export type AnimName =
   | 'love'
   | 'panic';
 
+const DANCE_STYLES = ['danceShuffle', 'danceDisco', 'danceRobot', 'danceGabber', 'danceDnb', 'danceTecktonik'] as const;
+type DanceStyle = (typeof DANCE_STYLES)[number];
+
 /** Анимации, доступные для запуска вручную из меню анимаций. */
-export const MANUAL_ANIMS = ['wave', 'dance', 'sad', 'laugh', 'cheer', 'angry', 'sleep', 'love', 'panic'] as const;
+export const MANUAL_ANIMS = ['wave', 'dance', ...DANCE_STYLES, 'sad', 'laugh', 'cheer', 'angry', 'sleep', 'love', 'panic'] as const;
 export type ManualAnimName = (typeof MANUAL_ANIMS)[number];
 
 export function isManualAnim(v: unknown): v is ManualAnimName {
   return typeof v === 'string' && (MANUAL_ANIMS as readonly string[]).includes(v);
+}
+
+export type ExpressionAnimName = Exclude<ManualAnimName, DanceStyle>;
+
+export function expressionForAnim(anim: AnimName): ExpressionAnimName | null {
+  switch (anim) {
+    case 'danceShuffle':
+    case 'danceDisco':
+    case 'danceRobot':
+    case 'danceGabber':
+    case 'danceDnb':
+    case 'danceTecktonik':
+      return 'dance';
+    default:
+      return isManualAnim(anim) ? anim : null;
+  }
 }
 
 /** Максимальная дальность броска снежка в координатах локации. */

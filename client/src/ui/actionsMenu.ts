@@ -1,4 +1,5 @@
 import type { ManualAnimName } from '@chatscene/shared';
+import { DANCE_MENU_ITEMS } from '../danceStyles.js';
 import { uiButton } from './icons.js';
 
 const ANIM_MENU_ITEMS: ReadonlyArray<{ anim: ManualAnimName; emoji: string; label: string }> = [
@@ -27,6 +28,7 @@ export class ActionsMenuController {
   private snowballsEnabled = false;
   private snowballMode = false;
   private actionsMenuOpen = false;
+  private danceMenuOpen = false;
   private beerHeld = false;
   private beerBusy = false;
   private selfKo = false;
@@ -165,6 +167,7 @@ export class ActionsMenuController {
   }
 
   render(): void {
+    if (!this.actionsMenuOpen) this.danceMenuOpen = false;
     const authed = this.opt.isAuthenticated();
     this.opt.root.replaceChildren();
     this.snowChargeWrapEl = null;
@@ -249,7 +252,14 @@ export class ActionsMenuController {
       head.className = 'cs-anim-menu-head';
       const title = document.createElement('span');
       title.className = 'cs-anim-menu-title';
-      title.textContent = 'Анимации';
+      title.textContent = this.danceMenuOpen ? 'Танец' : 'Анимации';
+      if (this.danceMenuOpen) {
+        const back = uiButton('← Назад', () => {
+          this.danceMenuOpen = false;
+          this.render();
+        }, 'ghost', true);
+        head.appendChild(back);
+      }
 
       const stopBtn = uiButton('Сбросить', () => {
         if (this.selfKo) return;
@@ -262,8 +272,8 @@ export class ActionsMenuController {
       head.append(title, stopBtn);
 
       const grid = document.createElement('div');
-      grid.className = 'cs-anim-grid';
-      for (const item of ANIM_MENU_ITEMS) {
+      grid.className = this.danceMenuOpen ? 'cs-anim-grid cs-anim-grid-dance' : 'cs-anim-grid';
+      for (const item of this.danceMenuOpen ? DANCE_MENU_ITEMS : ANIM_MENU_ITEMS) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'cs-anim-item';
@@ -277,13 +287,18 @@ export class ActionsMenuController {
         b.append(em, lbl);
         b.onclick = () => {
           if (this.selfKo) return;
+          if (item.anim === 'dance') {
+            this.danceMenuOpen = true;
+            this.render();
+            return;
+          }
           const next = this.selfAnim === item.anim ? 'idle' : item.anim;
           this.actionsMenuOpen = false;
           this.setSelfAnim(next === 'idle' ? null : next);
           this.opt.onPlayAnim(next);
           this.render();
         };
-        this.animMenuBtns.set(item.anim, b);
+        if (item.anim !== 'dance') this.animMenuBtns.set(item.anim, b);
         grid.appendChild(b);
       }
 

@@ -1,3 +1,4 @@
+import { DANCE_MENU_ITEMS } from '../danceStyles.js';
 import {
   ALL_SKIN_PART_NAMES,
   SKIN_PART_META,
@@ -31,6 +32,7 @@ const ALL_ANIM_OPTIONS: ReadonlyArray<{ id: AnimName; label: string }> = [
   { id: 'hit', label: 'Попадание (hit)' },
   { id: 'wave', label: 'Помахать (wave)' },
   { id: 'dance', label: 'Танец (dance)' },
+  ...DANCE_MENU_ITEMS.map(({ anim, label }) => ({ id: anim, label })),
   { id: 'sad', label: 'Грусть (sad)' },
   { id: 'laugh', label: 'Смех (laugh)' },
   { id: 'cheer', label: 'Радость (cheer)' },

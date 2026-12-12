@@ -1,5 +1,5 @@
 import { Container, Graphics, GraphicsContext } from 'pixi.js';
-import type { ManualAnimName, Vec2 } from '@chatscene/shared';
+import type { ExpressionAnimName, Vec2 } from '@chatscene/shared';
 
 const SHAPES = {
   spark: ['..#..', '..#..', '##+##', '..#..', '..#..'],
@@ -32,7 +32,7 @@ interface Effect {
   sway?: number;
 }
 
-const EFFECTS: Record<ManualAnimName, Effect> = {
+const EFFECTS: Record<ExpressionAnimName, Effect> = {
   wave: {
     shape: 'spark', every: 0.18, life: 0.50, colors: [0xffdb73, 0x9dece5],
     origins: [{ bone: 'armR', x: 2, y: 18 }],
@@ -131,12 +131,12 @@ function makeGlyph(shape: Shape, color: number): Graphics {
 export class ActionEffects {
   readonly root = new Container({ eventMode: 'none' });
 
-  private action: ManualAnimName | null = null;
+  private action: ExpressionAnimName | null = null;
   private untilEmit = 0;
   private emission = 0;
   private readonly particles: Particle[] = [];
 
-  update(action: ManualAnimName | null, dt: number, facingLeft: boolean, resolveOrigin: (origin: Origin) => Vec2 | null): void {
+  update(action: ExpressionAnimName | null, dt: number, facingLeft: boolean, resolveOrigin: (origin: Origin) => Vec2 | null): void {
     if (action !== this.action) {
       this.action = action;
       this.untilEmit = 0;
