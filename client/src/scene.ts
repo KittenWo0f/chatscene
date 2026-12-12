@@ -245,6 +245,7 @@ export class Scene {
   private filter: ((c: CharacterView) => boolean) | null = null;
   private lastSnapshot: CharacterView[] = [];
   private suppressTapUntil = 0;
+  private suppressContextMenuUntil = 0;
   private skeleton: SkeletonData | null = null;
 
   private constructor(private readonly app: Application, host: HTMLElement, proxyBase: string) {
@@ -358,9 +359,19 @@ export class Scene {
       };
     };
 
-    canvas.addEventListener('contextmenu', (e) => {
-      if (this.move || this.snowballMode || this.pick) e.preventDefault();
-    });
+    window.addEventListener(
+      'contextmenu',
+      (e) => {
+        const shouldSuppress =
+          performance.now() < this.suppressContextMenuUntil ||
+          (e.target === canvas && Boolean(this.move || this.snowballMode || this.pick));
+        if (shouldSuppress) {
+          this.suppressContextMenuUntil = 0;
+          e.preventDefault();
+        }
+      },
+      { capture: true },
+    );
 
     canvas.addEventListener('pointermove', (e) => {
       const rect = canvas.getBoundingClientRect();
@@ -416,6 +427,9 @@ export class Scene {
     });
 
     canvas.addEventListener('pointerdown', (e) => {
+      if ((this.move || this.snowballMode || this.pick) && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
+        this.suppressContextMenuUntil = performance.now() + 600;
+      }
       active.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (active.size === 1) {
         panMoved = false;
@@ -443,7 +457,10 @@ export class Scene {
     });
 
     const endPtr = (e: PointerEvent): void => {
-      active.delete(e.pointerId);
+      const hadPointer = active.delete(e.pointerId);
+      if (hadPointer && (this.move || this.snowballMode || this.pick) && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
+        this.suppressContextMenuUntil = performance.now() + 600;
+      }
       clearLongPress();
       if (panMoved) this.suppressTapUntil = performance.now() + 180;
       if (active.size < 2) {
@@ -782,6 +799,7 @@ export class Scene {
           if (this.snowballMode && this.isSnowballLocation()) return;
           if (e.button === 2) {
             if (!this.pick || id === this.selfId) return;
+            this.suppressContextMenuUntil = performance.now() + 600;
             e.stopPropagation();
             this.pick(id, this.nodes.get(id)?.name.text ?? id);
             return;
