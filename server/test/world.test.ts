@@ -56,6 +56,58 @@ describe('присутствие', () => {
   });
 });
 
+describe('пауза автоматического движения после действий', () => {
+  const player = { userId: '1', login: 'user1', displayName: 'User1' };
+
+  it('останавливает автоматическую ходьбу на время анимации и на 30 секунд после неё', () => {
+    const w = makeWorld();
+    say(w, '1', 'привет', 0);
+    w.tick(0);
+    const now = run(w, 0, 400);
+    const { x, y } = w.snapshot()[0]!;
+    expect(w.snapshot()[0]!.a).toBe('walk');
+
+    w.playAnimation({ ...player, anim: 'dance', now });
+    let t = run(w, now, 4000);
+    expect(w.snapshot()[0]).toMatchObject({ x, y, a: 'dance' });
+    t = run(w, t, 33_800);
+    expect(w.snapshot()[0]).toMatchObject({ x, y, a: 'idle' });
+
+    run(w, t, 400);
+    expect(w.snapshot()[0]?.a).toBe('walk');
+  });
+
+  it('продлевает паузу после нового действия', () => {
+    const w = makeWorld({ location: { ...town, enableSnowballs: true } });
+    w.useBeer({ ...player, now: 0 }, { kind: 'hold', hold: true });
+    w.tick(0);
+    const { x, y } = w.snapshot()[0]!;
+    const now = run(w, 0, 20_000);
+    w.throwSnowball({ ...player, x: x + 40, y, now });
+
+    const t = run(w, now, 29_800);
+    expect(w.snapshot()[0]).toMatchObject({ x, y, a: 'idle' });
+    run(w, t, 400);
+    expect(w.snapshot()[0]?.a).toBe('walk');
+  });
+
+  it('не блокирует клик для ходьбы и WASD во время паузы', () => {
+    const w = makeWorld();
+    w.playAnimation({ ...player, anim: 'dance', now: 0 });
+    w.tick(0);
+    const { x, y } = town.entrance;
+
+    w.moveCharacter({ ...player, x: x + 80, y, now: 0 });
+    const now = run(w, 0, 200);
+    const afterClick = w.snapshot()[0]!.x;
+    expect(afterClick).toBeGreaterThan(x);
+
+    w.moveCharacterInDirection({ ...player, x: -1, y: 0, now });
+    run(w, now, 200);
+    expect(w.snapshot()[0]!.x).toBeLessThan(afterClick);
+  });
+});
+
 describe('облачка', () => {
   it('очередь: сообщения показываются по очереди, потом исчезают', () => {
     const w = makeWorld();

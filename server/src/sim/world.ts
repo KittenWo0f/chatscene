@@ -137,6 +137,7 @@ interface Character {
   idleSpot: Vec2;
   manualTarget: Vec2 | null;
   manualUntil: number;
+  autoMoveAfter: number;
   direction: Vec2 | null;
   groupId: string | null;
   bubble: { text: string; emotes: BubbleEmote[]; endsAt: number } | null;
@@ -158,6 +159,7 @@ const MAX_QUEUE = 3;
 const EMOTE_ANIM_MIN_MS = 3500;
 const EMOTE_ANIM_MAX_WAIT_MS = 12_000;
 const MANUAL_ANIM_MS = 8000;
+const ACTION_AUTO_MOVE_PAUSE_MS = 30_000;
 
 /**
  * Состояние сцены. Не знает про сеть и реальное время: время передаётся аргументами,
@@ -201,6 +203,7 @@ export class World {
       c.groupId = null;
       c.manualTarget = null;
       c.manualUntil = 0;
+      c.autoMoveAfter = 0;
       c.direction = null;
       c.beer = null;
       c.emoteAnim = null;
@@ -426,6 +429,7 @@ export class World {
     if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
+    this.pauseAutoMovement(ch, input.now);
     ch.facing = this.snowballSim.throwFrom(
       ch.id,
       ch.pos.x,
@@ -461,6 +465,8 @@ export class World {
     if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
+    const animationDuration = input.anim === 'idle' ? 0 : MANUAL_ANIM_MS;
+    this.pauseAutoMovement(ch, input.now + animationDuration);
     if (input.anim === 'idle') {
       ch.emoteAnim = null;
       return;
@@ -473,6 +479,7 @@ export class World {
       const ch = action.hold ? this.characterForControl(input) : this.chars.get(input.userId);
       if (!ch || ch.leaving || ch.beer?.toast || ch.koUntil !== null) return;
       ch.beer = action.hold ? { toast: null } : null;
+      this.pauseAutoMovement(ch, input.now);
       ch.lastSeen = input.now;
       return;
     }
@@ -511,6 +518,7 @@ export class World {
     ch.facing = facing;
     ch.emoteAnim = null;
     ch.lastSeen = toast.startedAt;
+    this.pauseAutoMovement(ch, toast.startedAt + BEER_TOAST_MS);
   }
 
   private clearBeer(ch: Character): void {
@@ -574,7 +582,7 @@ export class World {
       if (ch.koUntil !== null) {
         ch.moving = false;
       } else if (!ch.beer?.toast) {
-        this.move(ch, dt);
+        this.move(ch, dt, now);
       }
       this.updateBubble(ch, now);
       this.updateEmoteAnim(ch, dt, now);
@@ -700,6 +708,7 @@ export class World {
       idleSpot: { x: 0, y: 0 },
       manualTarget: null,
       manualUntil: 0,
+      autoMoveAfter: 0,
       direction: null,
       groupId: null,
       bubble: null,
@@ -882,7 +891,15 @@ export class World {
     return ch.idleSpot;
   }
 
-  private move(ch: Character, dt: number): void {
+  private pauseAutoMovement(ch: Character, actionEndsAt: number): void {
+    ch.autoMoveAfter = Math.max(ch.autoMoveAfter, actionEndsAt + ACTION_AUTO_MOVE_PAUSE_MS);
+  }
+
+  private move(ch: Character, dt: number, now: number): void {
+    if (!ch.leaving && !ch.direction && ch.manualTarget === null && now < ch.autoMoveAfter) {
+      ch.moving = false;
+      return;
+    }
     const distance = this.opt.walkSpeed * dt;
     const res = ch.direction
       ? stepInDirection(this.opt.location, ch.pos, ch.direction, distance)
