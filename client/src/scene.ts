@@ -248,7 +248,7 @@ export class Scene {
   private suppressContextMenuUntil = 0;
   private skeleton: SkeletonData | null = null;
 
-  private constructor(private readonly app: Application, host: HTMLElement, proxyBase: string) {
+  private constructor(private readonly app: Application, private readonly host: HTMLElement, proxyBase: string) {
     this.world.sortableChildren = true;
     this.overlay.sortableChildren = true;
     this.overlay.eventMode = 'none';
@@ -359,13 +359,14 @@ export class Scene {
       };
     };
 
+    const preventSceneMenu = (e: Event): void => e.preventDefault();
+    this.host.addEventListener('contextmenu', preventSceneMenu);
+    canvas.addEventListener('contextmenu', preventSceneMenu);
     window.addEventListener(
       'contextmenu',
       (e) => {
-        const shouldSuppress =
-          performance.now() < this.suppressContextMenuUntil ||
-          (e.target === canvas && Boolean(this.move || this.snowballMode || this.pick));
-        if (shouldSuppress) {
+        const onScene = e.target instanceof Node && this.host.contains(e.target);
+        if (onScene || performance.now() < this.suppressContextMenuUntil) {
           this.suppressContextMenuUntil = 0;
           e.preventDefault();
         }
@@ -427,8 +428,8 @@ export class Scene {
     });
 
     canvas.addEventListener('pointerdown', (e) => {
-      if ((this.move || this.snowballMode || this.pick) && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
-        this.suppressContextMenuUntil = performance.now() + 600;
+      if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+        this.suppressContextMenuUntil = performance.now() + 800;
       }
       active.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (active.size === 1) {
@@ -458,8 +459,8 @@ export class Scene {
 
     const endPtr = (e: PointerEvent): void => {
       const hadPointer = active.delete(e.pointerId);
-      if (hadPointer && (this.move || this.snowballMode || this.pick) && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
-        this.suppressContextMenuUntil = performance.now() + 600;
+      if (hadPointer && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
+        this.suppressContextMenuUntil = performance.now() + 800;
       }
       clearLongPress();
       if (panMoved) this.suppressTapUntil = performance.now() + 180;
