@@ -1487,6 +1487,10 @@ export class Panel {
     this.actionsMenu.setSelfAnim(anim);
   }
 
+  setSelfKo(ko: boolean): void {
+    this.actionsMenu.setSelfKo(ko);
+  }
+
   private render(): void {
     this.actionsMenu.render();
     this.renderHud();

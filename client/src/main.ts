@@ -99,6 +99,7 @@ async function main(): Promise<void> {
       clearToken();
       selfUser = null;
       panel.setSelfAnim(null);
+      panel.setSelfKo(false);
       panel.setMe(null);
       scene.setSelfId(null);
       scene.setSnowballHandler(null);
@@ -195,17 +196,20 @@ async function main(): Promise<void> {
   }).catch(() => undefined);
 
   syncBlacklist();
-  scene.setPickHandler((id, name) => {
+  scene.setBeerPickHandler((id) => {
     const self = latestCharacters.find((c) => c.id === selfUser?.userId);
     const other = latestCharacters.find((c) => c.id === id);
-    if (self?.beer === 'held' && other?.beer === 'held') {
+    if (self?.beer === 'held' && other?.beer === 'held' && !self.ko && !other.ko) {
       if (Math.hypot(self.x - other.x, self.y - other.y) <= BEER_TOAST_RANGE) {
         conn?.send({ type: 'beer', action: { kind: 'toast', targetId: id } });
       } else {
         showNote('Подойди ближе, чтобы чокнуться', 2500);
       }
-      return;
+      return true;
     }
+    return false;
+  });
+  scene.setPickHandler((id, name) => {
     panel.pickCharacter(latestById.get(id) ?? { id, name });
   });
   scene.setSnowballCooldownHandler((ms) => panel.triggerSnowballCooldown(ms));
@@ -219,6 +223,7 @@ async function main(): Promise<void> {
       } else {
         selfUser = null;
         panel.setSelfAnim(null);
+        panel.setSelfKo(false);
         panel.setMe(null);
         panel.setAdminState(null);
         scene.setSelfId(null);
@@ -291,6 +296,7 @@ async function main(): Promise<void> {
           : null;
         panel.setSelfAnim(selfAnim);
         panel.setSelfBeer(selfChar?.beer !== undefined, typeof selfChar?.beer === 'object');
+        panel.setSelfKo(Boolean(selfChar?.ko));
         panel.setSceneUsers(latestSceneUsers);
         scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman, msg.snowmen);
       } else if (msg.type === 'me') {
@@ -330,6 +336,7 @@ async function main(): Promise<void> {
           clearToken(); // токен просрочен или недействителен
           selfUser = null;
           panel.setSelfAnim(null);
+          panel.setSelfKo(false);
           panel.setMe(null);
           scene.setSelfId(null);
           scene.setMoveHandler(null);
