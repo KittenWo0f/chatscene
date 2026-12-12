@@ -1,4 +1,4 @@
-import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
+import { Application, Assets, Container, Graphics, Rectangle, RenderLayer, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import {
   BUILTIN_SCENES,
   CHARACTER_MAX_HP,
@@ -206,6 +206,7 @@ class CharacterNode {
 
 export class Scene {
   private readonly world = new Container();
+  private readonly nameLayer = new RenderLayer({ sortableChildren: true });
   private readonly overlay = new Container();
   private readonly nodes = new Map<string, CharacterNode>();
   private readonly snowballs: SnowballController;
@@ -253,6 +254,9 @@ export class Scene {
     this.overlay.sortableChildren = true;
     this.overlay.eventMode = 'none';
     this.sceneRenderer = new SceneRenderer(this.world, proxyBase, { ySortAssets: true });
+    // Подписи остаются в экранных координатах, но рисуются сразу после фона.
+    this.nameLayer.zIndex = this.sceneRenderer.getBackgroundContainer().zIndex + 1;
+    this.world.addChild(this.nameLayer);
     this.snowballs = new SnowballController(this.world);
 
     app.stage.addChild(this.world, this.overlay);
@@ -817,6 +821,7 @@ export class Scene {
         });
         this.world.addChild(n.body);
         this.overlay.addChild(n.nameBox, n.hpBar, n.bubble.container);
+        this.nameLayer.attach(n.nameBox);
       }
       n.setName(c.name, ensureReadableColor(c.c, '#ffffff'));
       n.setRole(c.role ?? null);
