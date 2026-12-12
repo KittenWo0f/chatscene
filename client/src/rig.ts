@@ -157,10 +157,9 @@ export class SkeletalActor {
     ordered.forEach((s, idx) => {
       const sprite = this.slots.get(s.name);
       if (sprite) sprite.zIndex = idx * 10;
-      if (s.name === 'armR') {
-        this.beer.root.zIndex = idx * 10 + 1;
-      }
     });
+    // Кружка должна быть поверх головы и аксессуаров, иначе во время питья она уходит за голову.
+    this.beer.root.zIndex = ordered.length * 10;
     this.slotLayer.sortRenderLayerChildren();
   }
 
