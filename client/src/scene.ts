@@ -22,6 +22,7 @@ import {
 } from '@chatscene/shared';
 import { SkeletalActor } from './rig.js';
 import { getRoleTextures } from './roleBadges.js';
+import { preloadBuiltinAssetArt } from './scene/assetTextures.js';
 import { BubbleView } from './scene/bubble.js';
 import { setEmoteProxyBase } from './scene/emotes.js';
 import { SceneRenderer } from './scene/renderer.js';
@@ -286,7 +287,10 @@ export class Scene {
     setEmoteProxyBase(proxyBase);
     setSkinApiBase(proxyBase);
     const app = new Application();
-    await app.init({ resizeTo: host, background: 0x14161a, antialias: false, autoDensity: true, resolution: window.devicePixelRatio || 1 });
+    await Promise.all([
+      app.init({ resizeTo: host, background: 0x14161a, antialias: false, autoDensity: true, resolution: window.devicePixelRatio || 1 }),
+      preloadBuiltinAssetArt(),
+    ]);
     app.canvas.style.display = 'block';
     app.canvas.style.width = '100%';
     app.canvas.style.height = '100%';
