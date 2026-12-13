@@ -23,7 +23,7 @@ export interface SceneUserInfo {
   badges?: ChatBadge[];
 }
 
-export type ModalKind = 'login' | 'skins' | 'blacklist' | 'feedback' | 'admin' | 'character' | 'image' | null;
+export type ModalKind = 'login' | 'skins' | 'blacklist' | 'feedback' | 'about' | 'admin' | 'character' | 'image' | null;
 
 export interface ModalContext {
   me: MeMessage | null;
@@ -171,7 +171,11 @@ function buildLoginModal(modal: HTMLElement, ctx: ModalContext): void {
   txt.textContent = 'Разрешить отправку сообщений в чат Twitch с сайта';
   lbl.append(cb, txt);
 
-  body.append(desc, lbl);
+  const authHint = document.createElement('p');
+  authHint.className = 'cs-hint';
+  authHint.textContent = 'Авторизация проходит на официальном сайте Twitch (id.twitch.tv) — пароль не запрашивается и не передаётся этому сайту.';
+
+  body.append(desc, lbl, authHint);
 
   const footer = document.createElement('div');
   footer.className = 'cs-modal-footer';
@@ -179,6 +183,83 @@ function buildLoginModal(modal: HTMLElement, ctx: ModalContext): void {
     uiButton('Отмена', ctx.onClose, 'ghost'),
     uiButton('Войти через Twitch', () => ctx.onLogin(ctx.wantChat), 'primary'),
   );
+
+  modal.append(body, footer);
+}
+
+function makeAboutItem(title: string, text: string): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = 'cs-about-item';
+  const strong = document.createElement('strong');
+  strong.textContent = title;
+  li.append(strong, document.createTextNode(` ${text}`));
+  return li;
+}
+
+function buildAboutModal(modal: HTMLElement, ctx: ModalContext): void {
+  modal.appendChild(buildModalHeader('О сайте', ctx.onClose, 'Чат на площади'));
+
+  const body = document.createElement('div');
+  body.className = 'cs-modal-body';
+
+  const introSec = document.createElement('div');
+  introSec.className = 'cs-section';
+  const lead = document.createElement('p');
+  lead.className = 'cs-about-text';
+  lead.textContent =
+    '«Чат на площади» — интерактивная 2D-сцена для зрителей стрима, где участники чата отображаются в виде персонажей, общаются и взаимодействуют друг с другом.';
+  const disclaimer = document.createElement('p');
+  disclaimer.className = 'cs-about-note';
+  disclaimer.textContent =
+    'Это независимый фанатский проект для визуализации чата. Сайт не является официальным сервисом Twitch и не связан с Twitch Interactive, Inc.';
+  introSec.append(lead, disclaimer);
+
+  const authSec = document.createElement('div');
+  authSec.className = 'cs-section';
+  const authLabel = document.createElement('div');
+  authLabel.className = 'cs-label';
+  authLabel.textContent = 'Авторизация и безопасность данных';
+  const authList = document.createElement('ul');
+  authList.className = 'cs-about-list';
+  authList.append(
+    makeAboutItem(
+      'Официальный Twitch OAuth:',
+      'вход происходит на стороне id.twitch.tv. Сайт никогда не запрашивает, не видит и не хранит ваш пароль от Twitch.',
+    ),
+    makeAboutItem(
+      'Минимальные разрешения:',
+      'при обычном входе передаются только ваш ID и ник. Разрешение писать в чат Twitch с сайта запрашивается отдельно и только по вашему желанию.',
+    ),
+    makeAboutItem(
+      'Шифрование токенов на сервере:',
+      'если вы разрешили отправку сообщений в чат, токен Twitch остаётся только на сервере, шифруется алгоритмом AES-256-GCM с привязкой к вашему ID пользователя и никогда не передаётся в браузер. В браузере хранится только подписанный сессионный пропуск приложения.',
+    ),
+    makeAboutItem(
+      'Выход и удаление:',
+      'при нажатии «Выйти из аккаунта» активная сессия и серверный токен чата немедленно удаляются.',
+    ),
+  );
+  authSec.append(authLabel, authList);
+
+  const controlsSec = document.createElement('div');
+  controlsSec.className = 'cs-section';
+  const controlsLabel = document.createElement('div');
+  controlsLabel.className = 'cs-label';
+  controlsLabel.textContent = 'Управление на сцене';
+  const controlsList = document.createElement('ul');
+  controlsList.className = 'cs-about-list';
+  controlsList.append(
+    makeAboutItem('Перемещение:', 'левый клик по сцене или клавиши WASD.'),
+    makeAboutItem('Профиль пользователя:', 'правый клик по персонажу открывает его карточку, упоминание и чёрный список.'),
+    makeAboutItem('Действия:', 'анимации, кружка и снежки доступны в меню действий внизу справа после входа.'),
+  );
+  controlsSec.append(controlsLabel, controlsList);
+
+  body.append(introSec, authSec, controlsSec);
+
+  const footer = document.createElement('div');
+  footer.className = 'cs-modal-footer';
+  footer.append(uiButton('Закрыть', ctx.onClose, 'primary'));
 
   modal.append(body, footer);
 }
@@ -939,6 +1020,7 @@ export function renderModalContent(kind: Exclude<ModalKind, null>, modal: HTMLEl
   else if (kind === 'skins') buildSkinsModal(modal, ctx);
   else if (kind === 'blacklist') buildBlacklistModal(modal, ctx);
   else if (kind === 'feedback') buildFeedbackModal(modal, ctx);
+  else if (kind === 'about') buildAboutModal(modal, ctx);
   else if (kind === 'character') buildCharacterModal(modal, ctx);
   else if (kind === 'admin') buildAdminModal(modal, ctx);
   else if (kind === 'image') buildImageModal(modal, ctx);

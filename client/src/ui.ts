@@ -1663,6 +1663,7 @@ export class Panel {
       }),
     );
     list.appendChild(this.menuItem('Обратная связь', () => this.openModal('feedback')));
+    list.appendChild(this.menuItem('О сайте', () => this.openModal('about')));
     if (this.me && !this.me.canChat) {
       list.appendChild(
         this.menuItem('Включить чат Twitch', () => {

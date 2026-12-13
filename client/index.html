@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Чат на площади</title>
+    <meta
+      name="description"
+      content="Чат на площади — независимая интерактивная 2D-сцена для визуализации чата Twitch. Не аффилирована с Twitch Interactive, Inc. Вход выполняется через официальный Twitch OAuth без передачи пароля."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Чат на площади" />
+    <meta
+      property="og:description"
+      content="Интерактивная 2D-сцена для зрителей стрима: персонажи, чат, эмоции и мини-игры. Независимый фанатский проект с официальным входом через Twitch OAuth."
+    />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1984,6 +1994,77 @@
         flex-shrink: 0;
       }
 
+      .cs-about-text {
+        margin: 0;
+        font: 400 13.5px/1.5 var(--cs-font);
+        color: var(--cs-text);
+      }
+
+      .cs-about-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .cs-about-item {
+        padding: 9px 12px;
+        border-radius: 8px;
+        background: var(--cs-surface);
+        border: 1px solid var(--cs-border);
+        font: 400 13px/1.45 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
+      .cs-about-item strong {
+        color: var(--cs-text);
+        font-weight: 600;
+      }
+
+      .cs-about-note {
+        margin: 0;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: rgba(145, 70, 255, 0.1);
+        border: 1px solid rgba(145, 70, 255, 0.28);
+        font: 400 12.5px/1.45 var(--cs-font);
+        color: var(--cs-text);
+      }
+
+      .cs-noscript {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: var(--cs-canvas);
+        color: var(--cs-text);
+        z-index: 9999;
+      }
+
+      .cs-noscript-card {
+        max-width: 520px;
+        padding: 20px 22px;
+        border-radius: 12px;
+        background: var(--cs-window);
+        border: 1px solid var(--cs-border-strong);
+        box-shadow: var(--cs-shadow);
+      }
+
+      .cs-noscript-card h1 {
+        margin: 0 0 8px;
+        font: 700 18px/1.3 var(--cs-font);
+      }
+
+      .cs-noscript-card p {
+        margin: 8px 0 0;
+        font: 400 13.5px/1.5 var(--cs-font);
+        color: var(--cs-text-muted);
+      }
+
       /* Превью персонажа в окне «О пользователе» */
       .cs-char-preview {
         display: flex;
@@ -3767,6 +3848,22 @@
   <body>
     <div id="app"></div>
     <div id="status">Подключение…</div>
+    <noscript>
+      <div class="cs-noscript">
+        <div class="cs-noscript-card">
+          <h1>Чат на площади</h1>
+          <p>
+            Независимая интерактивная 2D-сцена для визуализации чата Twitch: участники стрима отображаются на сцене в виде
+            персонажей, общаются в чате и взаимодействуют друг с другом.
+          </p>
+          <p>
+            Проект не является официальным сервисом Twitch и не связан с Twitch Interactive, Inc. Авторизация выполняется
+            исключительно через официальный Twitch OAuth (id.twitch.tv) без ввода пароля на этом сайте. Для работы сцены
+            необходимо включить JavaScript.
+          </p>
+        </div>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
