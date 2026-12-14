@@ -1,4 +1,4 @@
-import { SNOWBALL_COOLDOWN_MS, personalSkinFor, type AdminAction, type AdminStateMessage, type AdminTarget, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
+import { BLACKLIST_LIMIT, SNOWBALL_COOLDOWN_MS, blacklistKey, matchesBlacklist, normalizeHandle, personalSkinFor, type BlacklistAction, type BlacklistTarget, type AdminAction, type AdminStateMessage, type AdminTarget, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -66,6 +66,7 @@ export class ClientHandler {
   private readonly chatBuckets = new Map<string, Bucket>();
   private readonly userFeedbackBuckets = new Map<string, Bucket>();
   private readonly guestFeedbackBuckets = new WeakMap<Conn, Bucket>();
+  private readonly blacklistBuckets = new WeakMap<Conn, Bucket>();
   private readonly adminConns = new Set<Conn>();
   private readonly authedConns = new Set<Conn>();
 
@@ -91,6 +92,7 @@ export class ClientHandler {
   private me(c: Conn): MeMessage {
     const s = c.session!;
     const admin = this.d.adminIds.has(s.userId);
+    const blacklist = this.d.store.getBlacklist(s.userId);
     return {
       type: 'me',
       userId: s.userId,
@@ -99,8 +101,69 @@ export class ClientHandler {
       skin: this.d.store.getSkin(s.userId) ?? this.lookupPersonalSkin(s.login),
       skins: selectableFor(this.catalog(), this.d.store.grantedSkins(s.userId), admin),
       admin,
+      blacklist: blacklist.entries,
+      blacklistImported: blacklist.imported,
       canChat: Boolean(this.d.sendChat && this.d.store.getChatToken(s.userId)),
     };
+  }
+
+  private updateBlacklist(c: Conn, action: BlacklistAction, now: number): void {
+    const owner = c.session!;
+    let bucket = this.blacklistBuckets.get(c);
+    if (!bucket) {
+      bucket = createBucket(24, 4, now);
+      this.blacklistBuckets.set(c, bucket);
+    }
+    if (!tryConsume(bucket, now)) {
+      c.send({ type: 'error', code: 'forbidden', message: 'Слишком много изменений чёрного списка' });
+      return;
+    }
+
+    const current = this.d.store.getBlacklist(owner.userId);
+    let entries = [...current.entries];
+    let imported = current.imported;
+    let notice: string | undefined;
+    const add = (input: BlacklistTarget) => {
+      const login = normalizeHandle(input.name);
+      const known = input.id
+        ? this.d.scene?.find({ userId: input.id }) ?? this.d.store.findUserById(input.id)
+        : this.d.scene?.find({ login }) ?? this.d.store.findUserByLogin(login);
+      const target = known ? { id: known.id, name: known.name || input.name } : input;
+      if (target.id === owner.userId || (!target.id && (login === normalizeHandle(owner.login) || login === normalizeHandle(owner.name)))) {
+        return 'Нельзя добавить себя в чёрный список';
+      }
+      const index = entries.findIndex(entry => matchesBlacklist(entry, target));
+      if (index >= 0) {
+        const existing = entries[index]!;
+        if (target.id && !existing.id) entries[index] = { ...existing, ...target, key: blacklistKey(target) };
+        return `${target.name} уже в ЧС`;
+      }
+      if (entries.length >= BLACKLIST_LIMIT) return 'Чёрный список заполнен';
+      entries.unshift({ ...target, key: blacklistKey(target), addedAt: now });
+      return `${target.name} добавлен(а) в ЧС`;
+    };
+
+    if (action.kind === 'add') notice = add(action.target);
+    else if (action.kind === 'remove') {
+      const removed = entries.find(entry => entry.key === action.key);
+      entries = entries.filter(entry => entry.key !== action.key);
+      if (removed) notice = `${removed.name} убран(а) из ЧС`;
+    } else if (action.kind === 'clear') {
+      entries = [];
+      // Clearing on any device also closes the legacy import.
+      imported = true;
+      notice = 'Чёрный список очищен';
+    } else if (!imported) {
+      for (const target of action.targets) add(target);
+      imported = action.final;
+    }
+
+    this.d.store.saveBlacklist(owner.userId, entries, imported);
+    for (const conn of this.authedConns) {
+      if (conn.session?.userId === owner.userId) {
+        conn.send({ type: 'blacklistState', entries, imported, ...(c === conn && notice ? { notice } : {}) });
+      }
+    }
   }
 
   private adminState(): AdminStateMessage {
@@ -276,6 +339,7 @@ export class ClientHandler {
       return;
     }
     if (!c.session) return c.send({ type: 'error', code: 'auth', message: 'Требуется вход' });
+    if (msg.type === 'blacklist') return this.updateBlacklist(c, msg.action, now);
     if (msg.type === 'logout') {
       this.adminConns.delete(c);
       this.authedConns.delete(c);

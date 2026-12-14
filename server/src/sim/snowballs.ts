@@ -129,7 +129,12 @@ export class SnowballSim {
     return nextFacing;
   }
 
-  update(now: number, chars: Iterable<SnowballCharacterTarget>, onHit?: (hitId: string) => void): void {
+  update(
+    now: number,
+    chars: Iterable<SnowballCharacterTarget>,
+    onHit?: (hitId: string) => void,
+    canHit?: (fromId: string, targetId: string) => boolean,
+  ): void {
     this.splashes = this.splashes.filter((s) => s.endsAt > now);
     for (const sm of this.snowmen) {
       if (sm.breakingAt != null && now - sm.breakingAt >= SNOWMAN_RESET_MS) {
@@ -139,7 +144,7 @@ export class SnowballSim {
     }
     if (this.snowballs.length === 0) return;
 
-    const targets = [...chars];
+    const targets = [...chars].filter(c => !c.leaving && !c.ko);
     const remaining: Snowball[] = [];
     for (const b of this.snowballs) {
       const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
@@ -147,6 +152,7 @@ export class SnowballSim {
       let snowmanHit = false;
       let hit: { c: SnowballCharacterTarget; x: number; y: number } | null = null;
       if (u >= 0.12 && u >= uStart) {
+        const eligible = targets.filter(c => c.id !== b.fromId && (canHit?.(b.fromId, c.id) ?? true));
         const distance = Math.hypot(b.tx - b.sx, b.ty - b.sy);
         // Проверяем всю проекцию дуги, даже если за один тик снежок пролетел далеко.
         const steps = Math.max(4, Math.ceil(((u - uStart) * (distance + 88)) / 5));
@@ -154,8 +160,7 @@ export class SnowballSim {
           const su = uStart + ((u - uStart) * s) / steps;
           const bx = b.sx + (b.tx - b.sx) * su;
           const by = b.sy + (b.ty - b.sy) * su;
-          for (const c of targets) {
-            if (c.id === b.fromId || c.leaving || c.ko) continue;
+          for (const c of eligible) {
             if (Math.hypot(bx - c.pos.x, by - c.pos.y) <= 13) {
               hit = { c, x: bx, y: by };
               break;

@@ -1,40 +1,17 @@
-export interface BlacklistEntry {
-  key: string;
-  id?: string;
-  name: string;
-  addedAt: number;
-}
+import { blacklistKey, cleanDisplayName, matchesBlacklist, normalizeHandle, type BlacklistEntry } from '@chatscene/shared';
+export { normalizeHandle, type BlacklistEntry } from '@chatscene/shared';
 
 const STORAGE_KEY = 'chatscene.blacklist.v1';
 
-export function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, '').toLowerCase();
-}
-
-export function cleanDisplayName(raw: string): string {
-  return raw.trim().replace(/^@+/, '');
-}
-
 export class BlacklistStore {
   private entries: BlacklistEntry[] = [];
-  private blockedIds = new Set<string>();
-  private blockedNames = new Set<string>();
 
-  constructor(private readonly storageKey = STORAGE_KEY) {
+  constructor(private readonly storageKey: string | null = STORAGE_KEY) {
     this.load();
   }
 
-  private rebuildSets(): void {
-    this.blockedIds.clear();
-    this.blockedNames.clear();
-    for (const e of this.entries) {
-      if (e.id) this.blockedIds.add(e.id);
-      const norm = normalizeHandle(e.name);
-      if (norm) this.blockedNames.add(norm);
-    }
-  }
-
   private load(): void {
+    if (!this.storageKey) return;
     try {
       const raw = localStorage.getItem(this.storageKey);
       if (!raw) return;
@@ -55,13 +32,13 @@ export class BlacklistStore {
         });
       }
       this.entries = valid;
-      this.rebuildSets();
     } catch {
       /* localStorage может быть недоступен */
     }
   }
 
   private save(): void {
+    if (!this.storageKey) return;
     try {
       localStorage.setItem(this.storageKey, JSON.stringify(this.entries));
     } catch {
@@ -78,18 +55,11 @@ export class BlacklistStore {
   }
 
   isBlocked(target: { id?: string; name: string }): boolean {
-    if (target.id && this.blockedIds.has(target.id)) return true;
-    const norm = normalizeHandle(target.name);
-    return norm !== '' && this.blockedNames.has(norm);
+    return this.entries.some((entry) => matchesBlacklist(entry, target));
   }
 
-  findKey(target: { id?: string; name: string }): string | null {
-    const norm = normalizeHandle(target.name);
-    for (const e of this.entries) {
-      if (target.id && e.id === target.id) return e.key;
-      if (norm && normalizeHandle(e.name) === norm) return e.key;
-    }
-    return null;
+  replace(entries: readonly BlacklistEntry[]): void {
+    this.entries = [...entries];
   }
 
   add(target: { id?: string; name: string }): { added: boolean; entry?: BlacklistEntry } {
@@ -98,7 +68,7 @@ export class BlacklistStore {
     if (!norm) return { added: false };
 
     const existingIdx = this.entries.findIndex(
-      (e) => (target.id && e.id === target.id) || normalizeHandle(e.name) === norm,
+      (entry) => matchesBlacklist(entry, target),
     );
     if (existingIdx >= 0) {
       const existing = this.entries[existingIdx]!;
@@ -106,21 +76,19 @@ export class BlacklistStore {
       if (target.id && !existing.id) {
         const updated: BlacklistEntry = { ...existing, key: `id:${target.id}`, id: target.id, name };
         this.entries[existingIdx] = updated;
-        this.rebuildSets();
-        this.save();
+          this.save();
         return { added: false, entry: updated };
       }
       return { added: false, entry: existing };
     }
 
     const entry: BlacklistEntry = {
-      key: target.id ? `id:${target.id}` : `name:${norm}`,
+      key: blacklistKey(target),
       ...(target.id ? { id: target.id } : {}),
       name,
       addedAt: Date.now(),
     };
     this.entries.unshift(entry);
-    this.rebuildSets();
     this.save();
     return { added: true, entry };
   }
@@ -129,7 +97,6 @@ export class BlacklistStore {
     const next = this.entries.filter((e) => e.key !== key);
     if (next.length === this.entries.length) return false;
     this.entries = next;
-    this.rebuildSets();
     this.save();
     return true;
   }
@@ -137,7 +104,6 @@ export class BlacklistStore {
   clear(): boolean {
     if (this.entries.length === 0) return false;
     this.entries = [];
-    this.rebuildSets();
     this.save();
     return true;
   }

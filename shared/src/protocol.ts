@@ -1,3 +1,4 @@
+import { parseBlacklistAction, type BlacklistAction, type BlacklistEntry } from './blacklist.js';
 /**
  * Протокол обмена сервер → клиент по WebSocket.
  * Все сообщения — JSON; клиент ничего не отправляет на этапе 1
@@ -216,6 +217,8 @@ export interface MeMessage {
   admin: boolean;
   /** Разрешена ли отправка сообщений в чат Twitch с сайта. */
   canChat: boolean;
+  blacklist?: BlacklistEntry[];
+  blacklistImported?: boolean;
 }
 
 /** Результат административного действия. */
@@ -325,6 +328,7 @@ export type ServerMessage =
   | SnapshotMessage
   | ErrorMessage
   | MeMessage
+  | { type: 'blacklistState'; entries: BlacklistEntry[]; imported: boolean; notice?: string }
   | AdminResultMessage
   | FeedbackResultMessage
   | AdminStateMessage
@@ -360,6 +364,7 @@ export type ClientMessage =
   | { type: 'playAnim'; anim: ManualAnimName | 'idle' }
   | { type: 'beer'; action: BeerAction }
   | { type: 'logout' }
+  | { type: 'blacklist'; action: BlacklistAction }
   | { type: 'admin'; target: AdminTarget; action: AdminAction };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -436,6 +441,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     const a = action as { kind?: unknown; hold?: unknown; targetId?: unknown };
     if (a.kind === 'hold' && typeof a.hold === 'boolean') return { type: 'beer', action: { kind: 'hold', hold: a.hold } };
     if (a.kind === 'toast' && isSkinId(a.targetId)) return { type: 'beer', action: { kind: 'toast', targetId: a.targetId } };
+  }
+  if (m.type === 'blacklist') {
+    const action = parseBlacklistAction((data as { action?: unknown }).action);
+    return action ? { type: 'blacklist', action } : null;
   }
   if (m.type === 'logout') return { type: 'logout' };
   if (m.type === 'admin') {
@@ -661,7 +670,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   }
   if (typeof data !== 'object' || data === null) return null;
   const m = data as { type?: unknown; messages?: unknown; message?: unknown; emotes?: unknown; badges?: unknown };
-  if (m.type === 'hello' || m.type === 'sceneUpdated' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'adminResult' || m.type === 'feedbackResult' || m.type === 'adminState') {
+  if (m.type === 'hello' || m.type === 'sceneUpdated' || m.type === 'snapshot' || m.type === 'error' || m.type === 'me' || m.type === 'blacklistState' || m.type === 'adminResult' || m.type === 'feedbackResult' || m.type === 'adminState') {
     return data as ServerMessage;
   }
   if (m.type === 'chatMessage') {

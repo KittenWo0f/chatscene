@@ -1,5 +1,9 @@
 import {
   BEER_TOAST_RANGE,
+  BLACKLIST_IMPORT_BATCH,
+  BLACKLIST_LIMIT,
+  parseBlacklistTarget,
+  type BlacklistAction,
   SNOWBALL_COOLDOWN_MS,
   isManualAnim,
   type CharacterView,
@@ -63,7 +67,12 @@ async function main(): Promise<void> {
   let currentLocation = '';
 
   const scene = await Scene.create(document.getElementById('app')!, apiBase);
-  const blacklist = new BlacklistStore();
+  const guestBlacklist = new BlacklistStore();
+  const accountBlacklist = new BlacklistStore(null);
+  let blacklist = guestBlacklist;
+  let importingLegacyBlacklist = false;
+  const legacyImportKey = 'chatscene.blacklist.migrated';
+
 
   let conn: ReturnType<typeof connect> | null = null;
   let noteTimer: number | null = null;
@@ -75,6 +84,30 @@ async function main(): Promise<void> {
   const syncBlacklist = (): void => {
     panel.setBlacklist(blacklist.list());
     scene.setFilter((c) => !blacklist.isBlocked(c));
+  };
+
+  const sendBlacklistAction = (action: BlacklistAction): boolean => {
+    if (!getToken() && !selfUser) return false;
+    if (selfUser && conn) conn.send({ type: 'blacklist', action });
+    else showNote('Чёрный список можно изменить после подключения к серверу');
+    return true;
+  };
+
+  const importLegacyBlacklist = (): void => {
+    if (!conn || importingLegacyBlacklist) return;
+    try {
+      if (localStorage.getItem(legacyImportKey)) return;
+    } catch {
+      return;
+    }
+    const targets = guestBlacklist.list().slice(0, BLACKLIST_LIMIT)
+      .map(parseBlacklistTarget).filter((target) => target !== null);
+    if (!targets.length) return;
+    importingLegacyBlacklist = true;
+    for (let start = 0; start < targets.length; start += BLACKLIST_IMPORT_BATCH) {
+      const end = start + BLACKLIST_IMPORT_BATCH;
+      conn.send({ type: 'blacklist', action: { kind: 'import', targets: targets.slice(start, end), final: end >= targets.length } });
+    }
   };
 
   let studio: SceneStudioController | null = null;
@@ -132,13 +165,20 @@ async function main(): Promise<void> {
         target.id !== undefined
           ? target
           : latestSceneUsers.find((u) => normalizeHandle(u.name) === norm) ?? target;
-      const res = blacklist.add(matched);
+      const valid = parseBlacklistTarget(matched);
+      if (!valid) {
+        showNote('Введите корректный ник длиной до 64 символов');
+        return;
+      }
+      if (sendBlacklistAction({ kind: 'add', target: valid })) return;
+      const res = guestBlacklist.add(valid);
       syncBlacklist();
       if (res.entry) {
         showNote(res.added ? `${res.entry.name} добавлен(а) в ЧС` : `${res.entry.name} уже в ЧС`, 3500);
       }
     },
     onRemoveBlacklist: (key) => {
+      if (sendBlacklistAction({ kind: 'remove', key })) return;
       const removed = blacklist.list().find((e) => e.key === key);
       if (blacklist.remove(key)) {
         syncBlacklist();
@@ -146,6 +186,7 @@ async function main(): Promise<void> {
       }
     },
     onClearBlacklist: () => {
+      if (sendBlacklistAction({ kind: 'clear' })) return;
       if (blacklist.clear()) {
         syncBlacklist();
         showNote('Чёрный список очищен', 3000);
@@ -222,6 +263,7 @@ async function main(): Promise<void> {
         if (token) conn?.send({ type: 'auth', token });
       } else {
         selfUser = null;
+        importingLegacyBlacklist = false;
         panel.setSelfAnim(null);
         panel.setSelfKo(false);
         panel.setMe(null);
@@ -299,8 +341,25 @@ async function main(): Promise<void> {
         panel.setSelfKo(Boolean(selfChar?.ko));
         panel.setSceneUsers(latestSceneUsers);
         scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman, msg.snowmen);
+      } else if (msg.type === 'blacklistState') {
+        if (!selfUser) return;
+        accountBlacklist.replace(msg.entries);
+        syncBlacklist();
+        if (importingLegacyBlacklist && msg.imported) {
+          importingLegacyBlacklist = false;
+          try {
+            localStorage.setItem(legacyImportKey, '1');
+          } catch {
+            // Сервер уже сохранил результат переноса.
+          }
+        }
+        if (msg.notice) showNote(msg.notice, 3500);
       } else if (msg.type === 'me') {
         selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
+        blacklist = accountBlacklist;
+        accountBlacklist.replace(msg.blacklist ?? []);
+        syncBlacklist();
+        if (msg.blacklistImported === false) importLegacyBlacklist();
         panel.setMe(msg);
         scene.setSelfId(msg.userId);
         let lastMoveSent = 0;
@@ -334,6 +393,9 @@ async function main(): Promise<void> {
       } else if (msg.type === 'error') {
         if (msg.code === 'auth') {
           clearToken(); // токен просрочен или недействителен
+          blacklist = guestBlacklist;
+          importingLegacyBlacklist = false;
+          syncBlacklist();
           selfUser = null;
           panel.setSelfAnim(null);
           panel.setSelfKo(false);

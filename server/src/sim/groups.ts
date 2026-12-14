@@ -15,8 +15,15 @@ export function addLink(links: LinkMap, a: string, b: string, now: number, ttlMs
 }
 
 /** Удаляет протухшие связи. */
-export function pruneLinks(links: LinkMap, now: number): void {
-  for (const [key, expires] of links) if (expires <= now) links.delete(key);
+export function pruneLinks(links: LinkMap, now: number, canLink?: (a: string, b: string) => boolean): void {
+  for (const [key, expires] of links) {
+    if (expires <= now) {
+      links.delete(key);
+    } else if (canLink) {
+      const [a, b] = key.split('|') as [string, string];
+      if (!canLink(a, b)) links.delete(key);
+    }
+  }
 }
 
 /** Удаляет все связи, в которых участвует персонаж. */

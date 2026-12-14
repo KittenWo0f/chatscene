@@ -65,6 +65,7 @@ export interface WorldOptions {
   manualMoveTtlMs?: number;
   /** Выбранный пользователем скин (из БД); null — скин по умолчанию. */
   skinLookup?: (userId: string) => string | null;
+  isBlacklisted?: (ownerId: string, target: { id: string; login?: string; name: string }) => boolean;
   /** Именной скин по логину Twitch (динамический каталог); если не задан — PERSONAL_SKINS. */
   personalSkinLookup?: (login?: string | null) => string | null;
   /** Кэшированный цвет ника Twitch (#rrggbb); null — белый по умолчанию. */
@@ -386,7 +387,7 @@ export class World {
         this.loginIndexActive(),
       );
       for (const t of targets) {
-        if (!this.chars.get(t)?.isBot) addLink(this.links, msg.userId, t, msg.now, this.opt.tagLinkTtlMs);
+        if (!this.chars.get(t)?.isBot && this.canInteract(msg.userId, t)) addLink(this.links, msg.userId, t, msg.now, this.opt.tagLinkTtlMs);
       }
     }
   }
@@ -488,7 +489,7 @@ export class World {
     const other = this.chars.get(action.targetId);
     if (!first?.beer || !other?.beer || first === other || first.leaving || other.leaving ||
       first.koUntil !== null || other.koUntil !== null ||
-      first.beer.toast || other.beer.toast ||
+      first.beer.toast || other.beer.toast || !this.canInteract(first.id, other.id) ||
       Math.hypot(first.pos.x - other.pos.x, first.pos.y - other.pos.y) > BEER_TOAST_RANGE) return;
 
     const firstIsLeft = first.pos.x <= other.pos.x;
@@ -506,6 +507,14 @@ export class World {
       this.startToast(right, r, 'l', toast);
       return;
     }
+  }
+
+  private canInteract(first: string, second: string): boolean {
+    const blocked = this.opt.isBlacklisted;
+    if (!blocked) return true;
+    const a = this.chars.get(first);
+    const b = this.chars.get(second);
+    return !blocked(first, b ?? { id: second, name: '' }) && !blocked(second, a ?? { id: first, name: '' });
   }
 
   private startToast(ch: Character, pos: Vec2, facing: Facing, toast: BeerToast): void {
@@ -553,7 +562,9 @@ export class World {
     this.lastTick = now;
 
     for (const ch of this.chars.values()) {
-      if (ch.beer?.toast && now - ch.beer.toast.startedAt >= BEER_TOAST_MS) ch.beer = null;
+      const toast = ch.beer?.toast;
+      if (toast && !this.canInteract(toast.firstId, toast.otherId)) ch.beer = { toast: null };
+      else if (toast && now - toast.startedAt >= BEER_TOAST_MS) ch.beer = null;
       if (ch.koUntil !== null) {
         if (now >= ch.koUntil) {
           ch.koUntil = null;
@@ -574,7 +585,7 @@ export class World {
       if (ch.manualTarget !== null && now >= ch.manualUntil && !this.isSeated(ch)) ch.manualTarget = null;
     }
 
-    pruneLinks(this.links, now);
+    pruneLinks(this.links, now, (a, b) => this.canInteract(a, b));
     this.updateGroups(now);
 
     for (const ch of [...this.chars.values()]) {
@@ -596,7 +607,12 @@ export class World {
       leaving: c.leaving,
       ko: c.koUntil !== null,
     }));
-    this.snowballSim.update(now, snowballTargets, (hitId) => this.applySnowballDamage(hitId, now));
+    this.snowballSim.update(
+      now,
+      snowballTargets,
+      (hitId) => this.applySnowballDamage(hitId, now),
+      (fromId, targetId) => this.canInteract(fromId, targetId),
+    );
   }
 
   private applySnowballDamage(userId: string, now: number): void {
