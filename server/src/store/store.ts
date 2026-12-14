@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ChatBadge, ChatRole, FeedbackItem } from '@chatscene/shared';
+import { BLACKLIST_LIMIT, blacklistKey, matchesBlacklist, parseBlacklistTarget, type BlacklistEntry, type BlacklistTarget, type ChatBadge, type ChatRole, type FeedbackItem } from '@chatscene/shared';
 
 interface UserRecord {
   userId: string;
@@ -52,6 +52,13 @@ interface PersistedStoreState {
   feedbackItems: FeedbackItem[];
 }
 
+interface AccountBlacklist {
+  readonly entries: BlacklistEntry[];
+  readonly imported: boolean;
+}
+
+const EMPTY_BLACKLIST: AccountBlacklist = { entries: [], imported: false };
+
 const VALID_ROLES = new Set<ChatRole>(['broadcaster', 'mod', 'vip']);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -87,6 +94,7 @@ export class Store {
   private readonly users = new Map<string, UserRecord>();
   private readonly flags = new Map<string, FlagRecord>();
   private readonly settings = new Map<string, string>();
+  private readonly blacklists = new Map<string, AccountBlacklist>();
   private readonly grants = new Map<string, Set<string>>();
   private readonly chatTokens = new Map<string, TwitchChatTokenRecord>();
   private readonly userColors = new Map<string, string>();
@@ -462,6 +470,42 @@ export class Store {
       this.settings.set(key, value);
       this.saveToDisk();
     }
+  }
+
+  getBlacklist(userId: string): AccountBlacklist {
+    const cached = this.blacklists.get(userId);
+    if (cached) return cached;
+    const raw = this.getSetting(`personalBlacklist:${userId}`);
+    if (raw === null) return EMPTY_BLACKLIST;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!isRecord(parsed) || !Array.isArray(parsed.entries)) return EMPTY_BLACKLIST;
+      const entries: BlacklistEntry[] = [];
+      for (const rawEntry of parsed.entries.slice(0, BLACKLIST_LIMIT)) {
+        const target = parseBlacklistTarget(rawEntry);
+        if (!target || !isRecord(rawEntry)) continue;
+        entries.push({
+          ...target,
+          key: blacklistKey(target),
+          addedAt: typeof rawEntry.addedAt === 'number' && Number.isFinite(rawEntry.addedAt) ? rawEntry.addedAt : 0,
+        });
+      }
+      const state = { entries, imported: parsed.imported === true };
+      this.blacklists.set(userId, state);
+      return state;
+    } catch {
+      return EMPTY_BLACKLIST;
+    }
+  }
+
+  isBlacklisted(ownerId: string, target: BlacklistTarget & { login?: string }): boolean {
+    return this.getBlacklist(ownerId).entries.some((entry) => matchesBlacklist(entry, target));
+  }
+
+  saveBlacklist(userId: string, entries: BlacklistEntry[], imported: boolean): void {
+    const state = { entries, imported };
+    this.blacklists.set(userId, state);
+    this.setSetting(`personalBlacklist:${userId}`, JSON.stringify(state));
   }
 
   getChatToken(userId: string): TwitchChatTokenRecord | null {

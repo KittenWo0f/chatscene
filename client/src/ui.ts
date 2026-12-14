@@ -2,6 +2,8 @@ import {
   badgeKey,
   ensureReadableColor,
   isAllowedEmoteUrl,
+  matchesBlacklist,
+  type BlacklistEntry,
   type AdminAction,
   type AdminStateMessage,
   type AdminTarget,
@@ -14,7 +16,6 @@ import {
   type ManualAnimName,
   type MeMessage,
 } from '@chatscene/shared';
-import type { BlacklistEntry } from './blacklist.js';
 import { createBadgeElement, resolveDisplayBadges } from './chatBadges.js';
 import { collectMessagePreviews, extractLinksFromText } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
@@ -847,8 +848,7 @@ export class Panel {
   }
 
   private isChatItemVisible(item: ChatHistoryItem): boolean {
-    const norm = item.name.trim().toLowerCase();
-    return !this.blacklist.some((b) => (b.id && b.id === item.userId) || b.name.trim().toLowerCase() === norm);
+    return !this.blacklist.some((entry) => matchesBlacklist(entry, { id: item.userId, name: item.name }));
   }
 
   private syncChatCount(): void {
@@ -1261,19 +1261,17 @@ export class Panel {
   }
 
   private gatherMentionCandidates(query: string): SuggestEntry[] {
-    const blockedIds = new Set(this.blacklist.map((b) => b.id).filter((id): id is string => Boolean(id)));
-    const blockedNames = new Set(this.blacklist.map((b) => b.name.trim().toLowerCase()));
     const byId = new Map<string, Extract<SuggestEntry, { kind: 'mention' }>>();
 
     for (const u of this.sceneUsers) {
       if (this.me && u.id === this.me.userId) continue;
-      if (blockedIds.has(u.id) || blockedNames.has(u.name.trim().toLowerCase())) continue;
+      if (this.blacklist.some(entry => matchesBlacklist(entry, u))) continue;
       byId.set(u.id, { kind: 'mention', userId: u.id, name: u.name, color: u.color, role: u.role, badges: u.badges, online: true });
     }
     for (let i = this.chatMessages.length - 1; i >= 0; i--) {
       const m = this.chatMessages[i]!;
       if (this.me && m.userId === this.me.userId) continue;
-      if (blockedIds.has(m.userId) || blockedNames.has(m.name.trim().toLowerCase())) continue;
+      if (!this.isChatItemVisible(m)) continue;
       const existing = byId.get(m.userId);
       if (!existing) {
         byId.set(m.userId, { kind: 'mention', userId: m.userId, name: m.name, color: m.color, role: m.role, badges: m.badges, online: false });

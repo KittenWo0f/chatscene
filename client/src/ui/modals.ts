@@ -1,5 +1,7 @@
 import {
   ensureReadableColor,
+  matchesBlacklist,
+  type BlacklistEntry,
   type AdminAction,
   type AdminStateMessage,
   type AdminTarget,
@@ -8,7 +10,6 @@ import {
   type ChatRole,
   type MeMessage,
 } from '@chatscene/shared';
-import type { BlacklistEntry } from '../blacklist.js';
 import { createBadgeElement, resolveBadgeMeta, resolveDisplayBadges } from '../chatBadges.js';
 import { uiButton } from './icons.js';
 import { loadSkinThumb, makeCharacterStageCanvas, makePreviewCanvas } from './skinPreview.js';
@@ -101,11 +102,9 @@ export function syncSceneUsersDatalist(
   const dl = document.getElementById('cs-scene-users');
   if (!dl) return;
   dl.replaceChildren();
-  const blockedNames = new Set(blacklist.map((b) => b.name.trim().toLowerCase()));
-  const blockedIds = new Set(blacklist.map((b) => b.id).filter((id): id is string => Boolean(id)));
   for (const u of sceneUsers) {
     if (me && u.id === me.userId) continue;
-    if (blockedIds.has(u.id) || blockedNames.has(u.name.trim().toLowerCase())) continue;
+    if (blacklist.some(entry => matchesBlacklist(entry, u))) continue;
     const opt = document.createElement('option');
     opt.value = u.name;
     dl.appendChild(opt);
@@ -113,8 +112,7 @@ export function syncSceneUsersDatalist(
 }
 
 function isEntryOnScene(entry: BlacklistEntry, sceneUsers: readonly SceneUserInfo[]): boolean {
-  const norm = entry.name.trim().toLowerCase();
-  return sceneUsers.some((u) => (entry.id && u.id === entry.id) || u.name.trim().toLowerCase() === norm);
+  return sceneUsers.some(user => matchesBlacklist(entry, user));
 }
 
 function buildImageModal(modal: HTMLElement, ctx: ModalContext): void {
@@ -350,7 +348,9 @@ function buildBlacklistModal(modal: HTMLElement, ctx: ModalContext): void {
 
   const hint = document.createElement('p');
   hint.className = 'cs-hint';
-  hint.textContent = 'Персонажи и сообщения этих пользователей скрыты только для вас. Также можно нажать на любого персонажа прямо на сцене.';
+  hint.textContent = ctx.me
+    ? 'Список сохраняется в аккаунте. Вы не видите этих пользователей, и между вами отключены снежки и тосты.'
+    : 'В этом браузере скрываются персонажи и сообщения из списка. Войдите, чтобы сохранить список в аккаунте и отключить игровые взаимодействия.';
 
   addSection.append(form, hint);
   body.appendChild(addSection);

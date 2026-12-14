@@ -133,6 +133,7 @@ async function main(): Promise<void> {
   const world = new World({
     wordEmotes: () => thirdParty.words,
     skinLookup: (id) => store.getSkin(id),
+    isBlacklisted: (ownerId, target) => store.isBlacklisted(ownerId, target),
     personalSkinLookup: resolvePersonalSkin,
     colorLookup: (id) => store.getColor(id),
     roleLookup: (id) => store.getRole(id),
