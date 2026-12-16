@@ -196,6 +196,16 @@ describe('интеграция эмоут-анимаций в World', () => {
     w.playAnimation({ userId: '1', login: 'u1', displayName: 'U1', anim: 'wave', now: t });
     w.tick(t);
     expect(w.snapshot()[0]).toMatchObject({ a: 'sit', ea: 'wave' });
+
+    // Анимация лежачего сна работает стоя, сбрасывается при ходьбе и броске снежка
+    w.moveCharacter({ userId: '1', login: 'u1', displayName: 'U1', x: 100, y: 200, now: t });
+    t = run(w, t, 20_000);
+    w.playAnimation({ userId: '1', login: 'u1', displayName: 'U1', anim: 'sleepLie', now: t });
+    w.tick(t);
+    expect(w.snapshot()[0]!.a).toBe('sleepLie');
+    w.throwSnowball({ userId: '1', login: 'u1', displayName: 'U1', x: 140, y: 200, now: t });
+    w.tick(t);
+    expect(w.snapshot()[0]!.a).toBe('idle');
   });
 });
 
@@ -203,6 +213,7 @@ describe('протокол и обработчик ручных анимаций
   it('валидирует сообщения playAnim в parseClientMessage', () => {
     expect(parseClientMessage('{"type":"playAnim","anim":"dance"}')).toEqual({ type: 'playAnim', anim: 'dance' });
     expect(parseClientMessage('{"type":"playAnim","anim":"laugh"}')).toEqual({ type: 'playAnim', anim: 'laugh' });
+    expect(parseClientMessage('{"type":"playAnim","anim":"sleepLie"}')).toEqual({ type: 'playAnim', anim: 'sleepLie' });
     expect(parseClientMessage('{"type":"playAnim","anim":"idle"}')).toEqual({ type: 'playAnim', anim: 'idle' });
     expect(parseClientMessage('{"type":"playAnim","anim":"walk"}')).toBeNull();
     expect(parseClientMessage('{"type":"playAnim","anim":"sit"}')).toBeNull();

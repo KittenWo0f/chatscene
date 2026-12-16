@@ -10,6 +10,7 @@ const ANIM_MENU_ITEMS: ReadonlyArray<{ anim: ManualAnimName; emoji: string; labe
   { anim: 'cheer', emoji: '🎉', label: 'Радость' },
   { anim: 'angry', emoji: '😡', label: 'Злость' },
   { anim: 'sleep', emoji: '😴', label: 'Сон' },
+  { anim: 'sleepLie', emoji: '🛌', label: 'Сон лёжа' },
   { anim: 'love', emoji: '❤️', label: 'Любовь' },
   { anim: 'panic', emoji: '😱', label: 'Паника' },
 ];

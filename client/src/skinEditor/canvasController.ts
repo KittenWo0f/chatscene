@@ -38,6 +38,7 @@ const ALL_ANIM_OPTIONS: ReadonlyArray<{ id: AnimName; label: string }> = [
   { id: 'cheer', label: 'Радость (cheer)' },
   { id: 'angry', label: 'Злость (angry)' },
   { id: 'sleep', label: 'Сон (sleep)' },
+  { id: 'sleepLie', label: 'Сон лёжа (sleepLie)' },
   { id: 'love', label: 'Любовь (love)' },
   { id: 'panic', label: 'Паника (panic)' },
 ];

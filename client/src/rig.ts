@@ -57,6 +57,7 @@ export class SkeletalActor {
   private tintColor = 0xffffff;
   private headBobWorldY = 0;
   private ko = false;
+  private lying = false;
   private koBlend = 0;
   private koTime = 0;
 
@@ -143,7 +144,7 @@ export class SkeletalActor {
   }
 
   getKoBlend(): number {
-    return this.ko ? 1 - (1 - this.koBlend) * (1 - this.koBlend) : this.koBlend;
+    return this.lying ? 1 - (1 - this.koBlend) * (1 - this.koBlend) : this.koBlend;
   }
 
   private applyScale(): void {
@@ -172,7 +173,7 @@ export class SkeletalActor {
     const activeAnim = this.oneShotAnim ?? this.baseAnim;
     const action = this.ko ? 'sleep' : expressionForAnim(activeAnim);
     const expression: ExpressionPartName | null = action ? `head_${action}` : null;
-    const isSleeping = this.ko || activeAnim === 'sleep';
+    const isSleeping = this.ko || activeAnim === 'sleep' || activeAnim === 'sleepLie';
     const showBlink = forceBlinkOverride ?? (!this.blinkOpen || isHitWince || isSleeping);
 
     for (const s of this.skeleton.slots) {
@@ -209,13 +210,6 @@ export class SkeletalActor {
       this.oneShotTime = 0;
     }
     this.ko = isKo;
-    if (isKo) {
-      this.koBlend = Math.min(1, this.koBlend + dt / 0.24);
-      this.koTime += dt;
-    } else if (this.koBlend > 0) {
-      this.koBlend = Math.max(0, this.koBlend - dt / 0.22);
-      if (this.koBlend === 0) this.koTime = 0;
-    }
 
     const isSeated = nextBaseAnim === 'sit';
     const targetAnim: AnimName = isSeated && nextEmoteAnim ? nextEmoteAnim : nextBaseAnim;
@@ -261,11 +255,23 @@ export class SkeletalActor {
     this.applySkinSlots();
 
     const activeAnim = this.oneShotAnim ?? this.baseAnim;
+    const isLying = isKo || ((!this.oneShotAnim || this.oneShotAnim === 'hit') && targetAnim === 'sleepLie');
+    this.lying = isLying;
+    if (isLying) {
+      this.koBlend = Math.min(1, this.koBlend + dt / 0.24);
+      this.koTime += dt;
+    } else if (this.koBlend > 0) {
+      this.koBlend = Math.max(0, this.koBlend - dt / 0.22);
+      if (this.koBlend === 0) this.koTime = 0;
+    }
+
     const activeTime = this.oneShotAnim ? this.oneShotTime : this.baseTime;
-    const activeClip = skel.animations[activeAnim] ?? skel.animations.idle;
+    const resolvedAnim = activeAnim === 'sleepLie' ? 'idle' : activeAnim;
+    const activeClip = skel.animations[resolvedAnim] ?? skel.animations.idle;
 
     const fromAnim = !this.oneShotAnim && this.blendAlpha < 1 ? this.blendFromAnim : null;
-    const fromClip = fromAnim ? skel.animations[fromAnim] : undefined;
+    const resolvedFromAnim = fromAnim === 'sleepLie' ? 'idle' : fromAnim;
+    const fromClip = resolvedFromAnim ? skel.animations[resolvedFromAnim] : undefined;
 
     const beerArm = this.beer.update(dt);
     const koWeight = this.getKoBlend();
@@ -320,7 +326,7 @@ export class SkeletalActor {
     this.actionEffects.update(action, dt, facingLeft, (origin) => {
       const bone = this.bones.get(origin.bone);
       if (!bone) return null;
-      if (this.ko) {
+      if (this.lying || activeAnim === 'sleepLie') {
         const p = this.root.toLocal(this.effectPoint.set(0, 0), bone);
         return { x: p.x + 2, y: p.y - 12 };
       }
@@ -382,6 +388,9 @@ export class SkeletalActor {
   setPoseAt(anim: AnimName, timeSec: number, opts?: { forceBlink?: boolean; facingLeft?: boolean; actionDt?: number }): void {
     const skel = this.skeleton;
     if (!skel) return;
+    this.ko = false;
+    this.lying = anim === 'sleepLie';
+    this.koBlend = this.lying ? 1 : 0;
     this.oneShotAnim = null;
     this.blendFromAnim = null;
     this.blendAlpha = 1;
@@ -403,7 +412,12 @@ export class SkeletalActor {
     const action = this.skin ? expressionForAnim(anim) : null;
     this.actionEffects.update(action, opts?.actionDt ?? 0, Boolean(opts?.facingLeft), (origin) => {
       const bone = this.bones.get(origin.bone);
-      return bone ? this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone) : null;
+      if (!bone) return null;
+      if (anim === 'sleepLie') {
+        const p = this.root.toLocal(this.effectPoint.set(0, 0), bone);
+        return { x: p.x + 2, y: p.y - 12 };
+      }
+      return this.root.toLocal(this.effectPoint.set(origin.x, origin.y), bone);
     });
 
     const hipContainer = this.bones.get('hip');

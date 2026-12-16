@@ -428,6 +428,7 @@ export class World {
     if (!snowEnabled) return;
     const ch = this.characterForControl(input);
     if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
+    if (ch.emoteAnim?.anim === 'sleepLie') ch.emoteAnim = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
     this.pauseAutoMovement(ch, input.now);

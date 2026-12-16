@@ -30,6 +30,7 @@ export type AnimName =
   | 'cheer'
   | 'angry'
   | 'sleep'
+  | 'sleepLie'
   | 'love'
   | 'panic';
 
@@ -37,14 +38,14 @@ const DANCE_STYLES = ['danceShuffle', 'danceDisco', 'danceRobot', 'danceGabber',
 type DanceStyle = (typeof DANCE_STYLES)[number];
 
 /** Анимации, доступные для запуска вручную из меню анимаций. */
-export const MANUAL_ANIMS = ['wave', 'dance', ...DANCE_STYLES, 'sad', 'laugh', 'cheer', 'angry', 'sleep', 'love', 'panic'] as const;
+export const MANUAL_ANIMS = ['wave', 'dance', ...DANCE_STYLES, 'sad', 'laugh', 'cheer', 'angry', 'sleep', 'sleepLie', 'love', 'panic'] as const;
 export type ManualAnimName = (typeof MANUAL_ANIMS)[number];
 
 export function isManualAnim(v: unknown): v is ManualAnimName {
   return typeof v === 'string' && (MANUAL_ANIMS as readonly string[]).includes(v);
 }
 
-export type ExpressionAnimName = Exclude<ManualAnimName, DanceStyle>;
+export type ExpressionAnimName = Exclude<ManualAnimName, DanceStyle | 'sleepLie'>;
 
 export function expressionForAnim(anim: AnimName): ExpressionAnimName | null {
   switch (anim) {
@@ -55,6 +56,8 @@ export function expressionForAnim(anim: AnimName): ExpressionAnimName | null {
     case 'danceDnb':
     case 'danceTecktonik':
       return 'dance';
+    case 'sleepLie':
+      return 'sleep';
     default:
       return isManualAnim(anim) ? anim : null;
   }

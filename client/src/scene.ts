@@ -138,10 +138,10 @@ class CharacterNode {
     this.redrawHpBar();
   }
 
-  syncHitArea(): void {
-    if (this.hitBoxKo === this.ko) return;
-    this.hitBoxKo = this.ko;
-    this.hitBox.hitArea = this.ko ? new Rectangle(-24, -20, 44, 24) : new Rectangle(-15, -34, 30, 38);
+  syncHitArea(lying = this.ko): void {
+    if (this.hitBoxKo === lying) return;
+    this.hitBoxKo = lying;
+    this.hitBox.hitArea = lying ? new Rectangle(-24, -20, 44, 24) : new Rectangle(-15, -34, 30, 38);
   }
 
   private shouldShowHp(): boolean {
@@ -905,7 +905,7 @@ export class Scene {
 
       const skin = n.skin;
       n.syncHealthBar(dt);
-      n.syncHitArea();
+      n.syncHitArea(n.ko || n.anim === 'sleepLie' || n.emoteAnim === 'sleepLie');
       n.actor.update(n.anim, dt, n.emoteAnim, n.facing === 'l', n.ko);
       n.body.scale.x = n.facing === 'l' ? -1 : 1;
       n.hitBox.cursor = canPick && n.id !== this.selfId ? 'pointer' : (this.move && !this.selfKo ? 'pointer' : 'default');
@@ -932,7 +932,7 @@ export class Scene {
       const headH = (standingH + (koH - standingH) * koRatio) * this.scale;
       n.nameBox.position.set(sx, sy + 2);
       n.nameBox.zIndex = n.y;
-      const seatedHeadOffset = n.anim === 'sit' && !n.ko ? bobY * this.scale : 0;
+      const seatedHeadOffset = n.anim === 'sit' && !n.ko ? bobY * this.scale * (1 - koRatio) : 0;
       const headTopY = sy - headH + seatedHeadOffset;
       n.hpBar.position.set(sx, headTopY);
       n.hpBar.zIndex = n.y + 500;

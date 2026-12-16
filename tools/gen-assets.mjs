@@ -2262,6 +2262,40 @@ function writeSkeletonJson() {
           ],
         },
       },
+      sleepLie: {
+        duration: 3.0,
+        loop: true,
+        tracks: {
+          hip: [
+            { t: 0, x: 4, y: 11.5, rot: -86 },
+            { t: 1.5, x: 4, y: 11.3, rot: -86 },
+            { t: 3.0, x: 4, y: 11.5, rot: -86 },
+          ],
+          torso: [
+            { t: 0, rot: 0, sx: 1, sy: 0.98 },
+            { t: 1.5, rot: 2, sx: 1.02, sy: 0.96 },
+            { t: 3.0, rot: 0, sx: 1, sy: 0.98 },
+          ],
+          head: [
+            { t: 0, y: 0.5, rot: -4 },
+            { t: 1.5, y: 0.5, rot: -1 },
+            { t: 3.0, y: 0.5, rot: -4 },
+          ],
+          armL: [
+            { t: 0, rot: 28 },
+            { t: 1.5, rot: 32 },
+            { t: 3.0, rot: 28 },
+          ],
+          armR: [
+            { t: 0, rot: -22 },
+            { t: 1.5, rot: -26 },
+            { t: 3.0, rot: -22 },
+          ],
+          legL: [{ t: 0, rot: -8 }],
+          legR: [{ t: 0, rot: 10 }],
+          backAcc: [{ t: 0, rot: 6 }],
+        },
+      },
       love: {
         duration: 1.4,
         loop: true,
