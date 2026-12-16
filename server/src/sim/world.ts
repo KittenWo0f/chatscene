@@ -47,6 +47,8 @@ import { clampToWalkable, hasLineOfSight, stepInDirection, stepToward } from './
 import { SnowballSim } from './snowballs.js';
 import { resolveTagTargets } from './tags.js';
 
+const SNOWMAN_STRIKE_DAMAGE = 34;
+
 const DIRECTION_TTL_MS = 2500;
 
 export type Rng = () => number;
@@ -702,6 +704,8 @@ export class World {
       snowballTargets,
       (hitId) => this.applyDamage(hitId, SNOWBALL_DAMAGE, now),
       (fromId, targetId) => this.canInteract(fromId, targetId),
+      { location: this.opt.location, dt, walkSpeed: this.opt.walkSpeed,
+        onStrike: (targetId) => this.applyDamage(targetId, SNOWMAN_STRIKE_DAMAGE, now) },
     );
   }
 

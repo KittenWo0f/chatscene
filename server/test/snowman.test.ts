@@ -6,12 +6,12 @@ import {
 } from '@chatscene/shared';
 import { describe, expect, it } from 'vitest';
 import { SnowballSim } from '../src/sim/snowballs.js';
-import { makeWorld, town, winter } from './helpers.js';
+import { makeWorld, run, town, winter } from './helpers.js';
 
 const target = { x: 432, y: 348 };
 
-function shoot(sim: SnowballSim, now: number, x = target.x, y = target.y - 17, fromX = 337): void {
-  sim.throwFrom('player', fromX, 331, 'r', x, y, winter.width, winter.height, now);
+function shoot(sim: SnowballSim, now: number, x = target.x, y = target.y - 17, fromX = 337, fromId = 'player'): void {
+  sim.throwFrom(fromId, fromX, 331, 'r', x, y, winter.width, winter.height, now);
 }
 
 describe('снеговик на зимней площади', () => {
@@ -65,6 +65,64 @@ describe('снеговик на зимней площади', () => {
     expect(world.snapshotFrame(801).snowman).toBeUndefined();
     world.setLocation(winter);
     expect(world.snapshotFrame(802).snowman).toEqual({ hits: 0 });
+  });
+
+  it('после двух одиночных разрушений преследует только обидчика, усыпляет его и распадается на базе', () => {
+    const world = makeWorld({ location: winter, manualMoveTtlMs: 120_000 });
+    const player = { userId: 'player', login: 'player', displayName: 'Игрок' };
+    const bystander = { userId: 'other', login: 'other', displayName: 'Сосед' };
+    world.moveCharacter({ ...player, x: 337, y: 331, now: 0 });
+    world.moveCharacter({ ...bystander, x: 370, y: 289, now: 0 });
+    let t = run(world, 0, 6500);
+    const shootAtSnowman = () => {
+      world.throwSnowball({ ...player, x: target.x, y: target.y - 17, now: t });
+      t = run(world, t, 800);
+    };
+    for (let cycle = 0; cycle < 2; cycle++) {
+      for (let hit = 0; hit < 20; hit++) shootAtSnowman();
+      expect(world.snapshotFrame(t).snowmen?.[0]).toMatchObject({ hits: 20 });
+      expect(world.snapshotFrame(t).snowmen?.[0]?.breakElapsedMs).toBeDefined();
+      t = run(world, t, SNOWMAN_RESET_MS + 200);
+      expect(world.snapshotFrame(t).snowmen?.[0]).toMatchObject({ hits: 0 });
+    }
+
+    shootAtSnowman();
+    expect(world.snapshotFrame(t).snowmen?.[0]?.phase).toBe('chase');
+    t = run(world, t, 400);
+    expect(world.snapshotFrame(t).snowmen?.[0]?.x).toBeLessThan(target.x);
+
+    for (let i = 0; i < 40 && !world.snapshot().find(c => c.id === player.userId)?.ko; i++) {
+      t = run(world, t, 200);
+    }
+    expect(world.snapshot().find(c => c.id === player.userId)).toMatchObject({ hp: 0, ko: true });
+    expect(world.snapshot().find(c => c.id === bystander.userId)).toMatchObject({ hp: 100 });
+
+    t = run(world, t, 650);
+    expect(world.snapshotFrame(t).snowmen?.[0]?.phase).toBe('return');
+    for (let i = 0; i < 40 && world.snapshotFrame(t).snowmen?.[0]?.breakElapsedMs === undefined; i++) {
+      t = run(world, t, 200);
+    }
+    const home = world.snapshotFrame(t).snowmen?.[0];
+    expect(home).toMatchObject({ ...target, hits: 20 });
+    expect(home?.breakElapsedMs).toBeDefined();
+    t = run(world, t, SNOWMAN_RESET_MS + 200);
+    expect(world.snapshotFrame(t).snowmen?.[0]).toMatchObject({ ...target, hits: 0 });
+    expect(world.snapshotFrame(t).snowmen?.[0]?.phase).toBeUndefined();
+  });
+
+  it('не засчитывает совместное разрушение как одиночное, даже когда последний бросок сделал тот же игрок', () => {
+    const sim = new SnowballSim(target);
+    let t = 0;
+    for (let cycle = 0; cycle < 2; cycle++) {
+      for (let hit = 0; hit < 20; hit++) {
+        shoot(sim, t, target.x, target.y - 17, 337, cycle === 0 && hit === 0 ? 'other' : 'player');
+        sim.update(t += 800, []);
+      }
+      sim.update(t += SNOWMAN_RESET_MS, []);
+    }
+    shoot(sim, t);
+    sim.update(t += 800, []);
+    expect(sim.snapshot(t).snowman).toEqual({ hits: 1 });
   });
 
   it('поддерживает несколько снеговиков с раздельным счётом попаданий', () => {

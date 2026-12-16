@@ -3,6 +3,7 @@ import type { Vec2 } from './location.js';
 export const SNOWMAN_HITS_TO_BREAK = 20;
 export const SNOWMAN_BREAK_WINDUP_MS = 320;
 export const SNOWMAN_RESET_MS = 1450;
+export const SNOWMAN_SWING_MS = 420;
 
 export function snowmanScale(hits: number): number {
   return 1 + (1.2 * hits) / SNOWMAN_HITS_TO_BREAK;
