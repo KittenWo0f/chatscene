@@ -1,4 +1,4 @@
-import type { ManualAnimName } from '@chatscene/shared';
+import type { ChatRole, ManualAnimName } from '@chatscene/shared';
 import { DANCE_MENU_ITEMS } from '../danceStyles.js';
 import { uiButton } from './icons.js';
 
@@ -20,6 +20,7 @@ export interface ActionsMenuOptions {
   isAuthenticated: () => boolean;
   onRequireAuth: () => void;
   onToggleSnowballMode: (enabled: boolean) => void;
+  onToggleSwordMode: (enabled: boolean) => void;
   onHoldBeer: (hold: boolean) => void;
   onPlayAnim: (anim: ManualAnimName | 'idle') => void;
 }
@@ -28,6 +29,8 @@ export class ActionsMenuController {
   private locationId = '';
   private snowballsEnabled = false;
   private snowballMode = false;
+  private selfRole: ChatRole | null = null;
+  private swordMode = false;
   private actionsMenuOpen = false;
   private danceMenuOpen = false;
   private beerHeld = false;
@@ -35,13 +38,16 @@ export class ActionsMenuController {
   private selfKo = false;
   private beerBtn: HTMLButtonElement | null = null;
   private snowBtn: HTMLButtonElement | null = null;
+  private swordBtn: HTMLButtonElement | null = null;
   private selfAnim: ManualAnimName | null = null;
   private actionsToggleBtn: HTMLButtonElement | null = null;
   private animStopBtn: HTMLButtonElement | null = null;
   private readonly animMenuBtns = new Map<ManualAnimName, HTMLButtonElement>();
   private snowballChargeUntil = 0;
   private snowballChargeTotalMs = 0;
-  private snowballChargeRaf: number | null = null;
+  private swordChargeUntil = 0;
+  private swordChargeTotalMs = 0;
+  private chargeRaf: number | null = null;
   private snowChargeWrapEl: HTMLDivElement | null = null;
   private snowChargeStateEl: HTMLSpanElement | null = null;
   private snowChargeFillEl: HTMLDivElement | null = null;
@@ -84,6 +90,7 @@ export class ActionsMenuController {
     if (!authed) {
       this.actionsMenuOpen = false;
       this.selfAnim = null;
+      this.selfRole = null;
       this.beerHeld = false;
       this.beerBusy = false;
       this.selfKo = false;
@@ -91,7 +98,21 @@ export class ActionsMenuController {
         this.snowballMode = false;
         this.opt.onToggleSnowballMode(false);
       }
+      if (this.swordMode) {
+        this.swordMode = false;
+        this.opt.onToggleSwordMode(false);
+      }
     }
+  }
+
+  setSelfRole(role: ChatRole | null): void {
+    if (this.selfRole === role) return;
+    this.selfRole = role;
+    if (role !== 'mod' && this.swordMode) {
+      this.swordMode = false;
+      this.opt.onToggleSwordMode(false);
+    }
+    this.render();
   }
 
   setSelfKo(ko: boolean): void {
@@ -113,27 +134,41 @@ export class ActionsMenuController {
     this.syncUi();
   }
 
+  private scheduleChargeRaf(): void {
+    if (this.chargeRaf !== null) return;
+    const step = (): void => {
+      this.chargeRaf = null;
+      this.syncSnowChargeUi();
+      const now = performance.now();
+      if (now < this.snowballChargeUntil || now < this.swordChargeUntil) {
+        this.chargeRaf = window.requestAnimationFrame(step);
+      }
+    };
+    this.chargeRaf = window.requestAnimationFrame(step);
+  }
+
   triggerSnowballCooldown(durationMs: number): void {
     this.snowballChargeTotalMs = Math.max(1, durationMs);
     this.snowballChargeUntil = performance.now() + this.snowballChargeTotalMs;
     this.syncSnowChargeUi();
-    if (this.snowballChargeRaf === null) {
-      const step = (): void => {
-        this.snowballChargeRaf = null;
-        this.syncSnowChargeUi();
-        if (performance.now() < this.snowballChargeUntil) {
-          this.snowballChargeRaf = window.requestAnimationFrame(step);
-        }
-      };
-      this.snowballChargeRaf = window.requestAnimationFrame(step);
-    }
+    this.scheduleChargeRaf();
+  }
+
+  triggerSwordCooldown(durationMs: number): void {
+    this.swordChargeTotalMs = Math.max(1, durationMs);
+    this.swordChargeUntil = performance.now() + this.swordChargeTotalMs;
+    this.syncSnowChargeUi();
+    this.scheduleChargeRaf();
   }
 
   private syncSnowChargeUi(): void {
     if (!this.snowChargeWrapEl || !this.snowChargeStateEl || !this.snowChargeFillEl) return;
-    const remMs = Math.max(0, this.snowballChargeUntil - performance.now());
-    const ready = remMs <= 0 || this.snowballChargeTotalMs <= 0;
-    const progress = ready ? 1 : Math.max(0, Math.min(1, 1 - remMs / this.snowballChargeTotalMs));
+    const isSword = this.swordMode && this.selfRole === 'mod';
+    const until = isSword ? this.swordChargeUntil : this.snowballChargeUntil;
+    const totalMs = isSword ? this.swordChargeTotalMs : this.snowballChargeTotalMs;
+    const remMs = Math.max(0, until - performance.now());
+    const ready = remMs <= 0 || totalMs <= 0;
+    const progress = ready ? 1 : Math.max(0, Math.min(1, 1 - remMs / totalMs));
     this.snowChargeWrapEl.classList.toggle('is-ready', ready);
     this.snowChargeStateEl.textContent = ready ? 'Готов' : `${(remMs / 1000).toFixed(1)} с`;
     this.snowChargeFillEl.style.transform = `scaleX(${progress.toFixed(4)})`;
@@ -142,10 +177,16 @@ export class ActionsMenuController {
   private syncUi(): void {
     if (this.actionsToggleBtn) {
       const hasAnimOrOpen = this.actionsMenuOpen || this.selfAnim !== null;
-      this.actionsToggleBtn.classList.toggle('is-snow', !this.selfKo && this.snowballMode);
-      this.actionsToggleBtn.classList.toggle('is-active', !this.selfKo && !this.snowballMode && hasAnimOrOpen);
+      const isSword = !this.selfKo && this.swordMode && this.selfRole === 'mod';
+      const isSnow = !this.selfKo && !isSword && this.snowballMode;
+      this.actionsToggleBtn.classList.toggle('is-sword', isSword);
+      this.actionsToggleBtn.classList.toggle('is-snow', isSnow);
+      this.actionsToggleBtn.classList.toggle('is-active', !this.selfKo && !isSnow && !isSword && hasAnimOrOpen);
       this.actionsToggleBtn.classList.toggle('is-ko', this.selfKo);
       this.actionsToggleBtn.setAttribute('aria-expanded', String(this.actionsMenuOpen));
+    }
+    if (this.swordBtn) {
+      this.swordBtn.disabled = this.selfKo;
     }
     if (this.snowBtn) {
       this.snowBtn.disabled = this.selfKo;
@@ -179,6 +220,7 @@ export class ActionsMenuController {
     this.animMenuBtns.clear();
     this.beerBtn = null;
     this.snowBtn = null;
+    this.swordBtn = null;
 
     const box = document.createElement('div');
     box.className = 'cs-snow-box';
@@ -208,8 +250,34 @@ export class ActionsMenuController {
       if (this.selfKo) {
         const koNote = document.createElement('div');
         koNote.className = 'cs-actions-ko-note';
-        koNote.textContent = 'Персонаж сбит снежками и отдыхает 10 с — действия временно недоступны.';
+        koNote.textContent = 'Персонаж сбит и отдыхает 10 с — действия временно недоступны.';
         menu.appendChild(koNote);
+      }
+
+      if (this.selfRole === 'mod') {
+        const swordBtn = document.createElement('button');
+        swordBtn.type = 'button';
+        swordBtn.className = this.swordMode
+          ? 'cs-btn cs-actions-sword-btn is-active'
+          : 'cs-btn cs-actions-sword-btn';
+        swordBtn.setAttribute('aria-pressed', String(this.swordMode));
+        swordBtn.textContent = this.swordMode ? '⚔️ Убрать меч' : '⚔️ Бить мечом';
+        swordBtn.onclick = () => {
+          if (this.selfKo) return;
+          this.swordMode = !this.swordMode;
+          this.actionsMenuOpen = false;
+          if (this.swordMode && this.snowballMode) {
+            this.snowballMode = false;
+            this.opt.onToggleSnowballMode(false);
+          }
+          if (this.swordMode && this.beerHeld) {
+            this.opt.onHoldBeer(false);
+          }
+          this.opt.onToggleSwordMode(this.swordMode);
+          this.render();
+        };
+        this.swordBtn = swordBtn;
+        menu.appendChild(swordBtn);
       }
 
       if (this.snowballsEnabled) {
@@ -224,12 +292,18 @@ export class ActionsMenuController {
           if (this.selfKo) return;
           this.snowballMode = !this.snowballMode;
           this.actionsMenuOpen = false;
+          if (this.snowballMode && this.swordMode) {
+            this.swordMode = false;
+            this.opt.onToggleSwordMode(false);
+          }
           this.opt.onToggleSnowballMode(this.snowballMode);
           this.render();
         };
         this.snowBtn = snowBtn;
         menu.appendChild(snowBtn);
+      }
 
+      if (this.selfRole === 'mod' || this.snowballsEnabled) {
         const divider = document.createElement('div');
         divider.className = 'cs-actions-divider';
         menu.appendChild(divider);
@@ -241,6 +315,10 @@ export class ActionsMenuController {
         if (!this.beerHeld && this.snowballMode) {
           this.snowballMode = false;
           this.opt.onToggleSnowballMode(false);
+        }
+        if (!this.beerHeld && this.swordMode) {
+          this.swordMode = false;
+          this.opt.onToggleSwordMode(false);
         }
         this.opt.onHoldBeer(!this.beerHeld);
         this.render();
@@ -309,13 +387,15 @@ export class ActionsMenuController {
 
     this.syncUi();
 
-    if (this.snowballsEnabled && this.snowballMode && authed && !this.actionsMenuOpen && !this.selfKo) {
+    const swordActive = this.swordMode && this.selfRole === 'mod';
+    const snowActive = !swordActive && this.snowballsEnabled && this.snowballMode;
+    if ((swordActive || snowActive) && authed && !this.actionsMenuOpen && !this.selfKo) {
       const charge = document.createElement('div');
-      charge.className = 'cs-snow-charge';
+      charge.className = swordActive ? 'cs-snow-charge is-sword' : 'cs-snow-charge';
       const head = document.createElement('div');
       head.className = 'cs-snow-charge-head';
       const lbl = document.createElement('span');
-      lbl.textContent = 'Снежок';
+      lbl.textContent = swordActive ? 'Меч' : 'Снежок';
       const state = document.createElement('span');
       head.append(lbl, state);
       const track = document.createElement('div');
@@ -332,8 +412,10 @@ export class ActionsMenuController {
 
       const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
       const hint = document.createElement('div');
-      hint.className = 'cs-snow-hint';
-      hint.textContent = isCoarse ? 'Тап — снежок · Удержание — идти' : 'ЛКМ — снежок · ПКМ или WASD — идти';
+      hint.className = swordActive ? 'cs-snow-hint is-sword' : 'cs-snow-hint';
+      hint.textContent = swordActive
+        ? (isCoarse ? 'Тап — удар мечом · Удержание — идти' : 'ЛКМ — удар мечом · ПКМ или WASD — идти')
+        : (isCoarse ? 'Тап — снежок · Удержание — идти' : 'ЛКМ — снежок · ПКМ или WASD — идти');
       this.opt.root.appendChild(hint);
     }
 

@@ -7,6 +7,9 @@ import {
   KNOCKOUT_DURATION_MS,
   KNOCKOUT_REVIVE_HP,
   SNOWBALL_DAMAGE,
+  SWORD_COOLDOWN_MS,
+  SWORD_DAMAGE,
+  SWORD_MAX_RANGE,
   defaultSkinFor,
   detectEmoteAnimation,
   isHexColor,
@@ -26,6 +29,7 @@ import {
   type ManualAnimName,
   type ReplyParent,
   type SnapshotMessage,
+  type SwordSlashView,
   type Vec2,
 } from '@chatscene/shared';
 import { bubbleDurationMs, buildBubbleDetails, type BubbleDurationConfig, type EmoteRange } from './bubbles.js';
@@ -174,7 +178,10 @@ export class World {
   private lastGroupApply = Number.NEGATIVE_INFINITY;
   private groupCounter = 0;
   private chatMsgCounter = 0;
+  private swordCounter = 0;
   private readonly snowballSim: SnowballSim;
+  private swordSlashes: Array<SwordSlashView & { endsAt: number }> = [];
+  private readonly swordCooldowns = new Map<string, number>();
   private lastTick: number | null = null;
   private readonly hidden = new Set<string>();
   private readonly botOverrides = new Map<string, boolean>();
@@ -199,6 +206,8 @@ export class World {
     this.opt.location = loc;
     this.groups = new Map();
     this.snowballSim.clear(loc.snowmen ?? loc.snowman);
+    this.swordSlashes = [];
+    this.swordCooldowns.clear();
     this.lastGroupApply = Number.NEGATIVE_INFINITY;
     for (const c of this.chars.values()) {
       c.groupId = null;
@@ -445,6 +454,85 @@ export class World {
     );
   }
 
+  /** Проверяет, имеет ли пользователь роль модератора для удара мечом. */
+  canUseSword(userId: string): boolean {
+    const ch = this.chars.get(userId);
+    if (ch) return ch.role === 'mod';
+    return this.opt.roleLookup?.(userId) === 'mod';
+  }
+
+  /** Удар мечом модератора по ближайшему персонажу в зоне поражения (снимает 100% HP). */
+  swingSword(input: { userId: string; login: string; displayName: string; x: number; y: number; now: number }): void {
+    const ch = this.characterForControl(input);
+    if (!ch || ch.leaving || ch.beer?.toast || ch.koUntil !== null) return;
+    if (ch.role !== 'mod' && this.opt.roleLookup?.(ch.id) !== 'mod') return;
+    if (ch.role !== 'mod') ch.role = 'mod';
+
+    const lastSwing = this.swordCooldowns.get(ch.id);
+    if (lastSwing !== undefined && input.now - lastSwing < SWORD_COOLDOWN_MS - 80) return;
+    this.swordCooldowns.set(ch.id, input.now);
+
+    if (ch.beer && !ch.beer.toast) ch.beer = null;
+    if (ch.emoteAnim?.anim === 'sleepLie') ch.emoteAnim = null;
+    ch.lastSeen = input.now;
+    ch.name = input.displayName;
+    this.pauseAutoMovement(ch, input.now);
+
+    let dx = input.x - ch.pos.x;
+    let dy = input.y - ch.pos.y;
+    const rawDist = Math.hypot(dx, dy);
+    if (rawDist < 1e-3) {
+      dx = ch.facing === 'l' ? -1 : 1;
+      dy = 0;
+    } else {
+      dx /= rawDist;
+      dy /= rawDist;
+    }
+    if (Math.abs(input.x - ch.pos.x) > 1) {
+      ch.facing = input.x < ch.pos.x ? 'l' : 'r';
+    }
+
+    let bestTarget: Character | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const c of this.chars.values()) {
+      if (c.id === ch.id || c.leaving || c.koUntil !== null) continue;
+      if (!this.canInteract(ch.id, c.id)) continue;
+      const distFromMod = Math.hypot(c.pos.x - ch.pos.x, c.pos.y - ch.pos.y);
+      if (distFromMod > SWORD_MAX_RANGE) continue;
+      if (distFromMod > 16) {
+        const dot = ((c.pos.x - ch.pos.x) * dx + (c.pos.y - ch.pos.y) * dy) / distFromMod;
+        if (dot < 0.1) continue;
+      }
+      if (!hasLineOfSight(this.opt.location, ch.pos, c.pos)) continue;
+      const clickDist = Math.hypot(c.pos.x - input.x, c.pos.y - input.y);
+      if (clickDist < bestScore) {
+        bestScore = clickDist;
+        bestTarget = c;
+      }
+    }
+
+    if (bestTarget) {
+      this.applyDamage(bestTarget.id, SWORD_DAMAGE, input.now);
+    }
+
+    this.swordSlashes.push({
+      id: `sw${++this.swordCounter}`,
+      fromId: ch.id,
+      x: Math.round(ch.pos.x * 10) / 10,
+      y: Math.round(ch.pos.y * 10) / 10,
+      f: ch.facing,
+      ...(bestTarget
+        ? {
+            hitId: bestTarget.id,
+            hx: Math.round(bestTarget.pos.x * 10) / 10,
+            hy: Math.round(bestTarget.pos.y * 10) / 10,
+          }
+        : {}),
+      endsAt: input.now + 400,
+    });
+    if (this.swordSlashes.length > 30) this.swordSlashes.shift();
+  }
+
   moveCharacterInDirection(input: MoveInput): void {
     const length = Math.hypot(input.x, input.y);
     if (length === 0) {
@@ -608,19 +696,20 @@ export class World {
       leaving: c.leaving,
       ko: c.koUntil !== null,
     }));
+    this.swordSlashes = this.swordSlashes.filter((s) => s.endsAt > now);
     this.snowballSim.update(
       now,
       snowballTargets,
-      (hitId) => this.applySnowballDamage(hitId, now),
+      (hitId) => this.applyDamage(hitId, SNOWBALL_DAMAGE, now),
       (fromId, targetId) => this.canInteract(fromId, targetId),
     );
   }
 
-  private applySnowballDamage(userId: string, now: number): void {
+  private applyDamage(userId: string, damage: number, now: number): void {
     const ch = this.chars.get(userId);
     if (!ch || ch.leaving || ch.koUntil !== null) return;
     ch.lastDamageAt = now;
-    ch.hp = Math.max(0, ch.hp - SNOWBALL_DAMAGE);
+    ch.hp = Math.max(0, ch.hp - damage);
     if (ch.hp <= 0) {
       ch.hp = 0;
       ch.koUntil = now + KNOCKOUT_DURATION_MS;
@@ -677,10 +766,14 @@ export class World {
       });
   }
 
-  snapshotFrame(now = this.lastTick ?? 0): Pick<SnapshotMessage, 'characters' | 'snowballs' | 'splashes' | 'snowman' | 'snowmen'> {
+  snapshotFrame(now = this.lastTick ?? 0): Pick<SnapshotMessage, 'characters' | 'snowballs' | 'splashes' | 'swordSlashes' | 'snowman' | 'snowmen'> {
+    const swordSlashes = this.swordSlashes
+      .filter((s) => s.endsAt > now)
+      .map(({ endsAt: _, ...view }) => view);
     return {
       characters: this.snapshotCharacters(now),
       ...this.snowballSim.snapshot(now),
+      ...(swordSlashes.length > 0 ? { swordSlashes } : {}),
     };
   }
 
@@ -801,6 +894,7 @@ export class World {
     const ch = this.chars.get(id);
     if (!ch) return;
     this.clearBeer(ch);
+    this.swordCooldowns.delete(id);
     this.chars.delete(id);
     if (this.loginIndex.get(ch.login) === id) this.loginIndex.delete(ch.login);
     removeLinksOf(this.links, id);

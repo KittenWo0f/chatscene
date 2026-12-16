@@ -280,6 +280,17 @@
         border-color: #7dd3fc;
       }
 
+      .cs-actions-btn.is-sword {
+        background: rgba(34, 197, 94, 0.24);
+        border-color: rgba(74, 222, 128, 0.65);
+        color: #dcfce7;
+      }
+
+      .cs-actions-btn.is-sword:hover {
+        background: rgba(34, 197, 94, 0.34);
+        border-color: #86efac;
+      }
+
       .cs-actions-btn.is-ko {
         background: rgba(239, 68, 68, 0.22);
         border-color: rgba(248, 113, 113, 0.55);
@@ -308,7 +319,8 @@
         font: 500 11.5px/1.35 var(--cs-font);
       }
 
-      .cs-actions-snow-btn {
+      .cs-actions-snow-btn,
+      .cs-actions-sword-btn {
         width: 100%;
         justify-content: flex-start;
       }
@@ -324,7 +336,19 @@
         border-color: #7dd3fc;
       }
 
+      .cs-actions-sword-btn.is-active {
+        background: rgba(34, 197, 94, 0.24);
+        border-color: rgba(74, 222, 128, 0.65);
+        color: #dcfce7;
+      }
+
+      .cs-actions-sword-btn.is-active:hover {
+        background: rgba(34, 197, 94, 0.34);
+        border-color: #86efac;
+      }
+
       .cs-actions-snow-btn:disabled,
+      .cs-actions-sword-btn:disabled,
       .cs-anim-item:disabled {
         opacity: 0.45;
         cursor: not-allowed;
@@ -411,6 +435,10 @@
         pointer-events: none;
       }
 
+      .cs-snow-hint.is-sword {
+        color: #bbf7d0;
+      }
+
       .cs-snow-charge {
         width: 100%;
         min-width: 152px;
@@ -457,6 +485,14 @@
 
       .cs-snow-charge.is-ready .cs-snow-charge-fill {
         background: linear-gradient(90deg, #22c55e, #86efac);
+      }
+
+      .cs-snow-charge.is-sword .cs-snow-charge-head {
+        color: #bbf7d0;
+      }
+
+      .cs-snow-charge.is-sword .cs-snow-charge-fill {
+        background: linear-gradient(90deg, #16a34a, #4ade80);
       }
 
       /* Верхняя панель действий */

@@ -1,4 +1,4 @@
-import { BLACKLIST_LIMIT, SNOWBALL_COOLDOWN_MS, blacklistKey, matchesBlacklist, normalizeHandle, personalSkinFor, type BlacklistAction, type BlacklistTarget, type AdminAction, type AdminStateMessage, type AdminTarget, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
+import { BLACKLIST_LIMIT, SNOWBALL_COOLDOWN_MS, SWORD_COOLDOWN_MS, blacklistKey, matchesBlacklist, normalizeHandle, personalSkinFor, type BlacklistAction, type BlacklistTarget, type AdminAction, type AdminStateMessage, type AdminTarget, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -28,6 +28,10 @@ export interface ClientHandlerDeps {
   moveDirection?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
   /** Бросок снежка на зимней локации. */
   throwSnowball?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
+  /** Удар мечом модератора. */
+  swingSword?: (user: { userId: string; login: string; name: string }, x: number, y: number) => void;
+  /** Проверка права использования меча (помимо store.getRole). */
+  canUseSword?: (userId: string) => boolean;
   /** Ручной запуск или остановка анимации персонажа. */
   useBeer?: (user: { userId: string; login: string; name: string }, action: BeerAction) => void;
   playAnim?: (user: { userId: string; login: string; name: string }, anim: ManualAnimName | 'idle') => void;
@@ -62,6 +66,7 @@ export interface ClientHandlerDeps {
 export class ClientHandler {
   private readonly moveBuckets = new Map<string, Bucket>();
   private readonly snowballBuckets = new Map<string, Bucket>();
+  private readonly swordBuckets = new Map<string, Bucket>();
   private readonly animBuckets = new Map<string, Bucket>();
   private readonly chatBuckets = new Map<string, Bucket>();
   private readonly userFeedbackBuckets = new Map<string, Bucket>();
@@ -92,6 +97,7 @@ export class ClientHandler {
   private me(c: Conn): MeMessage {
     const s = c.session!;
     const admin = this.d.adminIds.has(s.userId);
+    const role = this.d.store.getRole(s.userId);
     const blacklist = this.d.store.getBlacklist(s.userId);
     return {
       type: 'me',
@@ -101,6 +107,7 @@ export class ClientHandler {
       skin: this.d.store.getSkin(s.userId) ?? this.lookupPersonalSkin(s.login),
       skins: selectableFor(this.catalog(), this.d.store.grantedSkins(s.userId), admin),
       admin,
+      ...(role ? { role } : {}),
       blacklist: blacklist.entries,
       blacklistImported: blacklist.imported,
       canChat: Boolean(this.d.sendChat && this.d.store.getChatToken(s.userId)),
@@ -388,6 +395,22 @@ export class ClientHandler {
       }
       if (!tryConsume(b, now)) return;
       this.d.throwSnowball?.(c.session, msg.x, msg.y);
+      return;
+    }
+    if (msg.type === 'sword') {
+      const uid = c.session.userId;
+      const isMod = this.d.store.getRole(uid) === 'mod' || Boolean(this.d.canUseSword?.(uid));
+      if (!isMod) {
+        c.send({ type: 'error', code: 'forbidden', message: 'Меч доступен только модераторам' });
+        return;
+      }
+      let b = this.swordBuckets.get(uid);
+      if (!b) {
+        b = createBucket(2, 1000 / SWORD_COOLDOWN_MS, now);
+        this.swordBuckets.set(uid, b);
+      }
+      if (!tryConsume(b, now)) return;
+      this.d.swingSword?.(c.session, msg.x, msg.y);
       return;
     }
     if (msg.type === 'playAnim' || msg.type === 'beer') {

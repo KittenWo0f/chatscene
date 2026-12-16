@@ -19,6 +19,8 @@ import {
   type SnowmanSpec,
   type SnowmanView,
   type SnowballView,
+  type SwordSlashView,
+  SWORD_COOLDOWN_MS,
 } from '@chatscene/shared';
 import { SkeletalActor } from './rig.js';
 import { getRoleTextures } from './roleBadges.js';
@@ -28,6 +30,7 @@ import { setEmoteProxyBase } from './scene/emotes.js';
 import { SceneRenderer } from './scene/renderer.js';
 import { SnowballController } from './scene/snowballs.js';
 import { SnowmanActor } from './scene/snowman.js';
+import { SwordController } from './scene/sword.js';
 import { getSkinVersion, loadSkeleton, loadSkin, setSkinApiBase, type LoadedSkin } from './skins.js';
 
 const SMOOTHING = 8; // скорость догоняния серверной позиции, 1/с
@@ -211,6 +214,7 @@ export class Scene {
   private readonly overlay = new Container();
   private readonly nodes = new Map<string, CharacterNode>();
   private readonly snowballs: SnowballController;
+  private readonly swordFx: SwordController;
   private snowmen: Array<{ id: string; x: number; y: number; actor: SnowmanActor }> = [];
   private snowmanView: SnowmanView | undefined;
   private snowmenViews: SnowmanView[] | undefined;
@@ -241,6 +245,9 @@ export class Scene {
   private throwSnowball: ((x: number, y: number) => void) | null = null;
   private onSnowballCooldown: ((durationMs: number) => void) | null = null;
   private snowballMode = false;
+  private swingSword: ((x: number, y: number) => void) | null = null;
+  private onSwordCooldown: ((durationMs: number) => void) | null = null;
+  private swordMode = false;
   private moveCooldownUntil = 0;
   private selfId: string | null = null;
   private selfKo = false;
@@ -259,6 +266,7 @@ export class Scene {
     this.nameLayer.zIndex = this.sceneRenderer.getBackgroundContainer().zIndex + 1;
     this.world.addChild(this.nameLayer);
     this.snowballs = new SnowballController(this.world);
+    this.swordFx = new SwordController(this.world);
 
     app.stage.addChild(this.world, this.overlay);
     app.ticker.add((t) => this.update(t.deltaMS / 1000));
@@ -393,6 +401,9 @@ export class Scene {
       if (e.pointerType === 'mouse' && this.snowballMode && this.isSnowballLocation()) {
         this.snowballs.aimWorld = clientToWorld(e.clientX, e.clientY);
       }
+      if (e.pointerType === 'mouse' && this.swordMode) {
+        this.swordFx.aimWorld = clientToWorld(e.clientX, e.clientY);
+      }
       if (!active.has(e.pointerId)) return;
       const prev = active.get(e.pointerId)!;
       active.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -445,7 +456,7 @@ export class Scene {
         lastSingle = { x: e.clientX, y: e.clientY };
         lastPinchDist = 0;
         lastPinchMid = null;
-        if (e.pointerType !== 'mouse' && this.snowballMode && this.move && this.isSnowballLocation()) {
+        if (e.pointerType !== 'mouse' && ((this.snowballMode && this.isSnowballLocation()) || this.swordMode) && this.move) {
           clearLongPress();
           const startX = e.clientX;
           const startY = e.clientY;
@@ -485,6 +496,7 @@ export class Scene {
     canvas.addEventListener('pointercancel', endPtr);
     canvas.addEventListener('pointerleave', () => {
       this.snowballs.aimWorld = null;
+      this.swordFx.aimWorld = null;
       this.pointerNorm = null;
     });
 
@@ -544,7 +556,8 @@ export class Scene {
   }
 
   private syncNodeInteraction(): void {
-    const canInteract = Boolean(this.pick || this.beerPick) && !(this.snowballMode && this.isSnowballLocation());
+    const canInteract =
+      Boolean(this.pick || this.beerPick) && !(this.snowballMode && this.isSnowballLocation()) && !this.swordMode;
     for (const n of this.nodes.values()) {
       n.hitBox.eventMode = canInteract && n.id !== this.selfId ? 'static' : 'none';
     }
@@ -580,6 +593,25 @@ export class Scene {
     this.syncBgInteraction();
   }
 
+  /** Обработчик удара мечом модератора. */
+  setSwordHandler(cb: ((x: number, y: number) => void) | null): void {
+    this.swingSword = cb;
+    this.syncBgInteraction();
+  }
+
+  /** Вызывается при начале перезарядки меча (для индикатора в HUD). */
+  setSwordCooldownHandler(cb: ((durationMs: number) => void) | null): void {
+    this.onSwordCooldown = cb;
+  }
+
+  /** Включает или выключает режим удара мечом модератора (ЛКМ — удар, ПКМ — движение). */
+  setSwordMode(enabled: boolean): void {
+    this.swordMode = enabled;
+    if (!enabled) this.swordFx.aimWorld = null;
+    this.syncNodeInteraction();
+    this.syncBgInteraction();
+  }
+
   setEffectsPaused(paused: boolean): void {
     this.sceneRenderer.setPaused(paused);
   }
@@ -591,8 +623,9 @@ export class Scene {
   private syncBgInteraction(): void {
     if (!this.bgHit) return;
     const snowActive = this.snowballMode && this.isSnowballLocation() && Boolean(this.throwSnowball);
-    this.bgHit.eventMode = this.move || snowActive ? 'static' : 'none';
-    this.bgHit.cursor = snowActive ? 'crosshair' : this.move ? 'pointer' : 'default';
+    const swordActive = this.swordMode && Boolean(this.swingSword);
+    this.bgHit.eventMode = this.move || snowActive || swordActive ? 'static' : 'none';
+    this.bgHit.cursor = snowActive || swordActive ? 'crosshair' : this.move ? 'pointer' : 'default';
   }
 
   async setLocation(loc: Location): Promise<void> {
@@ -619,6 +652,7 @@ export class Scene {
     for (const n of this.nodes.values()) n.destroy();
     this.nodes.clear();
     this.snowballs.clear();
+    this.swordFx.clear();
     for (const sm of this.snowmen) sm.actor.destroy();
     this.snowmen = [];
     this.snowmanView = undefined;
@@ -656,6 +690,21 @@ export class Scene {
     this.bgHit.on('pointertap', (e) => {
       if (performance.now() < this.suppressTapUntil || !this.location || this.selfKo) return;
       const p = this.world.toLocal(e.global);
+      const swordActive = this.swordMode && Boolean(this.swingSword);
+      if (swordActive) {
+        if (e.button === 2) {
+          this.sendMoveThrottled(p.x, p.y);
+        } else {
+          const now = performance.now();
+          if (this.swordFx.isCoolingDown(now)) return;
+          this.swordFx.triggerCooldown(now);
+          this.swordFx.markLocalSwing(now);
+          this.onSwordCooldown?.(SWORD_COOLDOWN_MS);
+          if (this.selfId) this.nodes.get(this.selfId)?.actor.playSwordSlash();
+          this.swingSword?.(p.x, p.y);
+        }
+        return;
+      }
       const snowActive = this.snowballMode && this.isSnowballLocation() && Boolean(this.throwSnowball);
       if (snowActive) {
         if (e.button === 2) {
@@ -782,6 +831,7 @@ export class Scene {
     splashes: SnowSplashView[] = [],
     snowman = this.snowmanView,
     snowmen = this.snowmenViews,
+    swordSlashes: SwordSlashView[] = [],
   ): void {
     this.snowmanView = snowman;
     this.snowmenViews = snowmen;
@@ -789,7 +839,8 @@ export class Scene {
     this.lastSnapshot = chars;
     const visible = this.filter ? chars.filter(this.filter) : chars;
     const alive = new Set<string>();
-    const canInteract = Boolean(this.pick || this.beerPick) && !(this.snowballMode && this.isSnowballLocation());
+    const canInteract =
+      Boolean(this.pick || this.beerPick) && !(this.snowballMode && this.isSnowballLocation()) && !this.swordMode;
     const nextSelfKo = Boolean(this.selfId && chars.find((c) => c.id === this.selfId)?.ko);
     if (nextSelfKo && !this.selfKo) this.resetKeyboardMovement();
     this.selfKo = nextSelfKo;
@@ -805,7 +856,7 @@ export class Scene {
         const id = c.id;
         n.hitBox.on('pointertap', (e) => {
           if (performance.now() < this.suppressTapUntil) return;
-          if (this.snowballMode && this.isSnowballLocation()) return;
+          if ((this.snowballMode && this.isSnowballLocation()) || this.swordMode) return;
           if (e.button === 2) {
             if (!this.pick || id === this.selfId) return;
             this.suppressContextMenuUntil = performance.now() + 600;
@@ -877,6 +928,18 @@ export class Scene {
         if (!hitNode.ko) hitNode.actor.playOneShot('hit');
       },
     );
+
+    this.swordFx.syncSnapshot(
+      swordSlashes,
+      this.selfId,
+      (fromId) => this.nodes.get(fromId)?.actor.playSwordSlash(),
+      (hitId) => {
+        const hitNode = this.nodes.get(hitId);
+        if (!hitNode) return;
+        hitNode.hitFlash = 0.32;
+        if (!hitNode.ko) hitNode.actor.playOneShot('hit');
+      },
+    );
   }
 
   private update(dt: number): void {
@@ -885,7 +948,7 @@ export class Scene {
     }
     this.emoteClockMs += Math.min(dt, 0.1) * 1000;
     const k = 1 - Math.exp(-SMOOTHING * dt);
-    const canPick = Boolean(this.pick) && !(this.snowballMode && this.isSnowballLocation());
+    const canPick = Boolean(this.pick) && !(this.snowballMode && this.isSnowballLocation()) && !this.swordMode;
 
     for (const n of this.nodes.values()) {
       if (Math.hypot(n.tx - n.x, n.ty - n.y) > SNAP_DISTANCE) {
@@ -914,6 +977,7 @@ export class Scene {
 
       const bobY = n.actor.getHeadBobY();
       const koRatio = n.actor.getKoBlend();
+      n.badge.visible = Boolean(n.role) && !(n.role === 'mod' && n.actor.isSwingingSword());
       if (n.role === 'mod') {
         n.badge.position.set(5.5 * (1 - koRatio) - 6 * koRatio, -9.5 + bobY);
       } else if (n.role === 'broadcaster') {
@@ -944,8 +1008,10 @@ export class Scene {
 
     const selfNode = this.selfId ? this.nodes.get(this.selfId) : null;
     const showSnowAim = this.snowballMode && this.isSnowballLocation() && selfNode !== null && !this.selfKo;
+    const showSwordAim = this.swordMode && selfNode !== null && !this.selfKo && Boolean(this.swingSword);
     for (const sm of this.snowmen) sm.actor.update(dt);
     this.snowballs.update(dt, showSnowAim, selfNode ? { x: selfNode.x, y: selfNode.y, facing: selfNode.facing } : null);
+    this.swordFx.update(dt, showSwordAim, selfNode ? { x: selfNode.x, y: selfNode.y, facing: selfNode.facing } : null);
     this.sceneRenderer.update(dt, this.pointerNorm);
   }
 }

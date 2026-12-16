@@ -16,6 +16,7 @@ import {
 import { ActionEffects } from './scene/actionEffects.js';
 import type { LoadedSkin } from './skins.js';
 import { BeerProp } from './scene/beer.js';
+import { SwordProp } from './scene/sword.js';
 
 const BLEND_DURATION_SEC = 0.09;
 
@@ -52,6 +53,7 @@ export class SkeletalActor {
   private oneShotTime = 0;
 
   private readonly beer = new BeerProp();
+  private readonly sword = new SwordProp();
   private blinkTimer = 1.2 + Math.random() * 3.0;
   private blinkOpen = true;
   private tintColor = 0xffffff;
@@ -74,6 +76,8 @@ export class SkeletalActor {
     this.slots.clear();
     this.slotLayer.detachAll();
     this.beer.root.removeFromParent();
+    this.sword.root.removeFromParent();
+    this.sword.slashRoot.removeFromParent();
     this.boneTree.removeChildren().forEach((c) => c.destroy({ children: true }));
 
     for (const b of skeleton.bones) {
@@ -104,8 +108,11 @@ export class SkeletalActor {
     const hand = this.bones.get('armR');
     if (hand) {
       hand.addChild(this.beer.root);
+      hand.addChild(this.sword.root);
       this.slotLayer.attach(this.beer.root);
+      this.slotLayer.attach(this.sword.root);
       this.root.addChild(this.beer.flightRoot);
+      this.root.addChild(this.sword.slashRoot);
     }
     this.applyScale();
     this.applySlotOrder();
@@ -139,6 +146,15 @@ export class SkeletalActor {
     this.oneShotTime = 0;
   }
 
+  /** Проигрывает взмах мечом модератора. */
+  playSwordSlash(): void {
+    this.sword.playSlash();
+  }
+
+  isSwingingSword(): boolean {
+    return this.sword.isSwinging;
+  }
+
   getHeadBobY(): number {
     return this.headBobWorldY;
   }
@@ -159,8 +175,9 @@ export class SkeletalActor {
       const sprite = this.slots.get(s.name);
       if (sprite) sprite.zIndex = idx * 10;
     });
-    // Кружка должна быть поверх головы и аксессуаров, иначе во время питья она уходит за голову.
+    // Кружка и меч должны быть поверх головы и аксессуаров, иначе во время действия они уходят за голову.
     this.beer.root.zIndex = ordered.length * 10;
+    this.sword.root.zIndex = ordered.length * 10 + 1;
     this.slotLayer.sortRenderLayerChildren();
   }
 
@@ -274,6 +291,7 @@ export class SkeletalActor {
     const fromClip = resolvedFromAnim ? skel.animations[resolvedFromAnim] : undefined;
 
     const beerArm = this.beer.update(dt);
+    const swordArm = this.sword.update(dt);
     const koWeight = this.getKoBlend();
     const breath = Math.sin(this.koTime * 2.1);
 
@@ -301,8 +319,12 @@ export class SkeletalActor {
         };
       }
 
-      if (boneDef.name === 'armR' && beerArm !== undefined && (!this.oneShotAnim || this.beer.toasting)) {
-        pose = { ...pose, x: boneDef.x, y: boneDef.y, rot: beerArm };
+      if (boneDef.name === 'armR') {
+        if (swordArm !== undefined) {
+          pose = { ...pose, x: boneDef.x, y: boneDef.y, rot: swordArm };
+        } else if (beerArm !== undefined && (!this.oneShotAnim || this.beer.toasting)) {
+          pose = { ...pose, x: boneDef.x, y: boneDef.y, rot: beerArm };
+        }
       }
 
       if (koWeight > 0) {

@@ -233,6 +233,8 @@ async function main(): Promise<void> {
       userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now(),
     }),
     throwSnowball: (user, x, y) => world.throwSnowball({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
+    swingSword: (user, x, y) => world.swingSword({ userId: user.userId, login: user.login, displayName: user.name, x, y, now: Date.now() }),
+    canUseSword: (uid) => world.canUseSword(uid),
     useBeer: (user, action) => world.useBeer({ userId: user.userId, login: user.login, displayName: user.name, now: Date.now() }, action),
     playAnim: (user, anim) => world.playAnimation({ userId: user.userId, login: user.login, displayName: user.name, anim, now: Date.now() }),
     chatMsgsPer10s: config.limits.user_msgs_per_10s,

@@ -5,8 +5,10 @@ import {
   parseBlacklistTarget,
   type BlacklistAction,
   SNOWBALL_COOLDOWN_MS,
+  SWORD_COOLDOWN_MS,
   isManualAnim,
   type CharacterView,
+  type ChatRole,
   type Location,
   type SceneDocument,
   type SceneRouteConfig,
@@ -77,6 +79,7 @@ async function main(): Promise<void> {
   let conn: ReturnType<typeof connect> | null = null;
   let noteTimer: number | null = null;
   let selfUser: { userId: string; login: string; name: string } | null = null;
+  let selfRole: ChatRole | null = null;
   let latestSceneUsers: SceneUserInfo[] = [];
   let latestCharacters: CharacterView[] = [];
   const latestById = new Map<string, SceneUserInfo>();
@@ -131,12 +134,16 @@ async function main(): Promise<void> {
       conn?.send({ type: 'logout' });
       clearToken();
       selfUser = null;
+      selfRole = null;
       panel.setSelfAnim(null);
+      panel.setSelfRole(null);
       panel.setSelfKo(false);
       panel.setMe(null);
       scene.setSelfId(null);
       scene.setSnowballHandler(null);
       scene.setSnowballMode(false);
+      scene.setSwordHandler(null);
+      scene.setSwordMode(false);
       // Даём кадру logout уйти в сокет перед закрытием вкладки/перезагрузкой.
       window.setTimeout(() => window.location.reload(), 50);
     },
@@ -144,6 +151,7 @@ async function main(): Promise<void> {
     onAdmin: (target, action) => conn?.send({ type: 'admin', target, action }),
     onSendChat: (text, reply) => conn?.send({ type: 'chat', text, ...(reply ? { reply } : {}) }),
     onToggleSnowballMode: (enabled) => scene.setSnowballMode(enabled),
+    onToggleSwordMode: (enabled) => scene.setSwordMode(enabled),
     onHoldBeer: (hold) => {
       conn?.send({ type: 'beer', action: { kind: 'hold', hold } });
       if (hold) showNote('Подойди к персонажу с кружкой и кликни по нему, чтобы чокнуться', 4500);
@@ -254,6 +262,7 @@ async function main(): Promise<void> {
     panel.pickCharacter(latestById.get(id) ?? { id, name });
   });
   scene.setSnowballCooldownHandler((ms) => panel.triggerSnowballCooldown(ms));
+  scene.setSwordCooldownHandler((ms) => panel.triggerSwordCooldown(ms));
 
   conn = connect(url, {
     onState: (s) => {
@@ -263,8 +272,10 @@ async function main(): Promise<void> {
         if (token) conn?.send({ type: 'auth', token });
       } else {
         selfUser = null;
+        selfRole = null;
         importingLegacyBlacklist = false;
         panel.setSelfAnim(null);
+        panel.setSelfRole(null);
         panel.setSelfKo(false);
         panel.setMe(null);
         panel.setAdminState(null);
@@ -272,6 +283,8 @@ async function main(): Promise<void> {
         scene.setMoveHandler(null);
         scene.setSnowballHandler(null);
         scene.setSnowballMode(false);
+        scene.setSwordHandler(null);
+        scene.setSwordMode(false);
       }
     },
     onMessage: (msg) => {
@@ -337,10 +350,11 @@ async function main(): Promise<void> {
               : null
           : null;
         panel.setSelfAnim(selfAnim);
+        panel.setSelfRole(selfChar?.role ?? selfRole);
         panel.setSelfBeer(selfChar?.beer !== undefined, typeof selfChar?.beer === 'object');
         panel.setSelfKo(Boolean(selfChar?.ko));
         panel.setSceneUsers(latestSceneUsers);
-        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman, msg.snowmen);
+        scene.applySnapshot(msg.characters, msg.snowballs, msg.splashes, msg.snowman, msg.snowmen, msg.swordSlashes);
       } else if (msg.type === 'blacklistState') {
         if (!selfUser) return;
         accountBlacklist.replace(msg.entries);
@@ -356,14 +370,17 @@ async function main(): Promise<void> {
         if (msg.notice) showNote(msg.notice, 3500);
       } else if (msg.type === 'me') {
         selfUser = { userId: msg.userId, login: msg.login, name: msg.name };
+        selfRole = msg.role ?? null;
         blacklist = accountBlacklist;
         accountBlacklist.replace(msg.blacklist ?? []);
         syncBlacklist();
         if (msg.blacklistImported === false) importLegacyBlacklist();
         panel.setMe(msg);
+        panel.setSelfRole(selfRole);
         scene.setSelfId(msg.userId);
         let lastMoveSent = 0;
         let lastSnowSent = 0;
+        let lastSwordSent = 0;
         scene.setMoveHandler((x, y) => {
           const now = performance.now();
           if (now - lastMoveSent < 220) return;
@@ -375,6 +392,12 @@ async function main(): Promise<void> {
           if (now - lastSnowSent < SNOWBALL_COOLDOWN_MS - 60) return;
           lastSnowSent = now;
           conn?.send({ type: 'snowball', x, y });
+        });
+        scene.setSwordHandler((x, y) => {
+          const now = performance.now();
+          if (now - lastSwordSent < SWORD_COOLDOWN_MS - 60) return;
+          lastSwordSent = now;
+          conn?.send({ type: 'sword', x, y });
         });
       } else if (msg.type === 'chatHistory') {
         panel.setChatHistory(msg.messages);
@@ -397,13 +420,17 @@ async function main(): Promise<void> {
           importingLegacyBlacklist = false;
           syncBlacklist();
           selfUser = null;
+          selfRole = null;
           panel.setSelfAnim(null);
+          panel.setSelfRole(null);
           panel.setSelfKo(false);
           panel.setMe(null);
           scene.setSelfId(null);
           scene.setMoveHandler(null);
           scene.setSnowballHandler(null);
           scene.setSnowballMode(false);
+          scene.setSwordHandler(null);
+          scene.setSwordMode(false);
         } else {
           showNote(msg.message, 5000);
         }

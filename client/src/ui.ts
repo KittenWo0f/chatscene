@@ -62,6 +62,7 @@ export interface UiHandlers {
   onAdmin: (target: AdminTarget, action: AdminAction) => void;
   onSendChat: (text: string, reply?: ChatReplyTarget) => void;
   onToggleSnowballMode: (enabled: boolean) => void;
+  onToggleSwordMode: (enabled: boolean) => void;
   onHoldBeer: (hold: boolean) => void;
   onPlayAnim: (anim: ManualAnimName | 'idle') => void;
   onAddBlacklist: (target: { id?: string; name: string }) => void;
@@ -178,6 +179,7 @@ export class Panel {
         this.openModal('login');
       },
       onToggleSnowballMode: (enabled) => this.h.onToggleSnowballMode(enabled),
+      onToggleSwordMode: (enabled) => this.h.onToggleSwordMode(enabled),
       onHoldBeer: (hold) => this.h.onHoldBeer(hold),
       onPlayAnim: (anim) => this.h.onPlayAnim(anim),
     });
@@ -1475,6 +1477,15 @@ export class Panel {
   /** Запускает отображение перезарядки / лепки снежка на панели управления. */
   triggerSnowballCooldown(durationMs: number): void {
     this.actionsMenu.triggerSnowballCooldown(durationMs);
+  }
+
+  /** Запускает отображение перезарядки удара мечом на панели управления. */
+  triggerSwordCooldown(durationMs: number): void {
+    this.actionsMenu.triggerSwordCooldown(durationMs);
+  }
+
+  setSelfRole(role: ChatRole | null): void {
+    this.actionsMenu.setSelfRole(role);
   }
 
   setSelfBeer(held: boolean, busy: boolean): void {

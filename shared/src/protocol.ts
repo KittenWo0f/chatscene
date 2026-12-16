@@ -82,6 +82,13 @@ export const KNOCKOUT_DURATION_MS = 10_000;
 /** Здоровье персонажа при подъёме после нокаута (половина). */
 export const KNOCKOUT_REVIVE_HP = 50;
 
+/** Максимальная дистанция удара мечом модератора в координатах локации. */
+export const SWORD_MAX_RANGE = 44;
+/** Минимальный интервал между ударами мечом, мс (согласован с лимитом WS-сервера). */
+export const SWORD_COOLDOWN_MS = 1400;
+/** Урон мечом модератора (снимает всё здоровье за одно попадание). */
+export const SWORD_DAMAGE = CHARACTER_MAX_HP;
+
 /** Роль пользователя в чате Twitch для визуального значка на сцене. */
 export type ChatRole = 'broadcaster' | 'mod' | 'vip';
 
@@ -188,6 +195,17 @@ export interface SnowmanView {
   breakElapsedMs?: number;
 }
 
+export interface SwordSlashView {
+  id: string;
+  fromId: string;
+  x: number;
+  y: number;
+  f: Facing;
+  hitId?: string;
+  hx?: number;
+  hy?: number;
+}
+
 export interface SnapshotMessage {
   type: 'snapshot';
   /** Серверное время, мс. */
@@ -197,6 +215,8 @@ export interface SnapshotMessage {
   snowballs?: SnowballView[];
   /** Недавние всплески снега от попаданий/приземления. */
   splashes?: SnowSplashView[];
+  /** Недавние удары мечом модераторов. */
+  swordSlashes?: SwordSlashView[];
   snowman?: SnowmanView;
   snowmen?: SnowmanView[];
 }
@@ -218,6 +238,8 @@ export interface MeMessage {
   /** Скины, доступные этому пользователю для выбора (закрытые — только выданные). */
   skins: string[];
   admin: boolean;
+  /** Роль пользователя в чате канала (если определена). */
+  role?: ChatRole;
   /** Разрешена ли отправка сообщений в чат Twitch с сайта. */
   canChat: boolean;
   blacklist?: BlacklistEntry[];
@@ -364,6 +386,7 @@ export type ClientMessage =
   | { type: 'move'; x: number; y: number }
   | { type: 'moveDirection'; x: number; y: number }
   | { type: 'snowball'; x: number; y: number }
+  | { type: 'sword'; x: number; y: number }
   | { type: 'playAnim'; anim: ManualAnimName | 'idle' }
   | { type: 'beer'; action: BeerAction }
   | { type: 'logout' }
@@ -415,7 +438,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     return { type: 'feedback', text };
   }
   if (
-    (m.type === 'move' || m.type === 'snowball') &&
+    (m.type === 'move' || m.type === 'snowball' || m.type === 'sword') &&
     typeof m.x === 'number' &&
     typeof m.y === 'number' &&
     Number.isFinite(m.x) &&

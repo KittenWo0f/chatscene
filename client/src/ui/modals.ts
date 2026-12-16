@@ -249,7 +249,7 @@ function buildAboutModal(modal: HTMLElement, ctx: ModalContext): void {
   controlsList.append(
     makeAboutItem('Перемещение:', 'левый клик по сцене или клавиши WASD.'),
     makeAboutItem('Профиль пользователя:', 'правый клик по персонажу открывает его карточку, упоминание и чёрный список.'),
-    makeAboutItem('Действия:', 'анимации, кружка и снежки доступны в меню действий внизу справа после входа.'),
+    makeAboutItem('Действия:', 'анимации, кружка, снежки и меч модератора доступны в меню действий внизу справа после входа.'),
   );
   controlsSec.append(controlsLabel, controlsList);
 
