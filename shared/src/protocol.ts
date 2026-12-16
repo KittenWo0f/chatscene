@@ -191,6 +191,9 @@ export interface SnowmanView {
   x?: number;
   y?: number;
   hits: number;
+  phase?: 'chase' | 'return';
+  facing?: Facing;
+  swingElapsedMs?: number;
   /** Время с последнего попадания, начавшего разрушение, мс. */
   breakElapsedMs?: number;
 }

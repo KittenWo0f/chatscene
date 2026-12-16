@@ -3,15 +3,18 @@ import {
   SNOWBALL_MAX_RANGE,
   SNOWMAN_HITS_TO_BREAK,
   SNOWMAN_RESET_MS,
+  SNOWMAN_SWING_MS,
   hitsSnowman,
   snowballHeight,
   type Facing,
+  type Location,
   type SnowSplashView,
   type SnowballView,
   type SnowmanSpec,
   type SnowmanView,
   type Vec2,
 } from '@chatscene/shared';
+import { clampToWalkable, hasLineOfSight, stepToward } from './movement.js';
 
 interface Snowball {
   id: string;
@@ -40,15 +43,37 @@ export interface SnowballCharacterTarget {
   ko?: boolean;
 }
 
+type Pursuit =
+  | { kind: 'chase'; targetId: string; strikeAt: number | null }
+  | { kind: 'return' };
+
+interface SnowmanMovement {
+  location: Location;
+  dt: number;
+  walkSpeed: number;
+  onStrike: (targetId: string) => void;
+}
+
 interface Snowman {
   id: string;
   pos: Vec2;
+  base: Vec2;
+  facing: Facing;
+  roundOwner: string | null;
+  soloBreaks: Map<string, number>;
+  pursuit: Pursuit | null;
+  stuckFor: number;
   scale: number;
   hits: number;
   breakingAt: number | null;
 }
 
 const MAX_SNOWBALLS = 40;
+const SOLO_BREAKS_TO_ANGER = 2;
+const STRIKE_RANGE = 18;
+const STRIKE_INTERVAL_MS = 750;
+const STUCK_TIMEOUT_SEC = 4;
+const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 function normalizeSnowmenInput(spec?: Vec2 | SnowmanSpec | readonly (Vec2 | SnowmanSpec)[]): Snowman[] {
   if (!spec) return [];
@@ -59,6 +84,12 @@ function normalizeSnowmenInput(spec?: Vec2 | SnowmanSpec | readonly (Vec2 | Snow
     return {
       id,
       pos: { x: entry.x, y: entry.y },
+      base: { x: entry.x, y: entry.y },
+      facing: 'r',
+      roundOwner: null,
+      soloBreaks: new Map(),
+      pursuit: null,
+      stuckFor: 0,
       scale,
       hits: 0,
       breakingAt: null,
@@ -96,7 +127,7 @@ export class SnowballSim {
   ): Facing {
     let dx = targetX - sx;
     const aimedAtSnowman = this.snowmen.some(
-      (sm) => sm.breakingAt === null && hitsSnowman(sm.pos, sm.hits, targetX, targetY, 0, sm.scale),
+      (sm) => !sm.pursuit && sm.breakingAt === null && hitsSnowman(sm.pos, sm.hits, targetX, targetY, 0, sm.scale),
     );
     let dy = targetY - sy + (aimedAtSnowman ? SNOWBALL_LANDING_HEIGHT : 0);
     const rawDist = Math.hypot(dx, dy);
@@ -134,17 +165,20 @@ export class SnowballSim {
     chars: Iterable<SnowballCharacterTarget>,
     onHit?: (hitId: string) => void,
     canHit?: (fromId: string, targetId: string) => boolean,
+    movement?: SnowmanMovement,
   ): void {
     this.splashes = this.splashes.filter((s) => s.endsAt > now);
+    const targets = [...chars].filter(c => !c.leaving && !c.ko);
     for (const sm of this.snowmen) {
+      if (sm.pursuit && movement) this.moveSnowman(sm, now, movement, targets);
       if (sm.breakingAt != null && now - sm.breakingAt >= SNOWMAN_RESET_MS) {
         sm.hits = 0;
+        sm.roundOwner = null;
         sm.breakingAt = null;
       }
     }
     if (this.snowballs.length === 0) return;
 
-    const targets = [...chars].filter(c => !c.leaving && !c.ko);
     const remaining: Snowball[] = [];
     for (const b of this.snowballs) {
       const u = Math.max(0, Math.min(1, (now - b.startAt) / b.durationMs));
@@ -169,10 +203,9 @@ export class SnowballSim {
           if (!hit) {
             const airY = by - snowballHeight(su, distance);
             for (const sm of this.snowmen) {
-              if (sm.breakingAt === null && hitsSnowman(sm.pos, sm.hits, bx, airY, 2, sm.scale)) {
+              if (!sm.pursuit && sm.breakingAt === null && hitsSnowman(sm.pos, sm.hits, bx, airY, 2, sm.scale)) {
                 snowmanHit = true;
-                sm.hits++;
-                if (sm.hits === SNOWMAN_HITS_TO_BREAK) sm.breakingAt = now;
+                this.hitSnowman(sm, b.fromId, now);
                 break;
               }
             }
@@ -191,6 +224,82 @@ export class SnowballSim {
       }
     }
     this.snowballs = remaining;
+  }
+
+  private hitSnowman(sm: Snowman, fromId: string, now: number): void {
+    if ((sm.soloBreaks.get(fromId) ?? 0) >= SOLO_BREAKS_TO_ANGER) {
+      sm.soloBreaks.delete(fromId);
+      sm.hits = SNOWMAN_HITS_TO_BREAK;
+      sm.roundOwner = null;
+      sm.pursuit = { kind: 'chase', targetId: fromId, strikeAt: null };
+      sm.stuckFor = 0;
+      return;
+    }
+    if (sm.hits === 0) sm.roundOwner = fromId;
+    else if (sm.roundOwner !== fromId) sm.roundOwner = null;
+    sm.hits++;
+    if (sm.hits !== SNOWMAN_HITS_TO_BREAK) return;
+    sm.breakingAt = now;
+    if (sm.roundOwner !== null) {
+      sm.soloBreaks.set(sm.roundOwner, (sm.soloBreaks.get(sm.roundOwner) ?? 0) + 1);
+    }
+  }
+
+  private moveSnowman(sm: Snowman, now: number, movement: SnowmanMovement, targets: readonly SnowballCharacterTarget[]): void {
+    const pursuit = sm.pursuit;
+    if (!pursuit) return;
+    if (pursuit.kind === 'chase') {
+      const target = targets.find(c => c.id === pursuit.targetId);
+      const sinceStrike = pursuit.strikeAt === null ? Infinity : now - pursuit.strikeAt;
+      if (sinceStrike < SNOWMAN_SWING_MS) return;
+      if (!target || sm.stuckFor >= STUCK_TIMEOUT_SEC) {
+        sm.pursuit = { kind: 'return' };
+        sm.stuckFor = 0;
+        return;
+      }
+      if (distance(sm.pos, target.pos) <= STRIKE_RANGE && hasLineOfSight(movement.location, sm.pos, target.pos)) {
+        const dx = target.pos.x - sm.pos.x;
+        if (dx !== 0) sm.facing = dx < 0 ? 'l' : 'r';
+        sm.stuckFor = 0;
+        if (sinceStrike >= STRIKE_INTERVAL_MS) {
+          pursuit.strikeAt = now;
+          movement.onStrike(target.id);
+        }
+        return;
+      }
+      this.stepSnowman(sm, target.pos, movement, Math.max(100, movement.walkSpeed * 1.4));
+      return;
+    }
+
+    // The base can be inside the snowman's own static obstacle.
+    const approach = clampToWalkable(movement.location, sm.base, sm.pos);
+    if (distance(sm.pos, approach) <= Math.max(1, movement.walkSpeed * movement.dt) || sm.stuckFor >= STUCK_TIMEOUT_SEC) {
+      sm.pos = sm.base;
+      sm.pursuit = null;
+      sm.breakingAt = now;
+      return;
+    }
+    this.stepSnowman(sm, approach, movement, movement.walkSpeed);
+  }
+
+  private stepSnowman(sm: Snowman, target: Vec2, movement: SnowmanMovement, speed: number): void {
+    if (movement.dt <= 0) return;
+    const step = stepToward(movement.location, sm.pos, target, speed * movement.dt);
+    const dx = step.pos.x - sm.pos.x;
+    if (Math.abs(dx) > 0.1) sm.facing = dx < 0 ? 'l' : 'r';
+    sm.pos = step.pos;
+    sm.stuckFor = step.moved ? 0 : sm.stuckFor + movement.dt;
+  }
+
+  private snowmanView(sm: Snowman, now: number): SnowmanView {
+    const strikeAt = sm.pursuit?.kind === 'chase' ? sm.pursuit.strikeAt : null;
+    const sinceStrike = strikeAt === null ? Infinity : now - strikeAt;
+    return {
+      hits: sm.hits,
+      ...(sm.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - sm.breakingAt) } : {}),
+      ...(sm.pursuit ? { phase: sm.pursuit.kind, facing: sm.facing } : {}),
+      ...(sinceStrike < SNOWMAN_SWING_MS ? { swingElapsedMs: sinceStrike } : {}),
+    };
   }
 
   snapshot(now: number): {
@@ -231,18 +340,15 @@ export class SnowballSim {
       id: sm.id,
       x: sm.pos.x,
       y: sm.pos.y,
-      hits: sm.hits,
-      ...(sm.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - sm.breakingAt) } : {}),
+      ...this.snowmanView(sm, now),
     }));
     return {
-      ...(first
-        ? {
-            snowman: {
-              hits: first.hits,
-              ...(first.breakingAt !== null ? { breakElapsedMs: Math.max(0, now - first.breakingAt) } : {}),
-            },
-          }
-        : {}),
+      ...(first ? {
+        snowman: {
+          ...this.snowmanView(first, now),
+          ...(first.pursuit ? first.pos : {}),
+        },
+      } : {}),
       ...(snowmenViews.length > 0 ? { snowmen: snowmenViews } : {}),
       ...(snowballs.length > 0 ? { snowballs } : {}),
       ...(splashes.length > 0 ? { splashes } : {}),
