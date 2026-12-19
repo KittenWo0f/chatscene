@@ -34,7 +34,7 @@ export type AnimName =
   | 'love'
   | 'panic';
 
-const DANCE_STYLES = ['danceShuffle', 'danceDisco', 'danceRobot', 'danceGabber', 'danceDnb', 'danceTecktonik'] as const;
+const DANCE_STYLES = ['danceShuffle', 'danceDisco', 'danceRobot', 'danceGabber', 'danceDnb', 'danceTecktonik', 'danceMilkman'] as const;
 type DanceStyle = (typeof DANCE_STYLES)[number];
 
 /** Анимации, доступные для запуска вручную из меню анимаций. */
@@ -55,6 +55,7 @@ export function expressionForAnim(anim: AnimName): ExpressionAnimName | null {
     case 'danceGabber':
     case 'danceDnb':
     case 'danceTecktonik':
+    case 'danceMilkman':
       return 'dance';
     case 'sleepLie':
       return 'sleep';
