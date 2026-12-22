@@ -440,7 +440,15 @@ async function main(): Promise<void> {
       });
     },
   });
-  const emoteProxyHandler = createEmoteProxyHandler();
+  const emoteCacheDir = config.db_path === ':memory:'
+    ? undefined
+    : path.resolve(path.dirname(config.db_path), 'emote-cache');
+  const emoteProxyHandler = createEmoteProxyHandler({
+    cacheDir: emoteCacheDir,
+    trustProxy: config.trust_proxy,
+    ttlMs: 3_600_000,
+    maxDiskBytes: 128 * 1024 * 1024,
+  });
   const imageCheckHandler = createImageCheckHandler();
   const youtubeMetaHandler = createYouTubeMetaHandler();
   const tweetMetaHandler = createTweetMetaHandler();

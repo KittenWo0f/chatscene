@@ -11,12 +11,138 @@ export interface LoadedEmote {
   widthPx: number;
 }
 
-const emoteTextures = new Map<string, Promise<LoadedEmote | null>>();
+interface CachedEmoteEntry {
+  promise: Promise<LoadedEmote | null>;
+  loadedAt: number;
+}
+
+const EMOTE_REFRESH_MS = 3_600_000; // 1 час
+const HOST_BLOCK_STORAGE_KEY = 'chatscene.emoteFailedHosts';
+const HOST_BLOCK_TTL_MS = 30 * 60_000; // 30 минут
+const HOST_FAIL_THRESHOLD = 3;
+
+const emoteTextures = new Map<string, CachedEmoteEntry>();
 export const resolvedEmoteWidths = new Map<string, number>();
+
+const hostFailCounts = new Map<string, number>();
+let blockedHosts = new Map<string, number>();
+let blockedHostsLoaded = false;
 let emoteProxyBase = '';
+
+function loadBlockedHosts(): void {
+  if (blockedHostsLoaded) return;
+  blockedHostsLoaded = true;
+  try {
+    const raw = localStorage.getItem(HOST_BLOCK_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return;
+    const now = Date.now();
+    for (const [host, until] of Object.entries(parsed)) {
+      if (typeof host === 'string' && typeof until === 'number' && until > now) {
+        blockedHosts.set(host, until);
+      }
+    }
+  } catch {
+    /* localStorage может быть недоступен */
+  }
+}
+
+function saveBlockedHosts(): void {
+  try {
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const [host, until] of blockedHosts) {
+      if (until > now) out[host] = until;
+    }
+    if (Object.keys(out).length === 0) localStorage.removeItem(HOST_BLOCK_STORAGE_KEY);
+    else localStorage.setItem(HOST_BLOCK_STORAGE_KEY, JSON.stringify(out));
+  } catch {
+    /* ignore */
+  }
+}
+
+function safeHostname(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isHostBlocked(host: string): boolean {
+  if (!host) return false;
+  loadBlockedHosts();
+  const until = blockedHosts.get(host);
+  if (until === undefined) return false;
+  if (until <= Date.now()) {
+    blockedHosts.delete(host);
+    hostFailCounts.delete(host);
+    saveBlockedHosts();
+    return false;
+  }
+  return true;
+}
+
+function recordDirectSuccess(host: string): void {
+  if (!host) return;
+  hostFailCounts.delete(host);
+  loadBlockedHosts();
+  if (blockedHosts.delete(host)) saveBlockedHosts();
+}
+
+function recordDirectFailure(host: string): void {
+  if (!host) return;
+  loadBlockedHosts();
+  const count = (hostFailCounts.get(host) ?? 0) + 1;
+  hostFailCounts.set(host, count);
+  if (count >= HOST_FAIL_THRESHOLD) {
+    blockedHosts.set(host, Date.now() + HOST_BLOCK_TTL_MS);
+    saveBlockedHosts();
+  }
+}
 
 export function setEmoteProxyBase(base: string): void {
   emoteProxyBase = base.replace(/\/$/, '');
+}
+
+export function buildEmoteProxyUrl(url: string): string | null {
+  if (!emoteProxyBase || !isAllowedEmoteUrl(url)) return null;
+  return `${emoteProxyBase}/emote?u=${encodeURIComponent(url)}`;
+}
+
+/**
+ * Подключает URL эмоута к <img> в чате, пикере и подсказках.
+ * Сначала пытается загрузить напрямую с CDN (чтобы не нагружать бэкэнд),
+ * при ошибке переключается на серверный прокси /emote и временно запоминает
+ * недоступный хост в localStorage, чтобы не ждать таймаутов на каждом смайле.
+ */
+export function attachEmoteImg(img: HTMLImageElement, url: string): void {
+  if (!isAllowedEmoteUrl(url)) return;
+  const proxyUrl = buildEmoteProxyUrl(url);
+  const host = safeHostname(url);
+
+  if (proxyUrl && isHostBlocked(host)) {
+    img.dataset.emoteFallback = '1';
+    img.src = proxyUrl;
+    return;
+  }
+
+  let triedProxy = false;
+  img.addEventListener('load', () => {
+    if (!triedProxy) recordDirectSuccess(host);
+  }, { once: true });
+
+  img.addEventListener('error', () => {
+    if (triedProxy) return;
+    recordDirectFailure(host);
+    if (!proxyUrl) return;
+    triedProxy = true;
+    img.dataset.emoteFallback = '1';
+    img.src = proxyUrl;
+  });
+
+  img.src = url;
 }
 
 function computeEmoteWidth(tex: Texture): number {
@@ -107,29 +233,53 @@ async function fetchEmoteTexture(targetUrl: string): Promise<LoadedEmote | null>
 /**
  * Загрузка картинки (и кадров анимации) эмоута с обходом ограничений Pixi Assets
  * и отсутствия CORS у cdn.betterttv.net через серверный прокси /emote.
+ * Повторная проверка обновлений выполняется раз в час (через HTTP кэш браузера и ETag/304).
  */
 export function loadEmote(url: string): Promise<LoadedEmote | null> {
   if (!isAllowedEmoteUrl(url)) return Promise.resolve(null);
-  let p = emoteTextures.get(url);
-  if (!p) {
-    p = (async () => {
-      const proxyUrl = emoteProxyBase ? `${emoteProxyBase}/emote?u=${encodeURIComponent(url)}` : null;
-      const host = new URL(url).hostname;
-      if (host === 'cdn.betterttv.net' && proxyUrl) {
+  const now = Date.now();
+  const cached = emoteTextures.get(url);
+  if (cached && now - cached.loadedAt < EMOTE_REFRESH_MS) {
+    return cached.promise;
+  }
+
+  const entry: CachedEmoteEntry = {
+    loadedAt: now,
+    promise: (async () => {
+      const proxyUrl = buildEmoteProxyUrl(url);
+      const host = safeHostname(url);
+      const preferProxy = Boolean(proxyUrl) && (host === 'cdn.betterttv.net' || isHostBlocked(host));
+
+      if (preferProxy && proxyUrl) {
         try {
           const tex = await fetchEmoteTexture(proxyUrl);
           if (tex) return tex;
         } catch {
-          /* fallback ниже */
+          /* fallback к прямому запросу ниже */
         }
+        try {
+          const tex = await fetchEmoteTexture(url);
+          if (tex) {
+            recordDirectSuccess(host);
+            return tex;
+          }
+        } catch {
+          return null;
+        }
+        return null;
       }
+
       try {
         const tex = await fetchEmoteTexture(url);
-        if (tex) return tex;
+        if (tex) {
+          recordDirectSuccess(host);
+          return tex;
+        }
+        recordDirectFailure(host);
       } catch {
-        /* пробуем через прокси, если прямой запрос не удался */
+        recordDirectFailure(host);
       }
-      if (proxyUrl && host !== 'cdn.betterttv.net') {
+      if (proxyUrl) {
         try {
           return await fetchEmoteTexture(proxyUrl);
         } catch {
@@ -139,13 +289,14 @@ export function loadEmote(url: string): Promise<LoadedEmote | null> {
       return null;
     })().then((tex) => {
       if (!tex) {
-        emoteTextures.delete(url);
+        if (emoteTextures.get(url) === entry) emoteTextures.delete(url);
       } else {
         resolvedEmoteWidths.set(url, tex.widthPx);
       }
       return tex;
-    });
-    emoteTextures.set(url, p);
-  }
-  return p;
+    }),
+  };
+
+  emoteTextures.set(url, entry);
+  return entry.promise;
 }

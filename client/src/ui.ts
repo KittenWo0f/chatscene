@@ -19,6 +19,7 @@ import {
 import { createBadgeElement, resolveDisplayBadges } from './chatBadges.js';
 import { collectMessagePreviews, extractLinksFromText } from './linkPreview.js';
 import { isUserMentionedInMessage, splitMentionsInText } from './mentions.js';
+import { attachEmoteImg, setEmoteProxyBase } from './scene/emotes.js';
 import { ActionsMenuController } from './ui/actionsMenu.js';
 import { ChatMediaClient, formatChatTime } from './ui/chatMedia.js';
 import {
@@ -159,6 +160,7 @@ export class Panel {
 
   constructor(private readonly h: UiHandlers, opts: UiOptions = {}) {
     const httpBase = (opts.httpBase ?? '').replace(/\/$/, '');
+    if (httpBase) setEmoteProxyBase(httpBase);
     this.media = new ChatMediaClient({
       httpBase,
       onImageClick: (url) => this.openImageModal(url),
@@ -1016,12 +1018,12 @@ export class Panel {
       const code = cps.slice(e.s, e.s + e.l).join('');
       const img = document.createElement('img');
       img.className = 'cs-chat-emote';
-      img.src = e.u;
       img.alt = code;
       img.title = code;
       img.loading = 'lazy';
       img.decoding = 'async';
       img.referrerPolicy = 'no-referrer';
+      attachEmoteImg(img, e.u);
       textWrap.appendChild(img);
       cursor = e.s + e.l;
     }
@@ -1178,11 +1180,11 @@ export class Panel {
         btn.title = e.name;
         btn.setAttribute('aria-label', e.name);
         const img = document.createElement('img');
-        img.src = e.url;
         img.alt = e.name;
         img.loading = 'lazy';
         img.decoding = 'async';
         img.referrerPolicy = 'no-referrer';
+        attachEmoteImg(img, e.url);
         btn.appendChild(img);
         btn.onmousedown = (ev) => ev.preventDefault();
         btn.onclick = () => this.insertTokenAtCaret(e.name);
@@ -1378,10 +1380,10 @@ export class Panel {
       } else if (item.kind === 'emote') {
         const img = document.createElement('img');
         img.className = 'cs-suggest-img';
-        img.src = item.url;
         img.alt = item.name;
         img.loading = 'lazy';
         img.referrerPolicy = 'no-referrer';
+        attachEmoteImg(img, item.url);
         const lbl = document.createElement('span');
         lbl.className = 'cs-suggest-label';
         lbl.textContent = item.name;
