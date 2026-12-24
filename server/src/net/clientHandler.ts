@@ -1,4 +1,4 @@
-import { BLACKLIST_LIMIT, SNOWBALL_COOLDOWN_MS, SWORD_COOLDOWN_MS, blacklistKey, matchesBlacklist, normalizeHandle, personalSkinFor, type BlacklistAction, type BlacklistTarget, type AdminAction, type AdminStateMessage, type AdminTarget, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
+import { BLACKLIST_LIMIT, SNOWBALL_COOLDOWN_MS, SWORD_COOLDOWN_MS, blacklistKey, matchesBlacklist, normalizeHandle, personalSkinFor, type BlacklistAction, type BlacklistTarget, type AdminAction, type AdminStateMessage, type AdminTarget, type SledAction, type BeerAction, type ChatReplyTarget, type ClientMessage, type ManualAnimName, type MeMessage, type ServerMessage } from '@chatscene/shared';
 import type { ResolvedUser } from '../auth/helix.js';
 import { verifySessionToken } from '../auth/token.js';
 import { createBucket, tryConsume, type Bucket } from '../sim/ratelimit.js';
@@ -33,6 +33,7 @@ export interface ClientHandlerDeps {
   /** Проверка права использования меча (помимо store.getRole). */
   canUseSword?: (userId: string) => boolean;
   /** Ручной запуск или остановка анимации персонажа. */
+  useSled?: (user: { userId: string; login: string; name: string }, action: SledAction) => void;
   useBeer?: (user: { userId: string; login: string; name: string }, action: BeerAction) => void;
   playAnim?: (user: { userId: string; login: string; name: string }, anim: ManualAnimName | 'idle') => void;
   /** Отправка сообщения в чат Twitch от имени пользователя. */
@@ -413,7 +414,7 @@ export class ClientHandler {
       this.d.swingSword?.(c.session, msg.x, msg.y);
       return;
     }
-    if (msg.type === 'playAnim' || msg.type === 'beer') {
+    if (msg.type === 'playAnim' || msg.type === 'beer' || msg.type === 'sled') {
       const uid = c.session.userId;
       let b = this.animBuckets.get(uid);
       if (!b) {
@@ -421,7 +422,8 @@ export class ClientHandler {
         this.animBuckets.set(uid, b);
       }
       if (!tryConsume(b, now)) return;
-      if (msg.type === 'beer') this.d.useBeer?.(c.session, msg.action);
+      if (msg.type === 'sled') this.d.useSled?.(c.session, msg.action);
+      else if (msg.type === 'beer') this.d.useBeer?.(c.session, msg.action);
       else this.d.playAnim?.(c.session, msg.anim);
       return;
     }
