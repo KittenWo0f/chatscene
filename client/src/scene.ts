@@ -2,6 +2,7 @@ import { Application, Assets, Container, Graphics, Rectangle, RenderLayer, Sprit
 import {
   BUILTIN_SCENES,
   CHARACTER_MAX_HP,
+  SLED_RIDE_RANGE,
   SNOWBALL_COOLDOWN_MS,
   deriveAssetInteraction,
   ensureReadableColor,
@@ -50,7 +51,25 @@ const NAME_STYLE: TextStyleOptions = {
   fill: 0xffffff,
 };
 
+function drawSled(): Graphics {
+  const sled = new Graphics();
+  sled.moveTo(-17, 1).lineTo(14, 1).quadraticCurveTo(20, 1, 20, -6)
+    .stroke({ color: 0x513143, width: 3 });
+  sled.moveTo(-12, -6).lineTo(-12, 0).moveTo(11, -6).lineTo(11, 0)
+    .stroke({ color: 0x513143, width: 3 });
+  sled.roundRect(-17, -10, 34, 6, 2).fill(0xb72c36);
+  sled.roundRect(-16, -10, 32, 2, 1).fill(0xffbf69);
+  sled.hitArea = new Rectangle(-20, -16, 42, 22);
+  return sled;
+}
+
 class CharacterNode {
+  sled: Graphics | null = null;
+  sledX = 0;
+  sledY = 0;
+  towline: Graphics | null = null;
+  riding = false;
+  sledView: CharacterView['sled'];
   readonly body = new Container();
   readonly actor = new SkeletalActor();
   readonly hitBox = new Container();
@@ -236,6 +255,7 @@ export class Scene {
   private offY = 0;
 
   private pick: ((id: string, name: string) => void) | null = null;
+  private sledPick: ((id: string) => void) | null = null;
   private beerPick: ((id: string) => boolean) | null = null;
   private move: ((x: number, y: number) => void) | null = null;
   private moveDirection: ((x: number, y: number) => void) | null = null;
@@ -537,6 +557,10 @@ export class Scene {
   }
 
   /** Включает взаимодействие ЛКМ по персонажу с кружкой (чокнуться). */
+  setSledPickHandler(cb: (id: string) => void): void {
+    this.sledPick = cb;
+  }
+
   setBeerPickHandler(cb: ((id: string) => boolean) | null): void {
     this.beerPick = cb;
     this.syncNodeInteraction();
@@ -838,6 +862,7 @@ export class Scene {
     this.syncSnowmenViews();
     this.lastSnapshot = chars;
     const visible = this.filter ? chars.filter(this.filter) : chars;
+    const riders = new Set(visible.map((c) => c.sled?.riderId));
     const alive = new Set<string>();
     const canInteract =
       Boolean(this.pick || this.beerPick) && !(this.snowballMode && this.isSnowballLocation()) && !this.swordMode;
@@ -886,6 +911,28 @@ export class Scene {
       n.anim = c.a;
       n.hp = c.hp ?? CHARACTER_MAX_HP;
       n.ko = Boolean(c.ko);
+      n.riding = riders.has(c.id);
+      n.sledView = c.sled;
+      if (c.sled && !n.sled) {
+        const sled = drawSled();
+        n.sled = sled;
+        n.towline = new Graphics();
+        n.body.addChildAt(sled, 0);
+        n.body.addChildAt(n.towline, 0);
+        n.sledX = c.sled.x;
+        n.sledY = c.sled.y;
+        sled.on('pointertap', (e) => {
+          if (e.button !== 0 || performance.now() < this.suppressTapUntil || this.selfKo ||
+            this.swordMode || (this.snowballMode && this.isSnowballLocation())) return;
+          e.stopPropagation();
+          this.sledPick?.(c.id);
+        });
+      } else if (!c.sled && n.sled) {
+        n.towline?.destroy();
+        n.towline = null;
+        n.sled.destroy();
+        n.sled = null;
+      }
       n.actor.setBeer(c.beer);
       n.emoteAnim = c.ea ?? null;
       n.bubble.setContent(c.b, c.be ?? []);
@@ -958,6 +1005,9 @@ export class Scene {
         n.x += (n.tx - n.x) * k;
         n.y += (n.ty - n.y) * k;
       }
+    }
+
+    for (const n of this.nodes.values()) {
       n.clock += dt;
       if (n.hitFlash > 0) {
         n.hitFlash = Math.max(0, n.hitFlash - dt);
@@ -974,6 +1024,26 @@ export class Scene {
       n.hitBox.cursor = canPick && n.id !== this.selfId ? 'pointer' : (this.move && !this.selfKo ? 'pointer' : 'default');
       n.body.position.set(n.x, n.y);
       n.body.zIndex = n.y;
+      if (n.sled && n.sledView) {
+        const view = n.sledView;
+        const rider = view.riderId ? this.nodes.get(view.riderId) : undefined;
+        const sled = n.sled;
+        n.sledX = rider ? rider.x : n.sledX + (view.x - n.sledX) * k;
+        n.sledY = rider ? rider.y : n.sledY + (view.y - n.sledY) * k;
+        sled.x = (n.sledX - n.x) * n.body.scale.x;
+        sled.y = n.sledY - n.y;
+        const distance = Math.hypot(sled.x, sled.y);
+        const endX = sled.x - Math.sign(sled.x) * 16;
+        const sag = Math.max(0, 42 - distance) * 0.6;
+        n.towline?.clear().moveTo(0, -12).quadraticCurveTo(endX / 2, (sled.y - 19) / 2 + sag, endX, sled.y - 7)
+          .stroke({ color: 0x79462d, width: 1.5 });
+        const self = this.selfId ? this.nodes.get(this.selfId) : undefined;
+        const available = self && self !== n && !self.sled && !self.riding && !view.riderId && !this.selfKo &&
+          !this.swordMode && !(this.snowballMode && this.isSnowballLocation()) &&
+          Math.hypot(self.tx - view.x, self.ty - view.y) <= SLED_RIDE_RANGE;
+        n.sled.eventMode = available ? 'static' : 'none';
+        n.sled.cursor = 'pointer';
+      }
 
       const bobY = n.actor.getHeadBobY();
       const koRatio = n.actor.getKoBlend();

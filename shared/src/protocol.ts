@@ -99,6 +99,8 @@ export const BEER_THROW_MS = 2050;
 export const BEER_SHATTER_MS = 2490;
 export const BEER_TOAST_MS = 2990;
 
+export type SledAction = { kind: 'toggle' } | { kind: 'ride'; ownerId: string };
+export const SLED_RIDE_RANGE = 80;
 export type BeerAction = { kind: 'hold'; hold: boolean } | { kind: 'toast'; targetId: string };
 export type BeerView = 'held' | { startedAt: number; elapsedMs: number; spark: boolean };
 
@@ -117,6 +119,7 @@ export interface CharacterView {
   a: AnimName;
   /** Эмоут-анимация для верхней части тела (например, когда персонаж сидит на скамейке). */
   ea?: AnimName;
+  sled?: { x: number; y: number; riderId: string | null };
   beer?: BeerView;
   /** Идентификатор группы или null. */
   g: string | null;
@@ -392,6 +395,7 @@ export type ClientMessage =
   | { type: 'snowball'; x: number; y: number }
   | { type: 'sword'; x: number; y: number }
   | { type: 'playAnim'; anim: ManualAnimName | 'idle' }
+  | { type: 'sled'; action: SledAction }
   | { type: 'beer'; action: BeerAction }
   | { type: 'logout' }
   | { type: 'blacklist'; action: BlacklistAction }
@@ -464,6 +468,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (m.type === 'playAnim') {
     const anim = (data as { anim?: unknown }).anim;
     if (anim === 'idle' || isManualAnim(anim)) return { type: 'playAnim', anim };
+  }
+  if (m.type === 'sled') {
+    const action = (data as { action?: Partial<SledAction> }).action;
+    if (action?.kind === 'toggle') return { type: 'sled', action: { kind: 'toggle' } };
+    if (action?.kind === 'ride' && isSkinId(action.ownerId)) {
+      return { type: 'sled', action: { kind: 'ride', ownerId: action.ownerId } };
+    }
+    return null;
   }
   if (m.type === 'beer') {
     const action = (data as { action?: unknown }).action;

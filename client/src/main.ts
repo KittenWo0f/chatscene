@@ -152,6 +152,7 @@ async function main(): Promise<void> {
     onSendChat: (text, reply) => conn?.send({ type: 'chat', text, ...(reply ? { reply } : {}) }),
     onToggleSnowballMode: (enabled) => scene.setSnowballMode(enabled),
     onToggleSwordMode: (enabled) => scene.setSwordMode(enabled),
+    onToggleSled: () => conn?.send({ type: 'sled', action: { kind: 'toggle' } }),
     onHoldBeer: (hold) => {
       conn?.send({ type: 'beer', action: { kind: 'hold', hold } });
       if (hold) showNote('Подойди к персонажу с кружкой и кликни по нему, чтобы чокнуться', 4500);
@@ -245,6 +246,7 @@ async function main(): Promise<void> {
   }).catch(() => undefined);
 
   syncBlacklist();
+  scene.setSledPickHandler((ownerId) => conn?.send({ type: 'sled', action: { kind: 'ride', ownerId } }));
   scene.setBeerPickHandler((id) => {
     const self = latestCharacters.find((c) => c.id === selfUser?.userId);
     const other = latestCharacters.find((c) => c.id === id);
@@ -351,6 +353,7 @@ async function main(): Promise<void> {
           : null;
         panel.setSelfAnim(selfAnim);
         panel.setSelfRole(selfChar?.role ?? selfRole);
+        panel.setSelfSled(Boolean(selfChar?.sled));
         panel.setSelfBeer(selfChar?.beer !== undefined, typeof selfChar?.beer === 'object');
         panel.setSelfKo(Boolean(selfChar?.ko));
         panel.setSceneUsers(latestSceneUsers);

@@ -64,6 +64,7 @@ export interface UiHandlers {
   onSendChat: (text: string, reply?: ChatReplyTarget) => void;
   onToggleSnowballMode: (enabled: boolean) => void;
   onToggleSwordMode: (enabled: boolean) => void;
+  onToggleSled: () => void;
   onHoldBeer: (hold: boolean) => void;
   onPlayAnim: (anim: ManualAnimName | 'idle') => void;
   onAddBlacklist: (target: { id?: string; name: string }) => void;
@@ -182,6 +183,7 @@ export class Panel {
       },
       onToggleSnowballMode: (enabled) => this.h.onToggleSnowballMode(enabled),
       onToggleSwordMode: (enabled) => this.h.onToggleSwordMode(enabled),
+      onToggleSled: () => this.h.onToggleSled(),
       onHoldBeer: (hold) => this.h.onHoldBeer(hold),
       onPlayAnim: (anim) => this.h.onPlayAnim(anim),
     });
@@ -1488,6 +1490,10 @@ export class Panel {
 
   setSelfRole(role: ChatRole | null): void {
     this.actionsMenu.setSelfRole(role);
+  }
+
+  setSelfSled(active: boolean): void {
+    this.actionsMenu.setSled(active);
   }
 
   setSelfBeer(held: boolean, busy: boolean): void {

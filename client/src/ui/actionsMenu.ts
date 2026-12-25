@@ -21,6 +21,7 @@ export interface ActionsMenuOptions {
   onRequireAuth: () => void;
   onToggleSnowballMode: (enabled: boolean) => void;
   onToggleSwordMode: (enabled: boolean) => void;
+  onToggleSled: () => void;
   onHoldBeer: (hold: boolean) => void;
   onPlayAnim: (anim: ManualAnimName | 'idle') => void;
 }
@@ -33,6 +34,8 @@ export class ActionsMenuController {
   private swordMode = false;
   private actionsMenuOpen = false;
   private danceMenuOpen = false;
+  private sledActive = false;
+  private sledBtn: HTMLButtonElement | null = null;
   private beerHeld = false;
   private beerBusy = false;
   private selfKo = false;
@@ -91,6 +94,7 @@ export class ActionsMenuController {
       this.actionsMenuOpen = false;
       this.selfAnim = null;
       this.selfRole = null;
+      this.sledActive = false;
       this.beerHeld = false;
       this.beerBusy = false;
       this.selfKo = false;
@@ -118,6 +122,12 @@ export class ActionsMenuController {
   setSelfKo(ko: boolean): void {
     if (this.selfKo === ko) return;
     this.selfKo = ko;
+    this.render();
+  }
+
+  setSled(active: boolean): void {
+    if (this.sledActive === active) return;
+    this.sledActive = active;
     this.render();
   }
 
@@ -191,6 +201,11 @@ export class ActionsMenuController {
     if (this.snowBtn) {
       this.snowBtn.disabled = this.selfKo;
     }
+    if (this.sledBtn) {
+      this.sledBtn.disabled = this.selfKo || this.beerBusy;
+      this.sledBtn.textContent = this.sledActive ? '🛷 Убрать санки' : '🛷 Вызвать санки';
+      this.sledBtn.setAttribute('aria-pressed', String(this.sledActive));
+    }
     if (this.beerBtn) {
       this.beerBtn.disabled = this.beerBusy || this.selfKo;
       this.beerBtn.textContent = this.beerHeld ? '🍺 Убрать пиво' : '🍺 Достать пиво';
@@ -218,6 +233,7 @@ export class ActionsMenuController {
     this.actionsToggleBtn = null;
     this.animStopBtn = null;
     this.animMenuBtns.clear();
+    this.sledBtn = null;
     this.beerBtn = null;
     this.snowBtn = null;
     this.swordBtn = null;
@@ -326,6 +342,15 @@ export class ActionsMenuController {
       beer.classList.add('cs-actions-snow-btn');
       this.beerBtn = beer;
       menu.append(beer);
+
+      const sled = uiButton('🛷 Вызвать санки', () => {
+        this.actionsMenuOpen = false;
+        this.opt.onToggleSled();
+        this.render();
+      }, 'ghost');
+      sled.classList.add('cs-actions-snow-btn');
+      this.sledBtn = sled;
+      menu.append(sled);
 
       const head = document.createElement('div');
       head.className = 'cs-anim-menu-head';

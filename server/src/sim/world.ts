@@ -17,6 +17,8 @@ import {
   pointInRect,
   personalSkinFor,
   type AnimName,
+  SLED_RIDE_RANGE,
+  type SledAction,
   type BeerAction,
   type BeerView,
   type BubbleEmote,
@@ -121,6 +123,13 @@ interface Bubble {
   emoteAnim: AnimName | null;
 }
 
+const ROPE_LENGTH = 42;
+
+interface Sled extends Vec2 {
+  riderId: string | null;
+  velocity: Vec2;
+}
+
 interface BeerToast {
   startedAt: number;
   firstId: string;
@@ -149,6 +158,8 @@ interface Character {
   groupId: string | null;
   bubble: { text: string; emotes: BubbleEmote[]; endsAt: number } | null;
   queue: Bubble[];
+  sled?: Sled;
+  riding: string | null;
   beer: { toast: BeerToast | null } | null;
   emoteAnim: { anim: AnimName; remainingMs: number; maxAt: number } | null;
   hp: number;
@@ -217,6 +228,8 @@ export class World {
       c.manualUntil = 0;
       c.autoMoveAfter = 0;
       c.direction = null;
+      c.sled = undefined;
+      c.riding = null;
       c.beer = null;
       c.emoteAnim = null;
       c.hp = CHARACTER_MAX_HP;
@@ -407,6 +420,7 @@ export class World {
   moveCharacter(input: MoveInput): void {
     const ch = this.characterForControl(input);
     if (!ch || ch.beer?.toast || ch.koUntil !== null) return;
+    this.dismount(ch);
     ch.direction = null;
     ch.emoteAnim = null;
     ch.lastSeen = input.now;
@@ -547,6 +561,7 @@ export class World {
     ch.emoteAnim = null;
     ch.lastSeen = input.now;
     ch.name = input.displayName;
+    this.dismount(ch);
     ch.manualTarget = null;
     ch.direction = { x: input.x / length, y: input.y / length };
     ch.manualUntil = input.now + DIRECTION_TTL_MS;
@@ -566,6 +581,110 @@ export class World {
     this.startEmoteAnim(ch, input.anim, MANUAL_ANIM_MS, input.now);
   }
 
+  useSled(input: ControlInput, action: SledAction): void {
+    const ch = action.kind === 'toggle' ? this.characterForControl(input) : this.chars.get(input.userId);
+    if (!ch || ch.leaving || ch.koUntil !== null || ch.beer?.toast) return;
+    if (action.kind === 'toggle') {
+      if (ch.sled) {
+        this.removeSled(ch);
+      } else {
+        this.dismount(ch);
+        const pos = this.sledPosition(ch, ch.facing === 'l' ? ROPE_LENGTH : -ROPE_LENGTH, 0);
+        ch.sled = { ...pos, riderId: null, velocity: { x: 0, y: 0 } };
+      }
+    } else {
+      const owner = this.chars.get(action.ownerId);
+      const sled = owner?.sled;
+      if (!owner || !sled || sled.riderId || owner === ch || ch.sled || ch.riding ||
+        !this.canInteract(ch.id, owner.id) || !hasLineOfSight(this.opt.location, ch.pos, sled) ||
+        Math.hypot(ch.pos.x - sled.x, ch.pos.y - sled.y) > SLED_RIDE_RANGE) return;
+      sled.riderId = ch.id;
+      ch.riding = owner.id;
+      ch.direction = null;
+      ch.manualTarget = null;
+      ch.emoteAnim = null;
+      ch.moving = false;
+      this.syncRider(owner);
+    }
+    ch.lastSeen = input.now;
+    this.pauseAutoMovement(ch, input.now);
+  }
+
+  private dismount(ch: Character): void {
+    if (!ch.riding) return;
+    const sled = this.chars.get(ch.riding)?.sled;
+    if (sled) sled.riderId = null;
+    ch.riding = null;
+    this.pauseAutoMovement(ch, this.lastTick ?? ch.lastSeen);
+  }
+
+  private removeSled(owner: Character): void {
+    const rider = this.chars.get(owner.sled?.riderId ?? '');
+    if (rider) this.dismount(rider);
+    owner.sled = undefined;
+  }
+
+  private sledPosition(owner: Character, dx: number, dy: number): Vec2 {
+    const loc = this.opt.location;
+    const pos = clampToWalkable(loc, { x: owner.pos.x + dx, y: owner.pos.y + dy }, owner.pos);
+    return hasLineOfSight(loc, owner.pos, pos) ? pos : owner.pos;
+  }
+
+  private pullSled(sled: Sled, from: Vec2, to: Vec2, dt: number): void {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const speed = Math.hypot(dx, dy) / dt;
+    const steps = Math.ceil(dt / 0.02);
+    const step = dt / steps;
+    const loc = this.opt.location;
+    for (let i = 1; i <= steps; i++) {
+      const anchor = { x: from.x + dx * i / steps, y: from.y + dy * i / steps };
+      // При ослаблении верёвки санки ещё немного скользят по инерции.
+      const drag = Math.exp(-10 * step);
+      const glide = speed > 0 ? 0 : (1 - drag) / 10;
+      let x = sled.x + sled.velocity.x * glide - anchor.x;
+      let y = sled.y + sled.velocity.y * glide - anchor.y;
+      let radius = Math.hypot(x, y);
+      if (speed > 0) {
+        // На развороте обходим персонажа по дуге, постепенно выбирая слабину.
+        const angle = Math.atan2(y, x);
+        const target = Math.atan2(-dy, -dx);
+        const turn = Math.atan2(Math.sin(target - angle), Math.cos(target - angle));
+        const limit = 4 * step;
+        const nextAngle = angle + Math.max(-limit, Math.min(limit, turn));
+        radius = Math.max(radius, ROPE_LENGTH - 9);
+        x = Math.cos(nextAngle) * radius;
+        y = Math.sin(nextAngle) * radius;
+      }
+      const scale = ROPE_LENGTH / Math.max(radius, ROPE_LENGTH);
+      const next = clampToWalkable(loc, { x: anchor.x + x * scale, y: anchor.y + y * scale }, anchor);
+      const pos = hasLineOfSight(loc, anchor, next) ? next : anchor;
+      if (speed > 0) {
+        sled.velocity.x = dx / dt;
+        sled.velocity.y = dy / dt;
+      } else {
+        sled.velocity.x *= drag;
+        sled.velocity.y *= drag;
+      }
+      sled.x = pos.x;
+      sled.y = pos.y;
+    }
+  }
+
+  private syncRider(owner: Character): void {
+    const sled = owner.sled;
+    if (!sled) return;
+    if (!sled.riderId) return;
+    const rider = this.chars.get(sled.riderId);
+    if (!rider || !this.canInteract(owner.id, rider.id)) {
+      if (rider) this.dismount(rider);
+      sled.riderId = null;
+      return;
+    }
+    rider.pos = { x: sled.x, y: sled.y };
+    rider.facing = owner.facing;
+  }
+
   useBeer(input: ControlInput, action: BeerAction): void {
     if (action.kind === 'hold') {
       const ch = action.hold ? this.characterForControl(input) : this.chars.get(input.userId);
@@ -580,7 +699,7 @@ export class World {
     const other = this.chars.get(action.targetId);
     if (!first?.beer || !other?.beer || first === other || first.leaving || other.leaving ||
       first.koUntil !== null || other.koUntil !== null ||
-      first.beer.toast || other.beer.toast || !this.canInteract(first.id, other.id) ||
+      first.riding || other.riding || first.beer.toast || other.beer.toast || !this.canInteract(first.id, other.id) ||
       Math.hypot(first.pos.x - other.pos.x, first.pos.y - other.pos.y) > BEER_TOAST_RANGE) return;
 
     const firstIsLeft = first.pos.x <= other.pos.x;
@@ -683,7 +802,7 @@ export class World {
       if (ch.direction && now >= ch.manualUntil) this.stopDirection(ch, now);
       if (ch.koUntil !== null) {
         ch.moving = false;
-      } else if (!ch.beer?.toast) {
+      } else if (!ch.beer?.toast && !ch.riding) {
         this.move(ch, dt, now);
       }
       this.updateBubble(ch, now);
@@ -692,6 +811,7 @@ export class World {
         this.dropCharacter(ch.id);
       }
     }
+    for (const owner of this.chars.values()) this.syncRider(owner);
     const snowballTargets = [...this.chars.values()].map((c) => ({
       id: c.id,
       pos: c.pos,
@@ -722,6 +842,8 @@ export class World {
       ch.manualTarget = null;
       ch.manualUntil = 0;
       ch.emoteAnim = null;
+      this.removeSled(ch);
+      this.dismount(ch);
       this.clearBeer(ch);
     }
   }
@@ -735,7 +857,7 @@ export class World {
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .map((c) => {
         const ko = c.koUntil !== null;
-        const seated = !ko && this.isSeated(c);
+        const seated = !ko && (c.riding !== null || this.isSeated(c));
         const emote = !ko && !c.leaving && !c.moving && !c.beer?.toast ? (c.emoteAnim?.anim ?? null) : null;
         const toast = ko ? undefined : c.beer?.toast;
         const beer: BeerView | undefined = ko
@@ -759,6 +881,11 @@ export class World {
           hp,
           ...(ko ? { ko: true } : {}),
           ...(ea ? { ea } : {}),
+          ...(c.sled ? { sled: {
+            x: Math.round(c.sled.x * 10) / 10,
+            y: Math.round(c.sled.y * 10) / 10,
+            riderId: c.sled.riderId,
+          } } : {}),
           ...(beer ? { beer } : {}),
           g: c.groupId,
           b: c.bubble?.text ?? null,
@@ -827,6 +954,8 @@ export class World {
       groupId: null,
       bubble: null,
       queue: [],
+      sled: undefined,
+      riding: null,
       beer: null,
       emoteAnim: null,
       hp: CHARACTER_MAX_HP,
@@ -877,6 +1006,8 @@ export class World {
   }
 
   private startLeaving(ch: Character): void {
+    this.removeSled(ch);
+    this.dismount(ch);
     this.clearBeer(ch);
     ch.leaving = true;
     ch.koUntil = null;
@@ -897,6 +1028,8 @@ export class World {
   private dropCharacter(id: string): void {
     const ch = this.chars.get(id);
     if (!ch) return;
+    this.removeSled(ch);
+    this.dismount(ch);
     this.clearBeer(ch);
     this.swordCooldowns.delete(id);
     this.chars.delete(id);
@@ -1012,6 +1145,7 @@ export class World {
 
   private move(ch: Character, dt: number, now: number): void {
     if (!ch.leaving && !ch.direction && ch.manualTarget === null && now < ch.autoMoveAfter) {
+      if (ch.sled && dt > 0) this.pullSled(ch.sled, ch.pos, ch.pos, dt);
       ch.moving = false;
       return;
     }
@@ -1020,6 +1154,7 @@ export class World {
       ? stepInDirection(this.opt.location, ch.pos, ch.direction, distance)
       : stepToward(this.opt.location, ch.pos, this.targetOf(ch), distance);
     const dx = res.pos.x - ch.pos.x;
+    if (ch.sled && dt > 0) this.pullSled(ch.sled, ch.pos, res.pos, dt);
     ch.pos = res.pos;
     ch.moving = res.moved && dt > 0;
     if (ch.moving && Math.abs(dx) > 1e-3) {
